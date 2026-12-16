@@ -1,1 +1,10 @@
 stdg_add_test(test_dense_lu SOURCES test_dense_lu.cpp LIBS stdg::solver_dense LABELS solver)
+
+if(TARGET stdg::solver)
+  stdg_add_test(test_kinsol_basic SOURCES test_kinsol_basic.cpp LIBS stdg::solver LABELS solver)
+  stdg_add_test(test_kinsol_bratu SOURCES test_kinsol_bratu.cpp LIBS stdg::solver LABELS solver)
+  stdg_add_test(test_kinsol_constraints SOURCES test_kinsol_constraints.cpp LIBS stdg::solver
+                LABELS solver)
+  stdg_add_test(test_kinsol_anderson SOURCES test_kinsol_anderson.cpp LIBS stdg::solver
+                LABELS solver)
+endif()
