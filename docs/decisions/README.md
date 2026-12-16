@@ -1,6 +1,6 @@
 # Architecture decision records
 
-Each record documents one decision from [PLAN.md](../../PLAN.md) §1 (D1–D13, D15–D17) or the mathematics track in PLAN.md §3b. Content is taken from PLAN.md; where PLAN.md records no alternatives, the record says so. ADR 0017 also draws on the assessment in issue #76. D14 (licence) has no record; see LICENSE and CONTRIBUTING.md.
+Each record documents one decision from [PLAN.md](../../PLAN.md) §1 (D1–D13, D15–D17, D19) or the mathematics track in PLAN.md §3b. Content is taken from PLAN.md; where PLAN.md records no alternatives, the record says so. ADR 0017 also draws on the assessment in issue #76. D14 (licence) has no record; see LICENSE and CONTRIBUTING.md.
 
 Format: Title, Status, Context, Decision, Alternatives considered, Consequences.
 
@@ -23,3 +23,4 @@ Format: Title, Status, Context, Decision, Alternatives considered, Consequences.
 | [0015](0015-chebyshev-throughout.md) | Representation: Chebyshev throughout | Accepted | PLAN.md D15 |
 | [0016](0016-kinsol-default-tolerances.md) | Solver tolerances: KINSOL defaults only | Accepted | PLAN.md D16 |
 | [0017](0017-solver-scaling.md) | Solver scaling: SI unknowns, per-slab scaling at the solver boundary | Accepted | PLAN.md D17, issue #76 |
+| [0019](0019-admissibility.md) | Admissibility: hard conditions, reported indicators, $\alpha_{\min}$ | Accepted | PLAN.md D19, issue #65 |
