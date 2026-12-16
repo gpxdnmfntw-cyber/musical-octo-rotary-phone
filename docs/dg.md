@@ -204,8 +204,8 @@ superconvergence needs the exact Galerkin product (T1 Rem. 4.6, item 3 of #29).
 - conservation: both to round-off (drift $\le7\cdot10^{-14}$; element balance (3.4) with
   single-valued flux to $\le1.2\cdot10^{-16}$, `test_dg_burgers.burgers_element_balance`, all
   six volume/flux/speed combinations).
-- Newton/Krylov: identical within ±0.5 iterations (3–4 Newton per slab, 4–5 Krylov per
-  Newton at CFL 0.5).
+- Newton/Krylov: identical within ±0.5 iterations (default exact $Jv$, block-Jacobi, CFL 0.5:
+  3 Newton steps per slab, 3.5–4 on $K=8$; 4.0–5.4 Krylov iterations per Newton step).
 - cost per element (one core, $K=32$):
 
 | N | residual $\Pi_N$ [µs] | residual $\mathcal I_N$ [µs] | ratio | exact block $\Pi_N$ [µs] | $\mathcal I_N$ [µs] | ratio |
