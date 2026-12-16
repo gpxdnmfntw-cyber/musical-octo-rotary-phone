@@ -16,7 +16,7 @@ Per layer (layer definitions and gates: PLAN.md §3). "Merged" means merged into
 | L2b Kinetics and decay heat | Partly merged | Merged: decay-heat data from ENDF/B-VIII.0 summation (`data/decay_heat/`, `tools/decay_heat/`). In progress: point kinetics, decay heat and poisoning in space-time DG |
 | L3 and later | Not started | No code |
 
-Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and critical flow) and T7 (analytic Jacobians and Chebyshev-structured preconditioners) are under review in open pull requests. Decision D17 (solver scaling) is adopted (PLAN.md §1, ADR 0017); its implementation is in progress. Decision D19 (admissibility, `in_table`/`extended`/`invalid` semantics, $\alpha_{\min}$) is adopted (ADR 0019).
+Theory manual (`docs/theory/`): chapters T1–T5 and T8 (steady states, pseudo-transient continuation, calibration equations) are merged. T6 (junctions and critical flow) and T7 (analytic Jacobians and Chebyshev-structured preconditioners) are under review in open pull requests. Decision D17 (solver scaling) is adopted (PLAN.md §1, ADR 0017); its implementation is in progress. Decision D19 (admissibility, `in_table`/`extended`/`invalid` semantics, $\alpha_{\min}$) is adopted (ADR 0019).
 
 First application goal: the APR1400 full-power steady state within 1 % of the DCD, as defined in `app/apr1400/validation/steady-state.md`; the path to it is in `docs/roadmap-dcd-steady.md`. No plant model exists yet. Design decisions are taken and recorded by the decision authority (PLAN.md D20–D23, ADRs 0020–0023).
 
@@ -53,7 +53,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `prototypes/python/` | P0 Python reference prototype of the space-time DG and its recorded results |
 | `docs/` | Documentation; see the index below |
 | `docs/decisions/` | Architecture decision records |
-| `docs/theory/` | Theory manual T1–T5 and `checks/`, the Python scripts that check the derivations |
+| `docs/theory/` | Theory manual T1–T5, T8 and `checks/`, the Python scripts that check the derivations |
 | `docs/verification/` | Verification case definitions (`L1.md`) |
 | `docs/eos/` | EOS benchmark protocol |
 | `docs/examples/` | Example input files (`docs/examples/net/`: networks) |
@@ -94,6 +94,7 @@ Theory checks (not part of the C++ build or of ctest):
 ```sh
 python3 -m venv .venv && .venv/bin/pip install sympy numpy mpmath scipy
 .venv/bin/python docs/theory/checks/t5_run_all.py
+.venv/bin/python docs/theory/checks/t8_run_all.py
 ```
 
 Some scripts import further packages (for example `iapws` in the T3 checks); install what a script reports as missing. See [docs/theory/README.md](docs/theory/README.md).
@@ -109,6 +110,7 @@ Some scripts import further packages (for example `iapws` in the T3 checks); ins
   - [T3 IF97 Chebyshev surrogates](docs/theory/T3-if97-surrogates.md)
   - [T4 point kinetics, decay heat, poisoning](docs/theory/T4-point-kinetics.md)
   - [T5 radial conduction](docs/theory/T5-radial-conduction.md)
+  - [T8 steady states, pseudo-transient continuation, calibration equations](docs/theory/T8-steady-state.md)
 - [docs/roadmap-dcd-steady.md](docs/roadmap-dcd-steady.md): roadmap to the APR1400 DCD steady state (gates M1 and M2, work packages, dependencies); decisions D21 and D22.
 - [app/apr1400/validation/steady-state.md](app/apr1400/validation/steady-state.md): DCD full-power steady-state target values with sources, the acceptance metric, and the assumptions for unpublished data (D23).
 - [docs/dg.md](docs/dg.md): implicit space-time DG slab for scalar conservation laws (L0-D).
