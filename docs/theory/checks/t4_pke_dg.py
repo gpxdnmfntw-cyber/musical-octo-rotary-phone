@@ -127,6 +127,10 @@ print("   Lam ->0:  |n_DG(Lam)-n_DG(0)|/n =", ["%.2e" % x for x in errs])
 rates = [errs[i] / errs[i + 1] for i in range(len(errs) - 1)]
 report("DG(2) solution converges to the DAE-DG solution as Lam->0 at rate O(Lam)",
        all(abs(r - 10) < 1.5 for r in rates[-3:]), f"(ratios {['%.2f' % r for r in rates]})")
+dn = u0[0] * BETA / (BETA - rho) - u0[0]   # prompt-jump amplitude n(0+) - n(0-)
+pred = (N + 1) * Lams[-1] * dn / (h * (BETA - rho)) / ref0[0]
+report("leading prompt-layer error of DG(N): (N+1) Lam dn / (h (beta-rho) n_end) (from zR(z) -> (-1)^(N+1)(N+1))",
+       abs(errs[-1] / pred - 1) < 0.1, f"(measured {errs[-1]:.3e}, predicted {pred:.3e})")
 # value of n at start of slab for DAE limit vs prompt jump formula, tiny slab
 ref_s, slab_s, s_s = dg_scaled(0.0, N, 1e-6)
 n_plus = s_s.evaluate(slab_s, 0.0)[0, 0]
@@ -217,5 +221,32 @@ for N, thr in ((1, 2.2), (2, 4.2), (3, 5.5)):
 for N in (1, 2, 3):
     report(f"stiff regime, Galerkin/Gauss-point enforcement, N={N}: algebraic variable only order N+1",
            abs(stiff[("gauss", N)] - (N + 1)) < 0.35, f"(observed {stiff[('gauss', N)]:.2f})")
+
+# ---------------------------------------------------------------- (7) real poles of R: singular slab matrix
+Lam = 2e-5
+rho = 0.003
+A = pke_matrix(rho, Lam)
+w0 = np.max(np.linalg.eigvals(A).real)
+fl = lambda t, u: A @ u
+
+
+def jac_cond(N, h):
+    sv = SlabDG(N, "radau")
+    U = np.tile(pke_equilibrium(), (N + 1, 1))
+    n = U.size
+    J = np.zeros((n, n))
+    for k in range(n):
+        Uc = U.astype(complex)
+        Uc.flat[k] += 1e-30j
+        J[:, k] = sv.residual(Uc, 0, h, fl, pke_equilibrium()).ravel().imag / 1e-30
+    return np.linalg.cond(J)
+
+
+for N, pole in ((0, 1.0), (2, 3.6378), (4, 6.2867)):
+    c_pole, c_off = jac_cond(N, pole / w0), jac_cond(N, 0.8 * pole / w0)
+    report(f"N={N}: slab Jacobian is (nearly) singular when h*omega_0 = {pole} (real pole of R)", c_pole > 1e3 * c_off,
+           f"(cond {c_pole:.1e} vs {c_off:.1e}; omega_0={w0:.4f}/s)")
+c1p, c1o = jac_cond(1, 3.0 / w0), jac_cond(1, 2.4 / w0)
+report("N=1: no real pole, no singular step size", c1p < 10 * c1o, f"(cond {c1p:.1e} vs {c1o:.1e})")
 
 sys.exit(0 if ok_all else 1)

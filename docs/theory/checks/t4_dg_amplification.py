@@ -140,7 +140,7 @@ for N in range(0, 9):
         umin = min(np.min(uf(tt, zi)) for zi in zz)
     summary[N] = (len(negreal) == 0, float(Rv.min()), mono, umin)
     print(f"  N={N}: P_N has negative real zero: {len(negreal) > 0}; min_z R = {Rv.min(): .4f}; "
-          f"R monotone on z<0: {mono}; min over slab of u/u0 = {umin}")
+          f"R monotone on z<0: {mono}; min over slab of u/u0 = {umin}; negative zeros of P_N: {[round(float(sp.re(r)), 4) for r in negreal]}")
 report("N=0 (implicit Euler): R>0 and slab-positive", summary[0][0] and summary[0][3] >= 0)
 report("N=1: R changes sign for z<-3 (positivity lost)", not summary[1][0] and summary[1][1] < -0.05)
 report("N=2: R>0 on z<0 (slab-end) but see slab-interior minimum above", summary[2][0])
