@@ -6,6 +6,7 @@
 //     spectrally to the pointwise sources.
 //  3. The symbolic check (tools/verification/mms_gen.py check, ctest verify_mms_symbolic)
 //     verifies the generator against 50-digit evaluation.
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>

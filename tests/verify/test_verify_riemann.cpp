@@ -3,6 +3,7 @@
 //  * Conservation/Rankine-Hugoniot check by integrating the self-similar solution:
 //      int_{-S}^{S} U(xi) dxi = S (U_L + U_R) - (F_R - F_L),  S > all wave speeds,
 //    for ideal, stiffened and two-EOS (water-air) problems, with and without vacuum.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 

@@ -4,6 +4,7 @@
 //  * invariants of the full solution: mass flow, total enthalpy, isentropy, Rankine-Hugoniot
 //    across the standing shock;
 //  * discrete steady residual of the quasi-1D Euler equations by spectral differentiation.
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>

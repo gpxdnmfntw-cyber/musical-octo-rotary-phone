@@ -1,4 +1,5 @@
 // Self-tests: error norms / convergence utilities, hydrostatic and acoustic references (WP L1-V).
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>

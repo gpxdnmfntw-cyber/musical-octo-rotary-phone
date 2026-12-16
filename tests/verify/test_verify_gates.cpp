@@ -1,5 +1,6 @@
 // Consistency of the gate table with docs/verification/L1.md (WP L1-V): every gate id is
 // documented, ids are unique, expected orders are as stated.
+#include <algorithm>
 #include <fstream>
 #include <sstream>
 #include <string>
