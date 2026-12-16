@@ -1,0 +1,8 @@
+stdg_add_test(test_cheb_basis SOURCES test_cheb_basis.cpp LABELS cheb)
+stdg_add_test(test_cheb_calculus SOURCES test_cheb_calculus.cpp LABELS cheb)
+stdg_add_test(test_cheb_product SOURCES test_cheb_product.cpp LABELS cheb)
+stdg_add_test(test_cheb_legendre SOURCES test_cheb_legendre.cpp LABELS cheb)
+stdg_add_test(test_cheb_time_dg SOURCES test_cheb_time_dg.cpp LABELS cheb)
+stdg_add_test(test_cheb_spectral SOURCES test_cheb_spectral.cpp LABELS cheb)
+stdg_add_test(test_cheb_tensor SOURCES test_cheb_tensor.cpp LABELS cheb)
+stdg_add_test(test_cheb_noalloc SOURCES test_cheb_noalloc.cpp LABELS cheb)
