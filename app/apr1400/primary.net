@@ -1,0 +1,164 @@
+stdg-net 1
+# APR1400 primary loop, first sketch (WP-DATA, issue #79). Geometry and component data come from
+# app/apr1400/plant.kv (DCD Tier 2 Rev 3, ADAMS ML18228A651 Table 4.4-8 and ML18228A652 Tables
+# 5.1.1-3, 5.4.1-1, 5.4.2-1, 5.4.10-1); values derived here are listed in app/apr1400/README.md.
+#
+# What this is: two loops, each with one hot leg, one steam generator (one equivalent U-tube
+# pipe holding all 13,102 tubes), two suction legs, two RCPs (pump placeholders with the rated
+# head as constant dp) and two discharge legs; a single lumped reactor vessel volume; the
+# pressurizer on a surge line from the Loop 2 hot leg. Not included: vessel internals and core
+# (one volume), secondary side, spray line, heaters, RCP characteristics (not public), form
+# losses (K values not public, so no k= attributes), wall roughness (not public).
+# Elevations: z = 0 is the reactor vessel nozzle centreline (DCD reference); gravity is -z.
+# Plan-view positions are NOT public: each pipe is laid out in the x-z plane from its own origin
+# with its tabulated length and elevation change; volumes and pumps carry the elevation offsets.
+# Flow direction in every pipe: RV -> hot leg -> SG -> suction leg -> pump -> discharge leg -> RV.
+
+gravity 0 0 -9.80665
+# ---- hot legs: 42 in ID, 4.3 m, centreline z = 0.10 (mid of the tabulated -0.53 .. 0.73 envelope)
+pipe HL1
+  point 0 0 0.10
+  point 4.3 0 0.10
+  area const 0.893832
+  dh 1.0668
+  degree 4
+  h_max 1.1
+endpipe
+# Loop 2 hot leg split at an ASSUMED surge-nozzle position (mid-length; position not public)
+pipe HL2A
+  point 0 0 0.10
+  point 2.15 0 0.10
+  area const 0.893832
+  dh 1.0668
+  degree 4
+  h_max 1.1
+endpipe
+pipe HL2B
+  point 2.15 0 0.10
+  point 4.3 0 0.10
+  area const 0.893832
+  dh 1.0668
+  degree 4
+  h_max 1.1
+endpipe
+# ---- steam generator 1: equivalent single U-tube, A = 13,102 x pi/4 (16.9164 mm)^2, L = 20.7 m,
+# legs from the tubesheet (z = 2.05) up to the apex (z = 11.54), modelled as a rectangular U: two legs of 9.49 m and a 1.72 m top, total 20.7 m (derived; true U-bend radii not public)
+pipe TUBES1
+  point 0 0 2.05
+  point 0 0 11.54
+  point 1.72 0 11.54
+  point 1.72 0 2.05
+  corner 1
+  corner 2
+  area const 2.944716
+  dh 0.0169164
+  degree 6
+  h_max 1.0
+endpipe
+# ---- steam generator 2: equivalent single U-tube, A = 13,102 x pi/4 (16.9164 mm)^2, L = 20.7 m,
+# legs from the tubesheet (z = 2.05) up to the apex (z = 11.54), modelled as a rectangular U: two legs of 9.49 m and a 1.72 m top, total 20.7 m (derived; true U-bend radii not public)
+pipe TUBES2
+  point 0 0 2.05
+  point 0 0 11.54
+  point 1.72 0 11.54
+  point 1.72 0 2.05
+  corner 1
+  corner 2
+  area const 2.944716
+  dh 0.0169164
+  degree 6
+  h_max 1.0
+endpipe
+pipe SL1A
+  point 0 0 -0.08
+  point 7.2231 0 -2.66
+  area const 0.456037
+  dh 0.762
+  degree 4
+  h_max 1.3
+endpipe
+pipe CL1A
+  point 0 0 0
+  point 5.88 0 0
+  area const 0.456037
+  dh 0.762
+  degree 4
+  h_max 1.0
+endpipe
+pipe SL1B
+  point 0 0 -0.08
+  point 7.2231 0 -2.66
+  area const 0.456037
+  dh 0.762
+  degree 4
+  h_max 1.3
+endpipe
+pipe CL1B
+  point 0 0 0
+  point 5.88 0 0
+  area const 0.456037
+  dh 0.762
+  degree 4
+  h_max 1.0
+endpipe
+pipe SL2A
+  point 0 0 -0.08
+  point 7.2231 0 -2.66
+  area const 0.456037
+  dh 0.762
+  degree 4
+  h_max 1.3
+endpipe
+pipe CL2A
+  point 0 0 0
+  point 5.88 0 0
+  area const 0.456037
+  dh 0.762
+  degree 4
+  h_max 1.0
+endpipe
+pipe SL2B
+  point 0 0 -0.08
+  point 7.2231 0 -2.66
+  area const 0.456037
+  dh 0.762
+  degree 4
+  h_max 1.3
+endpipe
+pipe CL2B
+  point 0 0 0
+  point 5.88 0 0
+  area const 0.456037
+  dh 0.762
+  degree 4
+  h_max 1.0
+endpipe
+# ---- surge line: 22.45 m, flow area 0.05 m2 (DCD T4.4-8), rising from the Loop 2 hot leg to z = 6.08
+pipe SURGE
+  point 2.15 0 0.10
+  point 23.7889 0 6.08
+  area const 0.05
+  degree 4
+  h_max 3.8
+endpipe
+
+# ---- junction on the Loop 2 hot leg (surge nozzle)
+junction JSURGE HL2A:end HL2B:start SURGE:start
+
+# ---- reactor vessel as ONE volume: V = 164.48 m3 (cold), centre at core mid-height z = -3.455
+volume RV V=164.48 z=-3.455 HL1:start HL2A:start CL1A:end CL1B:end CL2A:end CL2B:end
+
+# ---- steam generator plenums: 12.31 m3 each, mid-height z = 0.945 of the -0.16 .. 2.05 envelope
+volume SG1_IN V=12.31 z=0.945 HL1:end TUBES1:start
+volume SG1_OUT V=12.31 z=0.945 TUBES1:end SL1A:start SL1B:start
+volume SG2_IN V=12.31 z=0.945 HL2B:end TUBES2:start
+volume SG2_OUT V=12.31 z=0.945 TUBES2:end SL2A:start SL2B:start
+
+# ---- RCPs: dp = rho g H = 744.9 x 9.80665 x 109.7 = 8.0136e5 Pa constant (placeholder, no curves public)
+pump P1A SL1A:end CL1A:start dp=8.0136e5
+pump P1B SL1B:end CL1B:start dp=8.0136e5
+pump P2A SL2A:end CL2A:start dp=8.0136e5
+pump P2B SL2B:end CL2B:start dp=8.0136e5
+
+# ---- pressurizer: 67.96 m3, centre z = 14.41 (derived from level top 14.14 m, area 4.69 m2)
+volume PZR V=67.96 z=14.41 SURGE:end

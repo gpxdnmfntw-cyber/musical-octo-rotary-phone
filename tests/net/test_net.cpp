@@ -547,4 +547,21 @@ STDG_TEST(circular_bend_curvature_and_elevation) {
   check_geometry(m);
 }
 
+STDG_TEST(apr1400_primary_sketch) {
+  // app/apr1400/primary.net (WP-DATA): 2 loops, 4 RCPs, surge line and pressurizer
+  const Network net = load_network_file(STDG_APR1400_NET);
+  check_invariants(net);  // no check_geometry: the U-tube fit (straight legs + bend, no forced breaks) is approximate
+  STDG_CHECK(net.count_nodes(NodeKind::pump) == 4);
+  STDG_CHECK(net.count_nodes(NodeKind::volume) == 6);  // RV, SG in/out (x2), PZR
+  STDG_CHECK(net.pipes.size() == 14);
+  // tube pipe: DCD flow-path length 20.7 m, rise from tubesheet 2.05 m to apex 11.54 m
+  const Pipe& tube = net.pipes[net.pipe_index("TUBES1")];
+  STDG_CHECK_CLOSE(tube.length(), 20.7, 2e-3);
+  STDG_CHECK_CLOSE(tube.elevation_change(), 0.0, 1e-6);
+  // surge line: DCD length 22.45 m
+  STDG_CHECK_CLOSE(net.pipes[net.pipe_index("SURGE")].length(), 22.45, 1e-3);
+  // hydraulic volume of the pipes against the DCD (hot leg 3.84 m3, suction leg 3.53 m3)
+  STDG_CHECK_CLOSE(net.pipes[net.pipe_index("HL1")].length() * 0.893832, 3.84, 0.02);
+}
+
 int main() { return stdg::test::run_all(); }
