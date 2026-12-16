@@ -28,11 +28,12 @@ Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and c
 | `include/stdg/geom/` | Pipe centerline curves from 3D point sets (arc length, tangent, curvature) |
 | `include/stdg/dg/` | Implicit space-time DG for scalar laws, slab system, block-tridiagonal solve, time marching |
 | `include/stdg/solver/` | KINSOL wrapper, vector adapter, block-Jacobi and dense-LU preconditioning |
-| `include/stdg/euler/` | Quasi-1D single-phase Euler kernels: state, EOS concept, fluctuations, element residual, dual numbers |
+| `include/stdg/euler/` | Quasi-1D single-phase Euler kernels: state, EOS concept, fluctuations, element residual, dual numbers; wall friction and form losses (`friction.hpp`, `source_kernel.hpp`) |
 | `include/stdg/net/` | Pipe network input format, topology, components, boundary conditions, time series |
 | `include/stdg/precond/` | Network preconditioner: block-line LU with low-rank couplings, junction Schur complement, reuse |
 | `include/stdg/eos/if97/` | Reference IAPWS-IF97 and thermodynamic potentials (under `include/stdg/eos/`) |
 | `include/stdg/eos/surrogate_a/` | Candidate (A) Chebyshev EOS surrogate `s(rho,e)`, tables, jets, Euler adapter |
+| `include/stdg/eos/transport/` | Transport properties of water (`stdg::eos::transport`): IAPWS 2008 viscosity and IAPWS 2011 thermal conductivity, their Chebyshev surrogates, viscosity in the EOS variables `(rho,e)`; shared by friction and heat transfer |
 | `include/stdg/verify/` | Exact and manufactured reference solutions and gate helpers for L1 |
 | `src/dg/` | Compiled part of `stdg::dg` (slab system, block-tridiagonal) |
 | `src/eos/` | IF97 reference implementation, coefficient tables, inverse solves |
@@ -45,6 +46,7 @@ Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and c
 | `cmake/Sundials.cmake` | Fetches and builds the pinned SUNDIALS; defines `stdg::sundials` |
 | `tools/ci/` | CI checks: `check_chebyshev_only.py` (D15) and `check_readme_sync.py` (README entries) |
 | `tools/decay_heat/` | Generator for the decay-heat data files (see its README) |
+| `tools/friction/` | High-precision Colebrook reference values for the friction tests |
 | `tools/if97/` | IF97 coefficient check, cross-check against independent implementations, reference evaluator |
 | `tools/verification/` | Symbolic manufactured-solution generator and checker, with pinned `requirements.txt` |
 | `data/decay_heat/` | Public decay-heat data (ENDF/B-VIII.0 summation), fit and validation reports; provenance in its README |
@@ -109,6 +111,7 @@ Some scripts import further packages (for example `iapws` in the T3 checks); ins
 - [docs/dg.md](docs/dg.md): implicit space-time DG slab for scalar conservation laws (L0-D).
 - [docs/solver.md](docs/solver.md): KINSOL backend and Newton–Krylov wrapper (L0-C).
 - [docs/euler.md](docs/euler.md): quasi-1D Euler kernels (L1-A).
+- [docs/friction.md](docs/friction.md): single-phase wall friction, form losses and water transport properties (WP-FRIC).
 - [docs/net-format.md](docs/net-format.md): network input format `stdg-net 1` (L1-C); examples in [docs/examples/net/](docs/examples/net/).
 - [docs/precond.md](docs/precond.md): network preconditioner (L1-E).
 - [docs/verification/L1.md](docs/verification/L1.md): L1 verification cases, norms and orders.

@@ -23,6 +23,11 @@
 // M_c = d(rho, rho u, rho E)/d(rho, u, p) and A_bar = (A_L + A_R)/2, with
 //  * hydrostatic correction: dp* = dp + dphi int A rho dsigma / A_bar, i.e. the pressure
 //    jump minus the jump that balances gravity on the chosen path;
+//  * form-loss correction (WP-FRIC #85, docs/friction.md): a face with loss coefficient
+//    K = opt.form_loss adds F^ = (K/2) A_bar rho_bar u_bar|u_bar| to D^- + D^+ (momentum,
+//    split equally) and dp* gains F^/A_bar, so the pressure jump that balances the loss is
+//    a stationary wave like the hydrostatic jump and is not damped as an acoustic wave
+//    (without it the steady loss is off by O(M), the defect of T6 Num 2.4);
 //  * Harten's entropy fix on the acoustic |lambda| (delta = harten * c, C^1); the contact
 //    |u| is not modified, so a stationary contact (u = 0) produces no dissipation;
 //  * z = 1 for dissipation::roe (DEFAULT). dissipation::roe_lm (opt-in, not validated)
@@ -64,6 +69,7 @@ struct fluctuation_options {
   dissipation kind = dissipation::roe;
   real harten = 0.1;      ///< entropy-fix width delta = harten * c_bar for the acoustic fields
   real mach_cutoff = 0;   ///< lower bound M_cut of z (roe_lm only; no recommended value, D16)
+  real form_loss = 0;     ///< loss coefficient K >= 0 of the face (0: none; docs/friction.md)
 };
 
 template <class T>
@@ -129,7 +135,9 @@ template <class T, Eos E>
   // Primitive jumps with the hydrostatic correction of the pressure jump.
   const T drho = wr.rho - wl.rho;
   const T du = wr.u - wl.u;
-  const T dpstar = (wr.p - wl.p) + (gr.phi - gl.phi) * path_mass(wl, wr, gl, gr) / Am;
+  // Face form loss F^ = (K/2) A_bar rho_bar u_bar |u_bar| (zero for K = 0 or at rest).
+  const T loss = opt.form_loss != 0 ? 0.5 * opt.form_loss * Am * rho * u * absolute(u) : T(0.0);
+  const T dpstar = (wr.p - wl.p) + (gr.phi - gl.phi) * path_mass(wl, wr, gl, gr) / Am + loss / Am;
 
   // Primitive dissipation vector (d_rho, d_u, d_p).
   T d_rho{}, d_u{}, d_p{};
@@ -166,7 +174,7 @@ template <class T, Eos E>
                      Am * ((0.5 * u * u + kappa) * d_rho + rho * u * d_u + eps * d_p)};
 
   for (std::size_t i = 0; i < 3; ++i) {
-    const T central = 0.5 * ((fr[i] - fl[i]) + ncp[i]);
+    const T central = 0.5 * ((fr[i] - fl[i]) + ncp[i] + (i == 1 ? loss : T(0.0)));
     r.dm[i] = central - 0.5 * d[i];
     r.dp[i] = central + 0.5 * d[i];
   }

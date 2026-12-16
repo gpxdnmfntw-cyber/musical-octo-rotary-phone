@@ -10,3 +10,5 @@ stdg_add_test(test_surrogate_a SOURCES test_surrogate_a.cpp LIBS stdg_if97 LABEL
 if(EXISTS ${PROJECT_SOURCE_DIR}/include/stdg/euler/eos.hpp)
   stdg_add_test(test_surrogate_a_euler SOURCES test_surrogate_a_euler.cpp LIBS stdg_if97 LABELS eos)
 endif()
+# Transport properties (WP-FRIC #85); the (rho, e) adapter uses the Euler friction concept.
+stdg_add_test(test_transport SOURCES test_transport.cpp LIBS stdg_if97 LABELS eos)

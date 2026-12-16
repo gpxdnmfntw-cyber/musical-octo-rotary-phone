@@ -71,6 +71,8 @@ with $r_{1,3}=(1,\mp c/\rho,c^2)$, $r_2=(1,0,0)$ and $M_c=\partial(\rho,\rho u,\
 
    Deriving a cutoff from the discretization (e.g. the acoustic CFL of the time-DG slab) is left to the L1-V gate WP, where the sawtooth, water hammer and Mach $10^{-3}$ accuracy are gate cases. $M_{cut}>M$ reintroduces a momentum dissipation $\rho cM_{cut}\Delta u$.
 
+4. **Form-loss correction** (WP-FRIC, [friction.md](friction.md)): with `fluctuation_options::form_loss` $=K$ the face adds $\hat F=\tfrac K2\bar A\bar\rho\bar u|\bar u|$ to the momentum component of $D^-+D^+$ (split equally) and $\hat F/\bar A$ to $\Delta p^*$, so the pressure jump that balances the loss is a stationary wave, like the hydrostatic jump. $K=0$ is the default and changes nothing.
+
 **Rusanov** is available as `dissipation::rusanov`, with $d=\bar A s M_c\,\Delta w^*$. It is robust and intended as the basis for the low-order fallback.
 
 **Jacobian kinks.** Branches are differentiated on the active branch (C10). The residual is only $C^0$ at three places: $M_{loc}=1$, $M_{loc}=M_{cut}$ (roe_lm only), and $|u_L|/c_L=|u_R|/c_R$. At a stationary contact ($\bar u=0$, $\Delta\rho\ne0$), which is exactly the advertised well-balanced state, the frozen derivative of $|\bar u|\Delta\rho$ is $0$ while the one-sided derivatives are $\pm\tfrac12\Delta\rho$.
@@ -113,6 +115,7 @@ For a general EOS ($q_3=A\rho e(\rho,p)$ not polynomial) the hydrostatic state i
 Each kernel is written once, templated on the scalar type. `dual<n>` (forward mode) propagates exact derivatives through the rational algebra. The EOS contributes its analytic partials through `chain2`, and IF97 surrogates will supply exact coefficient derivatives the same way. Branches ($|\cdot|$, min, max, Harten) are differentiated on the active branch, as T1 C10 requires.
 
 - `flux_jacobian` and `nonconservative_jacobian` are $3\times3$.
+- `dual` also provides `log`, `exp` and `pow` (real exponent), used by the friction factor.
 - `fluctuation_jacobian` returns $\partial D^\mp/\partial q_{L,R}$, used for the face couplings of the line-solve preconditioner.
 
 All of these are checked against fourth-order finite differences.
