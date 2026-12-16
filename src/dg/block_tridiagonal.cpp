@@ -3,6 +3,7 @@
 #include "stdg/dg/block_tridiagonal.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 #include "stdg/solver/dense_lu.hpp"
 
@@ -26,6 +27,16 @@ void gemv_sub(std::span<const real> A, std::span<const real> x, std::span<real> 
     for (std::size_t j = 0; j < b; ++j) s += A[i * b + j] * x[j];
     y[i] -= s;
   }
+}
+
+real norm_inf(std::span<const real> A, std::size_t b) {
+  real m = 0;
+  for (std::size_t i = 0; i < b; ++i) {
+    real r = 0;
+    for (std::size_t j = 0; j < b; ++j) r += std::abs(A[i * b + j]);
+    m = std::max(m, r);
+  }
+  return m;
 }
 
 // X <- D^{-1} X column by column (D given by its LU).
@@ -97,6 +108,7 @@ bool BlockTridiagonal::factorize() {
   const auto b = static_cast<std::size_t>(b_);
   const auto K = static_cast<std::size_t>(K_);
   const std::size_t bb = b * b;
+  growth_ = 0;
   D_ = B_;  // D_i initialised with B_i; modified in place
   piv_.assign(K * b, 0);
   E_.assign((K - 1) * bb, 0.0);  // last-column fill of rows 0..K-2; holds Y_i = D_i^{-1} E_i after
@@ -126,6 +138,7 @@ bool BlockTridiagonal::factorize() {
     auto Y = sub(E_, i);
     lu_solve_matrix(Di, pi, X, b, col);
     lu_solve_matrix(Di, pi, Y, b, col);
+    growth_ = std::max({growth_, norm_inf(X, b), norm_inf(Y, b)});
     std::copy(Fcur.begin(), Fcur.end(), sub(F_, i).begin());
     if (i + 2 < K) {
       // Row i+1: D_{i+1} -= A_{i+1} X_i ; E_{i+1} -= A_{i+1} Y_i.
