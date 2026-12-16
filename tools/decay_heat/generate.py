@@ -27,7 +27,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from endf import library_id, read_decay, read_fission_energy, read_yields  # noqa: E402
-from fetch import INPUTS, MIRROR, NFY_CROSSCHECK, verify  # noqa: E402
+from fetch import INPUTS, MIRROR, NFY_CROSSCHECK, OFFICIAL, verify  # noqa: E402
 from fit import error_by_decade, evaluate, fit_nnls, lambda_grid  # noqa: E402
 from summation import EV, build_chain, initial_vector, load_library, pulse_inventory  # noqa: E402
 
@@ -46,9 +46,10 @@ PRUNE_SHARE = 1e-6  # drop groups contributing less than this fraction of f(t) e
 T_SHORT = 1e-5
 
 TERMS = ("ENDF/B-VIII.0 is public evaluated nuclear data produced by CSEWG and distributed free of charge by "
-         "NNDC/BNL (www.nndc.bnl.gov/endf-b8.0); no licence restriction is stated in the library. This file "
-         "contains only numbers derived by the processing below (fitted coefficients) and public decay constants "
-         "and energies; it reproduces no ENDF file and no ANSI/ANS-5.1 data.")
+         "NNDC/BNL; neither the library files nor the NNDC download pages (checked 2026-12-16) state a licence "
+         "restriction; NNDC asks users to cite D.A. Brown et al., Nucl. Data Sheets 148 (2018) 1. This file contains "
+         "only numbers derived by the processing below (fitted coefficients) and public decay constants and "
+         "energies; it reproduces no ENDF file and no ANSI/ANS-5.1 data.")
 
 
 def git_state() -> tuple[str, bool]:
@@ -215,12 +216,15 @@ def main() -> int:
                 "ENDF-349), MF8/MT454 independent yields",
                 f"  E_rec      : ENDF/B-VIII.0 neutron sublibrary {nfile}, MF1/MT458 at {energy:g} eV: "
                 "ER = EFR+ENP+END+EGP+EGD+EB (total less neutrinos; capture gammas not included)",
-                f"  obtained   : {MIRROR['url']} @ {MIRROR['commit']} (mirror of the NNDC distribution), verified by "
-                "SHA-256:",
+                f"  obtained   : {OFFICIAL['base']}ENDF-B-VIII.0_{{decay,nfy,neutrons}}.zip (NNDC, official), "
+                f"retrieved {OFFICIAL['retrieved']};",
+                "               zip SHA-256: " + ", ".join(f"{k} {v}" for k, v in OFFICIAL["zips"].items()) + ";",
+                "               extracted files verified by SHA-256:",
                 f"               decay sublibrary digest {INPUTS['ENDF-B-VIII.0_decay']['digest']}",
                 f"               {yfile} {INPUTS['ENDF-B-VIII.0_nfy/' + yfile]}",
                 f"               {nfile} {INPUTS['ENDF-B-VIII.0_neutrons/' + nfile]}",
-                f"  crosscheck : {INPUTS['ENDF-B-VIII.0_decay']['crosscheck']}; {NFY_CROSSCHECK}",
+                f"  mirrors    : identical files in {MIRROR['url']}@{MIRROR['commit']} (fetch.py --mirror); "
+                f"{INPUTS['ENDF-B-VIII.0_decay']['crosscheck']}; {NFY_CROSSCHECK}",
                 f"  terms      : {TERMS}",
                 "",
                 "PROCESSING (tools/decay_heat, MIT)",

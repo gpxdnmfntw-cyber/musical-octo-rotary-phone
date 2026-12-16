@@ -2,9 +2,15 @@
 
     python -I validate.py ../../data/decay_heat /tmp/dhdata/nis
 
-Measurements: the IAEA CoNDERC fission decay-heat archive (www-nds.iaea.org/conderc) as converted to JSON in
-github.com/nuclidahq/nis, benchmarks/fission_decay_heat, at the pinned commit NIS_COMMIT (fetched with --fetch). The
-measured values are NOT copied into this repository; only C/E statistics are written. Original references are listed
+Measurements: the IAEA CoNDERC fission decay-heat archive (official source CONDERC_URL, data under
+https://www-nds.iaea.org/data/fission/expDataSystem/), read here from its JSON conversion in github.com/nuclidahq/nis,
+benchmarks/fission_decay_heat, at the pinned commit NIS_COMMIT (fetched with --fetch), because the IAEA file server
+refuses plain automated downloads (HTTP 403). On 2026-12-16 the official CSV files U235_thermal/Dickens_pulse,
+U235_thermal/Tobias_pulse, U235_thermal/MacMahon_1000, Pu241_thermal/Dickens_pulse and U238_fast/Akiyama_pulse were
+read from the IAEA site and found identical (times, values, uncertainties) to the conversion. IAEA terms of use
+(https://www.iaea.org/about/terms-of-use): IAEA content may be used and reproduced with acknowledgement of the IAEA as
+the source; database data are provided free of charge for educational and informational use and may include third-party
+data. The measured values are NOT copied into this repository; only C/E statistics are written. Original references are listed
 in REFERENCES. Pulse data are t*f(t) [MeV/fission]; irradiation data are P(t)/F [MeV per fission/s] after an
 irradiation of T s at a constant fission rate F, computed from the fit as sum_j alpha_j/lambda_j exp(-lambda_j t)
 (1 - exp(-lambda_j T)) (the convolution of T4 Proposition 3.1).
@@ -22,6 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
+CONDERC_URL = "https://www-nds.iaea.org/conderc/fission"
 NIS_URL = "https://github.com/nuclidahq/nis"
 NIS_COMMIT = "96f0e99cca2e74f9e9877db3d3cee3e327ae8a60"
 NIS_DIR = "benchmarks/fission_decay_heat"
@@ -112,7 +119,8 @@ def main(data: Path, nis: Path) -> int:
         fetch_nis(nis)
     out = ["Validation of the ENDF/B-VIII.0 summation data set (exponential fits) against fission decay-heat "
            "measurements",
-           f"measurements: IAEA CoNDERC fission archive via {NIS_URL} @ {NIS_COMMIT} ({NIS_DIR});",
+           f"measurements: IAEA CoNDERC fission archive ({CONDERC_URL}; acknowledgement: IAEA Nuclear Data Section),",
+           f"read from its conversion {NIS_URL} @ {NIS_COMMIT} ({NIS_DIR}); five official CSV files checked identical;",
            "measured values are not reproduced here. C/E = calculated / measured; z = (C - E) / sigma_E.",
            "",
            f"{'case':38s} {'qty':5s} {'n':>3s} {'t range [s]':>17s} {'mean C/E':>8s} {'min':>6s} {'max':>6s} "

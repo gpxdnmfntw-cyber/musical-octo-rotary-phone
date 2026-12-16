@@ -2,11 +2,13 @@
 
     python -I fetch.py /tmp/dhdata/endfb80
 
-The primary distributor (NNDC/BNL, www.nndc.bnl.gov/endf-b8.0) may not be reachable from the build environment, so
-the files are taken from a pinned commit of a public mirror (Sandia National Laboratories' NJOY2016 regression data
-set) and checked against SHA-256 digests. The same digests were found in two further independent mirrors
-(see INPUTS[...]['crosscheck']); nothing from these repositories other than the listed ENDF files is used, and no
-ENDF file is committed to this repository. The output directory is laid out as
+Primary source: the official distribution of the National Nuclear Data Center (NNDC/BNL), the sublibrary zip files
+under OFFICIAL['base'] (ENDF/B-VIII.0, DIST-FEB18). Each zip and each extracted file is checked against the SHA-256
+digests below (recorded on OFFICIAL['retrieved']). If NNDC cannot be reached, `--mirror` takes the same files from a
+pinned commit of a public mirror (Sandia National Laboratories' NJOY2016 regression data set); its files have the
+same digests, as do two further independent mirrors (see INPUTS[...]['crosscheck']). No ENDF file is committed to
+this repository. The neutron sublibrary zip is about 310 MB; only MF1/MT458 of four files is used. The output
+directory is laid out as
 
     <out>/ENDF-B-VIII.0_decay/dec-*.endf   <out>/ENDF-B-VIII.0_nfy/nfy-*.endf   <out>/ENDF-B-VIII.0_neutrons/n-*.endf
 """
@@ -19,6 +21,16 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+OFFICIAL = {
+    "base": "https://www.nndc.bnl.gov/endf-b8.0/zips/",
+    "retrieved": "2026-12-16",
+    "zips": {
+        "ENDF-B-VIII.0_decay.zip": "9087395f6d74fe35b47bb4c8b37ef53b44e67569196c933f835a53cdf8d03d5e",
+        "ENDF-B-VIII.0_nfy.zip": "92c5371fdb21eecf4989f48828671b904186abc6386b3d7510c8fcee2ee5ffcf",
+        "ENDF-B-VIII.0_neutrons.zip": "a1cced11710eb36690c5ad7b64d414465c5849f5428904049c864e9beca28894",
+    },
+}
 
 MIRROR = {
     "url": "https://github.com/sandialabs/xsec",
@@ -79,10 +91,38 @@ def _git(*args: str, cwd: Path) -> None:
     subprocess.run(["git", *args], cwd=cwd, check=True)
 
 
-def fetch(out: Path) -> None:
+def fetch_official(out: Path) -> None:
+    """Download the NNDC sublibrary zips with plain curl, verify them, extract the needed files."""
+    import zipfile
+    wanted = {rel.split("/")[1] for rel in INPUTS if "/" in rel}
+    with tempfile.TemporaryDirectory(prefix="dh_nndc_") as tmp:
+        for name, digest in OFFICIAL["zips"].items():
+            z = Path(tmp) / name
+            subprocess.run(["curl", "-sSf", "--retry", "3", "-o", str(z), OFFICIAL["base"] + name], check=True)
+            if sha256(z) != digest:
+                raise SystemExit(f"{name}: SHA-256 mismatch")
+            sub = name[:-4]
+            (out / sub).mkdir(parents=True, exist_ok=True)
+            with zipfile.ZipFile(z) as zf:
+                for member in zf.namelist():
+                    base = member.rsplit("/", 1)[-1]
+                    if not base.endswith(".endf") or ".." in member or member.startswith("/"):
+                        continue
+                    if sub.endswith("decay") or base in wanted:
+                        (out / sub / base).write_bytes(zf.read(member))
+
+
+def fetch(out: Path, mirror: bool = False) -> None:
     out = out.resolve()
     if out.exists() and not verify(out):
         print(f"{out}: inputs already present and verified")
+        return
+    if not mirror:
+        fetch_official(out)
+        problems = verify(out)
+        if problems:
+            raise SystemExit("input verification failed:\n  " + "\n  ".join(problems))
+        print(f"{out}: inputs fetched from {OFFICIAL['base']} and verified")
         return
     with tempfile.TemporaryDirectory(prefix="dh_mirror_") as tmp:
         repo = Path(tmp) / "mirror"
@@ -107,4 +147,5 @@ def fetch(out: Path) -> None:
 
 
 if __name__ == "__main__":
-    fetch(Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/dhdata/endfb80"))
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    fetch(Path(args[0] if args else "/tmp/dhdata/endfb80"), mirror="--mirror" in sys.argv)
