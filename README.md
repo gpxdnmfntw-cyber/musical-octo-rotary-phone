@@ -16,7 +16,7 @@ Per layer (layer definitions and gates: PLAN.md §3). "Merged" means merged into
 | L2b Kinetics and decay heat | Partly merged | Merged: decay-heat data from ENDF/B-VIII.0 summation (`data/decay_heat/`, `tools/decay_heat/`). In progress: point kinetics, decay heat and poisoning in space-time DG |
 | L3 and later | Not started | No code |
 
-Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and critical flow) and T7 (analytic Jacobians and Chebyshev-structured preconditioners) are under review in open pull requests. Decision D17 (solver scaling) is adopted (PLAN.md §1, ADR 0017); its implementation is in progress. Decision D19 (admissibility, `in_table`/`extended`/`invalid` semantics, $\alpha_{\min}$) is adopted (ADR 0019).
+Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and critical flow) and T7 (analytic Jacobians and Chebyshev-structured preconditioners) are under review in open pull requests. Decision D17 (solver scaling) is adopted (PLAN.md §1, ADR 0017); its implementation is in progress. Decision D19 (admissibility, `in_table`/`extended`/`invalid` semantics, $\alpha_{\min}$) is adopted (ADR 0019). Decision D24 (what a converged KINSOL solve is, recovery after a failed slab, steady-state certificate) is adopted (ADR 0024); the wrapper changes it requires are in progress.
 
 ## Repository layout
 
@@ -97,9 +97,9 @@ Some scripts import further packages (for example `iapws` in the T3 checks); ins
 
 ## Documentation
 
-- [PLAN.md](PLAN.md): design decisions D1–D19, governing equations, layered roadmap, mathematics track, open benchmark items.
+- [PLAN.md](PLAN.md): design decisions D1–D19 and D24, governing equations, layered roadmap, mathematics track, open benchmark items.
 - [CONTRIBUTING.md](CONTRIBUTING.md): issue, branch, pull request, CI and gate workflow, code rules.
-- [docs/decisions/](docs/decisions/README.md): architecture decision records 0001–0019.
+- [docs/decisions/](docs/decisions/README.md): architecture decision records 0001–0019 and 0024.
 - [docs/theory/](docs/theory/README.md): theory manual, the mathematical reference the code is reviewed against.
   - [T1 space-time DG](docs/theory/T1-spacetime-dg.md)
   - [T2 n-phase Baer–Nunziato model](docs/theory/T2-nphase-bn.md)
@@ -122,6 +122,7 @@ Some scripts import further packages (for example `iapws` in the T3 checks); ins
 - **KINSOL default tolerances only (D16).** Nonlinear stopping uses KINSOL defaults; no hand-picked tolerance gates in library defaults or tests. Conditioning and positivity indicators are reported, not used to reject, unless the quantity is exactly invalid.
 - **SI everywhere, per-slab solver scaling (D17).** Unknowns are stored in SI units; the solver scaling is two diagonal vectors recomputed for every slab: `u_scale` from the acoustic magnitude of the slab-start state, `f_scale` from the predictor residual with a round-off floor. No reference Mach number, velocity or pressure.
 - **Admissibility (D19).** A state is rejected only on an exact condition: non-positive area, volume fraction or mass, a non-finite value, EOS status `invalid`, or $c^2\le0$. Negative pressure is admissible where the EOS is valid. `extended` states and $\alpha_k<\alpha_{\min}$ are counted and reported. $\alpha_{\min}$ is a model input (default $u^{1/3}$).
+- **Converged means KINSOL's residual test at the returned iterate (D24).** `KIN_STEP_LT_STPTOL` is converged only if the residual, evaluated at the returned iterate, passes KINSOL's own test; the step test never certifies convergence. Solver numbers that cannot change what is accepted (Krylov sizes, PTC parameters, retry counts) are path parameters: listed, reported when used, never asserted in tests. A steady state is certified when a solve of the steady residual, scaled at the state itself, returns at the initial guess.
 
 ## README upkeep
 

@@ -26,7 +26,7 @@ The draft D17 proposed nondimensional unknowns with acoustic reference scales (Ï
 - **KINSOL tolerances stay at their defaults** (ADR 0016). No reference Mach number, velocity, pressure or length enters.
 - The preconditioner equilibrates internally with (T, U).
 - The PTC mass matrix is diag(T/U), which is dimensionless and of the order of the CFL number, not diag(u_scale/f_scale), which would inherit B.
-- `KIN_STEP_LT_STPTOL` after a full Newton step with a current Jacobian is reported with its own status, not as a stall. Returns at the initial guess are counted in the solver statistics.
+- `KIN_STEP_LT_STPTOL` after a full Newton step with a current Jacobian is reported with its own status, not as a stall. That status is not a converged state (ADR 0024). Returns at the initial guess are counted in the solver statistics.
 
 ## Alternatives considered
 

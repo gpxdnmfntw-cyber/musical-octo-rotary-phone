@@ -1,6 +1,6 @@
 # Architecture decision records
 
-Each record documents one decision from [PLAN.md](../../PLAN.md) §1 (D1–D13, D15–D19) or the mathematics track in PLAN.md §3b. Content is taken from PLAN.md; where PLAN.md records no alternatives, the record says so. ADR 0017 also draws on the assessment in issue #76. D14 (licence) has no record; see LICENSE and CONTRIBUTING.md.
+Each record documents one decision from [PLAN.md](../../PLAN.md) §1 (D1–D13, D15–D19, D24) or the mathematics track in PLAN.md §3b. Content is taken from PLAN.md; where PLAN.md records no alternatives, the record says so. ADR 0017 also draws on the assessment in issue #76. D14 (licence) has no record; see LICENSE and CONTRIBUTING.md.
 
 Format: Title, Status, Context, Decision, Alternatives considered, Consequences.
 
@@ -25,3 +25,6 @@ Format: Title, Status, Context, Decision, Alternatives considered, Consequences.
 | [0017](0017-solver-scaling.md) | Solver scaling: SI unknowns, per-slab scaling at the solver boundary | Accepted | PLAN.md D17, issue #76 |
 | [0018](0018-break-flow-critical-flow-junction.md) | Break flow: resolved open end and critical-flow junction | Accepted | PLAN.md D18 |
 | [0019](0019-admissibility.md) | Admissibility: hard conditions, reported indicators, $\alpha_{\min}$ | Accepted | PLAN.md D19, issue #65 |
+| [0024](0024-kinsol-convergence-recovery-steady-certificate.md) | KINSOL: what converged means, recovery, pseudo-transient continuation and the steady-state certificate | Accepted | PLAN.md D24, PRs #99 and #110, issue #101 |
+
+Record 0024 is written by the decision authority and carries its own alternatives and evidence; PLAN.md holds the summary row. Numbers 0020–0023 (D20–D23) are used by open pull requests.
