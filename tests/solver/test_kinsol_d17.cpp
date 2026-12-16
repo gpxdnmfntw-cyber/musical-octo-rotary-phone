@@ -14,7 +14,6 @@ namespace sv = stdg::solver;
 using sv::CallbackStatus;
 
 namespace {
-constexpr real cubic_root = -1.7692923542386314;
 /// |F(u)| at the returned iterate (the stopping test is on F with f_scale = 1).
 real cubic_residual(real u) { return std::abs(u * u * u - 2 * u + 2); }
 
