@@ -201,6 +201,29 @@ hidden = abs(R_scalar(1, 8.0))
 check("E16 Remark 6.3: an instability with sigma dt = 8 is damped by the N_t = 1 slab map",
       hidden < 1.0, f"|R_{{1,2}}(8)| = {hidden:.3f}")
 
+# Remark 6.4(iii'): complex growth rates. The set {z : |R_{N,N+1}(z)| > 1} on a grid of the plane.
+gx, gy = np.meshgrid(np.linspace(-5.0, 25.0, 1501), np.linspace(-25.0, 25.0, 2501))
+gz = gx + 1j * gy
+inside_disc, in_rhp, im_ext, tails = True, True, [], []
+for Nt in range(4):
+    N = Nt
+    num = sum(factorial(N) * factorial(2 * N + 1 - i) / (factorial(2 * N + 1) * factorial(i) * factorial(N - i)) * gz ** i
+              for i in range(N + 1))
+    den = sum(factorial(N + 1) * factorial(2 * N + 1 - i) / (factorial(2 * N + 1) * factorial(i) * factorial(N + 1 - i))
+              * (-gz) ** i for i in range(N + 2))
+    big = np.abs(num) > np.abs(den) * (1 + 1e-12)
+    in_rhp &= bool(np.all(gx[big] > 0))
+    inside_disc &= bool(np.all(np.abs(gz[big]) < zstar[Nt] + 0.03))
+    im_ext.append(np.abs(gy[big]).max())
+    assert abs(R_scalar(Nt, 0.7 + 0.4j) - (lambda a, b: a / b)(*[
+        sum(c * (0.7 + 0.4j) ** i for i, c in enumerate(cs)) for cs in (
+            [factorial(N) * factorial(2 * N + 1 - i) / (factorial(2 * N + 1) * factorial(i) * factorial(N - i)) for i in range(N + 1)],
+            [factorial(N + 1) * factorial(2 * N + 1 - i) / (factorial(2 * N + 1) * factorial(i) * factorial(N + 1 - i)) * (-1) ** i
+             for i in range(N + 2)])])) < 1e-12
+check("E18 Remark 6.4: for complex z, |R_{N,N+1}(z)| > 1 only in Re z > 0 and inside the disc |z| < z*_N",
+      in_rhp and inside_disc,
+      "largest |Im z| with |R| > 1: " + ", ".join(f"{v:.2f}" for v in im_ext) + " for N_t = 0..3 (grid 0.02)")
+
 # ---------------------------------------------------------------- Prop 5.3: certificate => null-transient slab accepted
 ok, rho, Fs, Js, Us, Ts = steady_test(sy, xs)
 lab = field_labels(sy)
