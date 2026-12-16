@@ -1,0 +1,22 @@
+# Architecture decision records
+
+Each record documents one decision from [PLAN.md](../../PLAN.md) §1 (D1–D13) or the mathematics track in PLAN.md §3b. Content is taken from PLAN.md; where PLAN.md records no alternatives, the record says so.
+
+Format: Title, Status, Context, Decision, Alternatives considered, Consequences.
+
+| ADR | Title | Status | Source |
+|---|---|---|---|
+| [0001](0001-model-area-averaged-nphase-bn.md) | Model: area-averaged n-phase Baer–Nunziato | Accepted | PLAN.md D1 |
+| [0002](0002-implicit-space-time-dg-kinsol.md) | Time coupling: implicit space-time DG slabs with KINSOL | Accepted | PLAN.md D2 |
+| [0003](0003-chebyshev-cgl-legendre-lifting.md) | Basis: Chebyshev, CGL nodes, Legendre-test lifting | Accepted | PLAN.md D3 |
+| [0004](0004-water-steam-eos-chebyshev-surrogates.md) | Water/steam EOS: IAPWS-IF97 Chebyshev surrogates | Accepted | PLAN.md D4 |
+| [0005](0005-interphase-finite-rate-relaxation.md) | Interphase exchange: entropy-consistent finite-rate relaxation | Accepted | PLAN.md D5 |
+| [0006](0006-vanishing-phases-regularization.md) | Vanishing phases: residual volume fraction and positivity | Accepted | PLAN.md D6 |
+| [0007](0007-geometry-centerline-chebyshev-curves.md) | Geometry: pipes as Chebyshev centerline curves | Accepted | PLAN.md D7 |
+| [0008](0008-heat-structures-radial-conduction.md) | Heat structures: 1D axisymmetric radial conduction | Accepted | PLAN.md D8 |
+| [0009](0009-chebyshev-native-point-kinetics.md) | Reactor kinetics: Chebyshev-native point kinetics | Accepted | PLAN.md D9 |
+| [0010](0010-target-apr1400-dcd.md) | Target: reproduction of APR1400 DCD analyses | Accepted | PLAN.md D10 |
+| [0011](0011-serial-v1-element-blocked-layout.md) | Parallelism: serial v1 with element-blocked layout | Accepted | PLAN.md D11 |
+| [0012](0012-cpp23-cmake-sundials-minimal-tests.md) | Language and build: C++23, CMake, SUNDIALS, own test harness | Accepted | PLAN.md D12 |
+| [0013](0013-autonomous-github-process.md) | Process: autonomous team on GitHub | Accepted | PLAN.md D13 |
+| [0014](0014-mathematics-track-theory-manual.md) | Mathematics track: theory manual alongside the code | Accepted | PLAN.md §3b |
