@@ -8,4 +8,6 @@
 #include "stdg/cheb/matrix.hpp"    // IWYU pragma: export
 #include "stdg/cheb/product.hpp"   // IWYU pragma: export
 #include "stdg/cheb/projection.hpp"  // IWYU pragma: export
+#include "stdg/cheb/runtime.hpp"   // IWYU pragma: export
 #include "stdg/cheb/tensor.hpp"    // IWYU pragma: export
+#include "stdg/cheb/typed.hpp"     // IWYU pragma: export

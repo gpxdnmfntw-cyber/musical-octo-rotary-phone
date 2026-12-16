@@ -54,3 +54,9 @@ evaluated only at (padded) CGL nodes and projected back (DCT-I, then `l2_project
 write local basis conversions or Vandermonde/quadrature code outside `stdg::cheb`; add the
 operator there instead. `tools/ci/check_chebyshev_only.py` runs in CI; an allowlist entry
 needs a written justification and lead approval in the PR.
+
+Typed representations: element state and exchanged data use `stdg::cheb::typed::coeffs<N>` /
+`coeffs2<N0,N1>` (Chebyshev coefficients) and `typed::nodal<M>` / `nodal2<M0,M1>` (CGL
+values); they never convert implicitly. Cross only through `to_nodes<M>`, `from_nodes` and
+`project<N>` (`include/stdg/cheb/typed.hpp`). Runtime-degree kernels (`cheb::eval(span, x)`,
+`cheb::derivative(in, out)`, ...) are in `stdg/cheb/runtime.hpp`; dense LA is in `stdg::la`.

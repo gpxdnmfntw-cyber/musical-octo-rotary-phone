@@ -3,6 +3,8 @@
 #include "stdg/solver/block_jacobi.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <utility>
 
 #include "stdg/solver/dense_lu.hpp"
@@ -63,17 +65,49 @@ void BlockJacobi::set_zero() noexcept {
   failed_ = -1;
 }
 
-bool BlockJacobi::factorize() {
+const char* to_string(BlockHealth h) noexcept {
+  switch (h) {
+    case BlockHealth::ok: return "ok";
+    case BlockHealth::singular: return "singular";
+    case BlockHealth::nonfinite: return "nonfinite";
+    case BlockHealth::ill_conditioned: return "ill_conditioned";
+  }
+  return "unknown";
+}
+
+bool BlockJacobi::factorize(const BlockLuOptions& options) {
   failed_ = -1;
+  max_ratio_ = 1;
+  min_rcond_ = -1;
+  reports_.assign(sizes_.size(), BlockReport{});
   std::span<real> all(data_);
   std::span<index_t> piv(piv_);
   for (std::size_t e = 0; e < sizes_.size(); ++e) {
     const index_t b = sizes_[e];
     const auto mo = static_cast<std::size_t>(mat_off_[e]);
     const auto ro = static_cast<std::size_t>(row_off_[e]);
-    const index_t info = lu_factor(all.subspan(mo, static_cast<std::size_t>(b * b)), b,
-                                   piv.subspan(ro, static_cast<std::size_t>(b)));
-    if (info != 0 && failed_ < 0) failed_ = static_cast<index_t>(e);
+    const auto block = all.subspan(mo, static_cast<std::size_t>(b * b));
+    const LuReport lr = lu_factor_checked(block, b, piv.subspan(ro, static_cast<std::size_t>(b)));
+    BlockReport& rep = reports_[e];
+    rep.pivot_ratio = lr.pivot_ratio();
+    if (lr.info != 0) {
+      rep.health = BlockHealth::singular;
+    } else if (!lr.finite) {
+      rep.health = BlockHealth::nonfinite;
+    } else {
+      if (options.estimate_condition) {
+        rep.rcond = lu_rcond_estimate(block, b, piv.subspan(ro, static_cast<std::size_t>(b)),
+                                      lr.norm1);
+        min_rcond_ = min_rcond_ < 0 ? rep.rcond : std::min(min_rcond_, rep.rcond);
+      }
+      if ((options.max_pivot_ratio > 0 && rep.pivot_ratio > options.max_pivot_ratio) ||
+          (options.estimate_condition && options.min_rcond > 0 && rep.rcond < options.min_rcond)) {
+        rep.health = BlockHealth::ill_conditioned;
+      }
+    }
+    if (std::isfinite(rep.pivot_ratio)) max_ratio_ = std::max(max_ratio_, rep.pivot_ratio);
+    else max_ratio_ = std::numeric_limits<real>::infinity();
+    if (rep.health != BlockHealth::ok && failed_ < 0) failed_ = static_cast<index_t>(e);
   }
   factorized_ = failed_ < 0;
   return factorized_;
@@ -91,6 +125,14 @@ void BlockJacobi::solve_in_place(std::span<real> v) const {
     const auto bs = static_cast<std::size_t>(b);
     lu_solve(all.subspan(mo, bs * bs), b, piv.subspan(ro, bs), v.subspan(ro, bs));
   }
+}
+
+bool BlockJacobi::solve_checked(std::span<real> v) const {
+  solve_in_place(v);
+  for (const real x : v) {
+    if (!std::isfinite(x)) return false;
+  }
+  return true;
 }
 
 void BlockJacobi::apply(std::span<const real> x, std::span<real> y) const {
