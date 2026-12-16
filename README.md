@@ -14,7 +14,9 @@ Per layer (layer definitions and gates: PLAN.md §3). "Merged" means merged into
 | L1 Single-phase Euler | Partly merged | Merged: quasi-1D Euler kernels (`stdg::euler`), network format and topology (`stdg::net`), network preconditioner (`stdg::precond`), verification suite and gate definitions (`stdg::verify`, `docs/verification/L1.md`). In progress: the space-time slab for systems with non-conservative products (L1-B) and the robustness work (troubled-cell detection and positivity-preserving subcell fallback, L1-D) |
 | L2 Water/steam EOS | Partly merged | Merged: reference IAPWS-IF97 (`stdg::eos::if97`), runtime candidate (A) surrogate `s(rho,e)` (`stdg::eos::surrogate_a`) with its Euler adapter, and the neutral EOS benchmark harness (`benchmarks/eos/`, protocol in `docs/eos/benchmark-protocol.md`). Candidate (B) `f(rho,T)` is not yet merged and no candidate has been chosen |
 | L2b Kinetics and decay heat | Partly merged | Merged: decay-heat data from ENDF/B-VIII.0 summation (`data/decay_heat/`, `tools/decay_heat/`). In progress: point kinetics, decay heat and poisoning in space-time DG |
-| L3 and later | Not started | No code |
+| L3–L6 | Not started | No code |
+| L7 Components | Started early | Merged: the reactor coolant pump (`stdg::pump`): homologous head and torque curves as Chebyshev series in Suter form, shaft dynamics in the time-DG slab, the pump volume node of T6 §8.3 for single-phase stiffened-gas fluid; bundled generic PWR pump data (`data/pump/`, not APR1400 data). Not yet coupled to the DG pipes (needs the port-flux face of L1-B). Pressurizer, steam generators, safety injection tanks, valves, trips: not started |
+| L8 and later | Not started | No code |
 
 Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and critical flow) and T7 (analytic Jacobians and Chebyshev-structured preconditioners) are under review in open pull requests. Decision D17 (solver scaling) is adopted (PLAN.md §1, ADR 0017); its implementation is in progress.
 
@@ -31,6 +33,7 @@ Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and c
 | `include/stdg/euler/` | Quasi-1D single-phase Euler kernels: state, EOS concept, fluctuations, element residual, dual numbers |
 | `include/stdg/net/` | Pipe network input format, topology, components, boundary conditions, time series |
 | `include/stdg/precond/` | Network preconditioner: block-line LU with low-rank couplings, junction Schur complement, reuse |
+| `include/stdg/pump/` | Pump component: homologous Chebyshev curves (`homologous.hpp`), pump model and shaft time-DG rows (`pump.hpp`), pump volume node `PumpNode<Nt>` (`node.hpp`), scalar helpers for exact Jacobians and complex step (`scalar.hpp`) |
 | `include/stdg/eos/if97/` | Reference IAPWS-IF97 and thermodynamic potentials (under `include/stdg/eos/`) |
 | `include/stdg/eos/surrogate_a/` | Candidate (A) Chebyshev EOS surrogate `s(rho,e)`, tables, jets, Euler adapter |
 | `include/stdg/verify/` | Exact and manufactured reference solutions and gate helpers for L1 |
@@ -39,8 +42,9 @@ Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and c
 | `src/geom/` | Centerline curves and mesh |
 | `src/net/` | Network parsing, build, layout, time series |
 | `src/precond/` | Network preconditioner kernels |
+| `src/pump/` | Homologous tables, reader and Chebyshev fit; port data from a built network |
 | `src/solver/` | KINSOL wrapper, block-Jacobi, dense LU, solver context |
-| `tests/` | Test harness (`tests/test_util.hpp`) and per-module tests: `cheb`, `core`, `dg`, `eos`, `euler`, `geom`, `net`, `precond`, `solver`, `verify` |
+| `tests/` | Test harness (`tests/test_util.hpp`) and per-module tests: `cheb`, `core`, `dg`, `eos`, `euler`, `geom`, `net`, `precond`, `pump`, `solver`, `verify` |
 | `benchmarks/eos/` | EOS benchmark harness (`bench_eos`) and report script |
 | `cmake/Sundials.cmake` | Fetches and builds the pinned SUNDIALS; defines `stdg::sundials` |
 | `tools/ci/` | CI checks: `check_chebyshev_only.py` (D15) and `check_readme_sync.py` (README entries) |
@@ -48,6 +52,7 @@ Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and c
 | `tools/if97/` | IF97 coefficient check, cross-check against independent implementations, reference evaluator |
 | `tools/verification/` | Symbolic manufactured-solution generator and checker, with pinned `requirements.txt` |
 | `data/decay_heat/` | Public decay-heat data (ENDF/B-VIII.0 summation), fit and validation reports; provenance in its README |
+| `data/pump/` | Public four-quadrant homologous pump tables (generic PWR coolant pump); provenance in its README |
 | `prototypes/python/` | P0 Python reference prototype of the space-time DG and its recorded results |
 | `docs/` | Documentation; see the index below |
 | `docs/decisions/` | Architecture decision records |
@@ -111,8 +116,10 @@ Some scripts import further packages (for example `iapws` in the T3 checks); ins
 - [docs/euler.md](docs/euler.md): quasi-1D Euler kernels (L1-A).
 - [docs/net-format.md](docs/net-format.md): network input format `stdg-net 1` (L1-C); examples in [docs/examples/net/](docs/examples/net/).
 - [docs/precond.md](docs/precond.md): network preconditioner (L1-E).
+- [docs/pump.md](docs/pump.md): pump component (WP-PUMP): homologous curves, shaft, pump volume node, adapter requirements.
 - [docs/verification/L1.md](docs/verification/L1.md): L1 verification cases, norms and orders.
 - [docs/eos/benchmark-protocol.md](docs/eos/benchmark-protocol.md): EOS benchmark protocol.
+- [data/pump/README.md](data/pump/README.md): homologous pump data and its provenance.
 - [data/decay_heat/README.md](data/decay_heat/README.md) and [tools/decay_heat/README.md](tools/decay_heat/README.md): decay-heat data and its generator.
 - [prototypes/python/RESULTS.md](prototypes/python/RESULTS.md): Python prototype results.
 
