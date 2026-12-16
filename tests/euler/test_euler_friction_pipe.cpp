@@ -72,6 +72,7 @@ struct pipe_problem {
   friction_options opt{};
   bool wall_friction = true;
   std::vector<real> K_elem;  // uniform form loss per element (size E, optional)
+  real K_area = 0;           // reference area of the losses (0: the pipe area)
 
   [[nodiscard]] std::vector<real> element(std::span<const real> x, std::size_t e) const {
     std::vector<real> U(element_size<N>, 0.0);
@@ -98,7 +99,8 @@ struct pipe_problem {
     std::vector<std::vector<real>> U(E), R(E, std::vector<real>(element_size<N>, 0.0));
     for (std::size_t e = 0; e < E; ++e) U[e] = element(x, e);
     for (std::size_t e = 0; e < E; ++e) {
-      fg.loss = uniform_loss<N>(K_elem.empty() ? 0.0 : K_elem[e]);
+      fg.loss_coefficient = K_elem.empty() ? 0.0 : K_elem[e];
+      fg.loss_area = K_area > 0 ? K_area : area;
       STDG_CHECK(EK::volume_term(eos, U[e], geo, R[e]) != eos_status::invalid);
       STDG_CHECK(SK::add_volume_source(visc, U[e], geo, fg, R[e], opt) != eos_status::invalid);
     }
@@ -107,6 +109,7 @@ struct pipe_problem {
       const auto tr = f == E ? ghost(q_out) : xi_trace<N>(U[f], -1);
       fluctuation_options fo{};
       if (!K_face.empty() && f > 0 && f < E) fo.form_loss = K_face[f];
+      fo.form_loss_area = K_area > 0 ? K_area : area;
       const auto fl = EK::face_fluctuations(eos, tl, tr, g, g, fo);
       STDG_CHECK(fl.status != eos_status::invalid);
       if (f > 0) lift_right_face<N>(fl.dm, R[f - 1]);
@@ -296,15 +299,19 @@ STDG_TEST(convergence_order_with_friction_source) {
 }
 
 STDG_TEST(form_loss_pressure_drop) {
-  // No wall friction; one loss K at an interior face, or spread over one element. Low-Mach
-  // water: the pressure drop is K rho u^2/2 up to O(M^2) (compressibility of the jump).
+  // No wall friction; one loss K at an interior face, or spread over one element, referred to
+  // the pipe area or to a reference area A_ref = A/2 (dynamic head at u_ref = 2u). Low-Mach
+  // water: the pressure drop is K rho u_ref^2/2 up to O(M^2) (compressibility of the jump).
   constexpr std::size_t N = 3;
   const real rho = 750, u = 3.0, p1 = 15.5e6, A = 0.1, K = 2.5;
   const std::size_t E = 4;
-  for (int where = 0; where < 2; ++where) {
+  for (int where = 0; where < 4; ++where) {
     pipe_problem<N> P{water, constant_viscosity{1e-4}, E, 4.0, A, 0.02, 0.0, {}, {}, {}, {}, false, {}};
     P.wall_friction = false;
-    if (where == 0) {
+    const bool face = where % 2 == 0;
+    const real Aref = where < 2 ? A : 0.5 * A;
+    P.K_area = Aref;
+    if (face) {
       P.K_face.assign(E + 1, 0.0);
       P.K_face[2] = K;
     } else {
@@ -314,14 +321,15 @@ STDG_TEST(form_loss_pressure_drop) {
     P.q_in = to_conservative(water, rho, u, p1, A);
     // outlet ghost: mass flux and total enthalpy of the inlet, pressure dropped by the
     // incompressible estimate (the discrete outlet trace is what is measured)
-    const real dp0 = K * 0.5 * rho * u * u;
+    const real uref = u * A / Aref;
+    const real dp0 = K * 0.5 * rho * uref * uref;
     P.q_out = to_conservative(water, rho, u, p1 - dp0, A);
     auto x = P.uniform(P.q_in);
     STDG_CHECK(P.solve(x) < 1e-10);
     const real dp = P.pressure(x, 0, -1.0) - P.pressure(x, E - 1, 1.0);
-    const real M2 = u * u / (water.gamma * (p1 + water.p_inf) / rho);
-    std::printf("  %s loss K=%.2f: dp %.9e, K rho u^2/2 %.9e, rel. diff %.1e (M^2 = %.1e)\n",
-                where == 0 ? "face" : "element", K, dp, dp0, std::abs(dp / dp0 - 1), M2);
+    const real M2 = uref * uref / (water.gamma * (p1 + water.p_inf) / rho);
+    std::printf("  %s loss K=%.2f, A_ref/A=%.1f: dp %.9e, K rho u_ref^2/2 %.9e, rel. diff %.1e (M_ref^2 = %.1e)\n",
+                face ? "face" : "element", K, Aref / A, dp, dp0, std::abs(dp / dp0 - 1), M2);
     STDG_CHECK(std::abs(dp / dp0 - 1) < 10 * M2);
   }
 }

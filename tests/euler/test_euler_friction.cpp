@@ -6,6 +6,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdio>
+#include <exception>
 #include <limits>
 #include <random>
 #include <vector>
@@ -22,29 +23,30 @@ namespace {
 
 constexpr real eps = std::numeric_limits<real>::epsilon();
 
-// Colebrook (Darcy) values computed by tools/friction/colebrook_table.py (mpmath, 50 digits).
+// Colebrook (Darcy, constant 3.71) values computed by tools/friction/colebrook_table.py
+// (mpmath, 50 digits).
 struct cb_row {
   real Re, r, f;
 };
 constexpr cb_row colebrook_table[] = {
-    {4e3, 0, 0.039907014055634898},     {4e3, 1e-6, 0.039908029446170663},
-    {4e3, 1e-4, 0.040008431233555499},  {4e3, 1e-3, 0.040910389862846133},
-    {4e3, 1e-2, 0.04908226944789973},   {4e3, 5e-2, 0.076986834889224867},
-    {1e4, 0, 0.030882950353487691},     {1e4, 1e-6, 0.030884498091421111},
-    {1e4, 1e-4, 0.031037212200998626},  {1e4, 1e-3, 0.032381806363092721},
-    {1e4, 1e-2, 0.043126584706811694},  {1e4, 5e-2, 0.073801275638538282},
-    {1e5, 0, 0.017989773084273838},     {1e5, 1e-6, 0.01799519319334717},
-    {1e5, 1e-4, 0.018513866077471643},  {1e5, 1e-3, 0.022174535944515075},
-    {1e5, 1e-2, 0.038503543527335095},  {1e5, 5e-2, 0.071780929441140334},
-    {1e6, 0, 0.011645040997991623},     {1e6, 1e-6, 0.011668155513485805},
-    {1e6, 1e-4, 0.013441437692508493},  {1e6, 1e-3, 0.019943465840476866},
-    {1e6, 1e-2, 0.037964741876160063},  {1e6, 5e-2, 0.071573753859857869},
-    {1e7, 0, 0.0081026694308749133},    {1e7, 1e-6, 0.0082131804042593886},
-    {1e7, 1e-4, 0.012166080958896584},  {1e7, 1e-3, 0.019667052432096763},
-    {1e7, 1e-2, 0.0379098257518066},    {1e7, 5e-2, 0.071552981840866772},
-    {1e8, 0, 0.0059404663516367614},    {1e8, 1e-6, 0.0064325565196922799},
-    {1e8, 1e-4, 0.011999050555369488},  {1e8, 1e-3, 0.019638632837385287},
-    {1e8, 1e-2, 0.037904323387354329},  {1e8, 5e-2, 0.071550904091083255},
+    {4e3, 0, 0.039907014055634898},      {4e3, 1e-6, 0.039908026709302129},
+    {4e3, 1e-4, 0.040008158201962504},   {4e3, 1e-3, 0.040907716850295931},
+    {4e3, 1e-2, 0.04905963186519052},    {4e3, 5e-2, 0.076903991326328212},
+    {1e4, 0, 0.030882950353487691},      {1e4, 1e-6, 0.030884493919760639},
+    {1e4, 1e-4, 0.031036797782255843},   {1e4, 1e-3, 0.032377890056709892},
+    {1e4, 1e-2, 0.043099127389389666},   {1e4, 5e-2, 0.073714682259022163},
+    {1e5, 0, 0.017989773084273838},      {1e5, 1e-6, 0.017995178589031279},
+    {1e5, 1e-4, 0.01851249948164709},    {1e5, 1e-3, 0.022165459965379807},
+    {1e5, 1e-2, 0.038470002733361505},   {1e5, 5e-2, 0.071691606542657563},
+    {1e6, 0, 0.011645040997991623},      {1e6, 1e-6, 0.011668093417720503},
+    {1e6, 1e-4, 0.013437558049336375},   {1e6, 1e-3, 0.019931175126555065},
+    {1e6, 1e-2, 0.037930274052255918},   {1e6, 5e-2, 0.07148413344620058},
+    {1e7, 0, 0.0081026694308749133},     {1e7, 1e-6, 0.0082128912478542616},
+    {1e7, 1e-4, 0.012160323286045669},   {1e7, 1e-3, 0.01965422222961737},
+    {1e7, 1e-2, 0.037875260125085045},   {1e7, 5e-2, 0.071463331405988607},
+    {1e8, 0, 0.0059404663516367614},     {1e8, 1e-6, 0.0064314769096691373},
+    {1e8, 1e-4, 0.011992946881127687},   {1e8, 1e-3, 0.019625744817310945},
+    {1e8, 1e-2, 0.037869747926222083},   {1e8, 5e-2, 0.071461250651359422},
 };
 
 const friction_options cc{friction_correlation::churchill_colebrook};
@@ -222,8 +224,8 @@ STDG_TEST(rest_state_and_flow_reversal) {
     STDG_CHECK_CLOSE(J[1][1], -32.0 * A * cv.mu / (D * D * q0[0]), 1e-14 * std::abs(J[1][1]));
     STDG_CHECK(J[1][0] == 0.0 && J[1][2] == 0.0);
   }
-  STDG_CHECK(form_loss(q0, 3.0) == 0.0);
-  STDG_CHECK(face_form_loss(q0, q0, A, A, 3.0) == 0.0);
+  STDG_CHECK(form_loss(q0, 3.0, A, 0.7 * A) == 0.0);
+  STDG_CHECK(face_form_loss(q0, q0, A, A, 3.0, 0.7 * A) == 0.0);
   // Odd in u, bitwise, in every regime.
   for (real u : {1e-12, 1e-6, 1e-3, 0.1, 1.0, 5.0, 30.0}) {
     const auto qp = make_q(rho, u, e, A), qm = make_q(rho, -u, e, A);
@@ -232,7 +234,7 @@ STDG_TEST(rest_state_and_flow_reversal) {
       const mat3 Jp = wall_friction_jacobian(cv, qp, A, w, o), Jm = wall_friction_jacobian(cv, qm, A, w, o);
       STDG_CHECK(Jm[1][1] == Jp[1][1]);  // d F/d q1 is even
     }
-    STDG_CHECK(form_loss(qm, 2.0) == -form_loss(qp, 2.0));
+    STDG_CHECK(form_loss(qm, 2.0, A, 0.7 * A) == -form_loss(qp, 2.0, A, 0.7 * A));
   }
 }
 
@@ -249,11 +251,12 @@ STDG_TEST(entropy_sign_of_friction_and_losses) {
     const real Fw = wall_friction(lv, q, A, w, cc).force;
     min_w = std::min(min_w, dissipation_rate(q, Fw));
     const real K = 5 * (0.5 + 0.5 * U(g));
-    min_k = std::min(min_k, dissipation_rate(q, form_loss(q, K)));
+    const real Aref = A * (1 + 0.5 * U(g));
+    min_k = std::min(min_k, dissipation_rate(q, form_loss(q, K, A, Aref)));
     // face: traces with independent states (also opposite velocities)
     const real A2 = A * (1 + 0.1 * U(g));
     const auto q2 = make_q(rho * (1 + 0.2 * U(g)), 20 * U(g), e, A2);
-    const real Fh = face_form_loss(q, q2, A, A2, K);
+    const real Fh = face_form_loss(q, q2, A, A2, K, Aref);
     const real ubar = 0.5 * (q[1] / q[0] + q2[1] / q2[0]);
     min_face = std::min(min_face, ubar * Fh);
   }
@@ -301,8 +304,9 @@ STDG_TEST(volume_source_tangent_matches_finite_differences) {
   fg.hydraulic_diameter = constant_series<N>(0.0125);
   fg.hydraulic_diameter[1] = 5e-4;
   fg.roughness = 2e-6;
-  fg.loss = uniform_loss<N>(1.5);
-  fg.loss[1] = 0.3;
+  fg.loss_coefficient = 1.5;
+  fg.loss_area = 0.25;
+  fg.loss_shape[1] = 0.3;
   const auto U = element_from([](real x, real t) {
     const real A = 0.3 + 0.02 * x, rho = 750 + 10 * x - 5 * t, u = 2.0 * std::sin(1.3 * x + 0.4 * t) + 0.3;
     return make_q(rho, u, 1.3e6 + 1e4 * t, A);
@@ -344,20 +348,23 @@ STDG_TEST(volume_source_of_uniform_state_is_the_pointwise_source) {
   fg.ds_dxi = 0.7;
   fg.hydraulic_diameter = constant_series<N>(0.02);
   fg.roughness = 1e-6;
-  const real K = 2.5;
-  fg.loss = uniform_loss<N>(K);
+  const real K = 2.5, Aref = 0.2;
+  fg.loss_coefficient = K;
+  fg.loss_area = Aref;
   const auto q = make_q(720, 4.0, 1.25e6, 0.25);
   const auto U = element_from([&](real, real) { return q; });
   std::vector<real> out(U.size(), 0.0);
   STDG_CHECK(SK::add_volume_source(cv, U, geo, fg, out) == eos_status::in_table);
   const real Fw = wall_friction(cv, q, 0.25, wall{0.02, 1e-6}).force;
   constexpr std::size_t nc = (N + 1) * (N + 1);
-  const real expect = -fg.ds_dxi * Fw - form_loss(q, K / 2);
+  const real expect = -fg.ds_dxi * Fw - form_loss(q, K / 2, 0.25, Aref);
   STDG_CHECK_CLOSE(out[nc], expect, 1e-13 * std::abs(expect));
   for (std::size_t m = 0; m < U.size(); ++m)
     if (m != nc) STDG_CHECK(std::abs(out[m]) <= 1e-13 * std::abs(expect));
-  // integral over xi of the element loss is K times the dynamic-head force K q1|u|/2
-  STDG_CHECK_CLOSE(2.0 * form_loss(q, K / 2), form_loss(q, K), 1e-15 * std::abs(form_loss(q, K)));
+  // integral over xi of the element loss is the dynamic-head force A K rho u_ref|u_ref|/2
+  const real uref = 4.0 * 0.25 / Aref;
+  STDG_CHECK_CLOSE(2.0 * form_loss(q, K / 2, 0.25, Aref), -0.25 * K * 720 * uref * uref / 2,
+                   1e-14 * std::abs(form_loss(q, K, 0.25, Aref)));
 }
 
 STDG_TEST(sources_vanish_at_hydrostatic_rest_with_gravity) {
@@ -378,13 +385,15 @@ STDG_TEST(sources_vanish_at_hydrostatic_rest_with_gravity) {
   friction_geometry<N> fg{};
   fg.ds_dxi = 0.5;
   fg.hydraulic_diameter = constant_series<N>(0.01);
-  fg.loss = uniform_loss<N>(10.0);
+  fg.loss_coefficient = 10.0;
+  fg.loss_area = 0.15;
   STDG_CHECK(SK::add_volume_source(constant_viscosity{1e-4}, U, geo, fg, V2) == eos_status::in_table);
   for (std::size_t i = 0; i < V.size(); ++i) STDG_CHECK(V2[i] == V[i]);
   // the face loss is also exactly zero at rest: fluctuations with and without K agree bitwise
   const auto tl = xi_trace<N>(U, +1), tr = xi_trace<N>(U, -1);
   fluctuation_options fo{};
   fo.form_loss = 4.0;
+  fo.form_loss_area = 0.15;
   const auto f0 = element_kernel<N>::face_fluctuations(eos, tl, tr, face_geometry(geo, +1), face_geometry(geo, -1));
   const auto fk = element_kernel<N>::face_fluctuations(eos, tl, tr, face_geometry(geo, +1), face_geometry(geo, -1), fo);
   for (std::size_t c = 0; c < 3; ++c)
@@ -393,13 +402,16 @@ STDG_TEST(sources_vanish_at_hydrostatic_rest_with_gravity) {
 
 STDG_TEST(face_loss_enters_the_fluctuations) {
   const stiffened_gas eos{};
-  const real A = 0.4, rho = 700, u = -3.0, p = 15.5e6, K = 1.7;
+  const real A = 0.4, rho = 700, u = -3.0, p = 15.5e6, K = 1.7, Aref = 0.3;
   const geometry g{A, 0.0};
   fluctuation_options fo{};
   fo.form_loss = K;
+  fo.form_loss_area = Aref;
   const auto q = to_conservative(eos, rho, u, p, A);
-  const real F = face_form_loss(q, q, A, A, K);
-  STDG_CHECK_CLOSE(F, -form_loss(q, K), 1e-13 * std::abs(F));  // same convention as the element loss
+  const real F = face_form_loss(q, q, A, A, K, Aref);
+  STDG_CHECK_CLOSE(F, -form_loss(q, K, A, Aref), 1e-13 * std::abs(F));  // same convention as the element loss
+  const real uref = u * A / Aref;
+  STDG_CHECK_CLOSE(F, A * K * rho * uref * std::abs(uref) / 2, 1e-13 * std::abs(F));  // A dp_K, reference head
   // equal traces: D^- + D^+ = F^ in momentum only
   const auto r = fluctuations(eos, q, q, g, g, fo);
   STDG_CHECK_CLOSE(r.dm[1] + r.dp[1], F, 1e-12 * std::abs(F));
@@ -414,6 +426,111 @@ STDG_TEST(face_loss_enters_the_fluctuations) {
   const auto J = fluctuation_jacobian(eos, q, qr, g, g, fo);
   const auto fd = euler::test::fd_jacobian([&](const vec3<real>& x) { return fluctuations(eos, x, qr, g, g, fo).dm; }, q);
   STDG_CHECK(euler::test::rel_diff(J.dm_dql, fd) < 1e-7);
+  // a loss without its reference area is rejected (D33: every K comes with its area)
+  fluctuation_options bad{};
+  bad.form_loss = K;
+  bool threw = false;
+  try {
+    (void)fluctuations(eos, q, qr, g, g, bad);
+  } catch (const std::exception&) {
+    threw = true;
+  }
+  STDG_CHECK(threw);
+}
+
+// --------------------------------------------------------------------------------------
+// Exact derivatives with respect to the loss coefficient K (D33: calibrated K are unknowns)
+
+STDG_TEST(loss_coefficient_derivatives_against_complex_step) {
+  // Pointwise: element loss, face loss and junction (node row M) loss, dual/closed form vs
+  // complex step in K (the complex arithmetic runs through the same formula with K + ih).
+  std::mt19937 g(5);
+  std::uniform_real_distribution<real> U(-1, 1);
+  real worst = 0;
+  for (int k = 0; k < 200; ++k) {
+    const real A = 0.5 + 0.4 * U(g), A2 = A * (1 + 0.1 * U(g)), Aref = A * (1 + 0.5 * U(g));
+    const real rho = 700 + 50 * U(g), u = 10 * U(g), K = 3 * (0.5 + 0.5 * U(g));
+    const auto q = make_q(rho, u, 1.2e6, A), q2 = make_q(rho * (1 + 0.1 * U(g)), 10 * U(g), 1.2e6, A2);
+    const real h = 1e-30;
+    const vec3<cplx> qc{cplx(q[0]), cplx(q[1]), cplx(q[2])}, q2c{cplx(q2[0]), cplx(q2[1]), cplx(q2[2])};
+    const real cs_e = form_loss(qc, cplx(K, h), A, Aref).imag() / h;
+    const real cs_f = face_form_loss(qc, q2c, A, A2, cplx(K, h), Aref).imag() / h;
+    const real mdot = q[1];
+    const real cs_n = node_form_loss(cplx(mdot), cplx(rho), cplx(K, h), Aref).imag() / h;
+    const real de = form_loss_dK(q, A, Aref), df = face_form_loss_dK(q, q2, A, A2, Aref),
+               dn = node_form_loss_dK(mdot, rho, Aref);
+    auto rel = [](real a, real b) { return std::abs(a - b) / std::max(std::abs(b), 1e-300); };
+    if (u != 0) worst = std::max({worst, rel(de, cs_e), rel(df, cs_f), rel(dn, cs_n)});
+    // linearity: the source is K times its derivative
+    STDG_CHECK_CLOSE(form_loss(q, K, A, Aref), K * de, 1e-14 * std::abs(K * de) + 1e-300);
+    STDG_CHECK_CLOSE(node_form_loss(mdot, rho, K, Aref), K * dn, 1e-14 * std::abs(K * dn) + 1e-300);
+  }
+  std::printf("  dF_K/dK (element, face, node) vs complex step: max rel. difference %.2e\n", worst);
+  STDG_CHECK(worst < 4 * eps);
+}
+
+STDG_TEST(face_fluctuation_derivative_in_K) {
+  // fluctuations_dK (dual numbers, K seeded) vs (D(2.7) - D(0.7))/2: D is affine in K at
+  // fixed traces, so this quotient is the derivative up to the round-off of D itself.
+  const stiffened_gas eos{};
+  const real A = 0.4, A2 = 0.35, Aref = 0.3;
+  const geometry gl{A, 0.0}, gr{A2, 0.1};
+  const auto ql = to_conservative(eos, 700.0, 3.0, 15.5e6, A), qr = to_conservative(eos, 690.0, 3.3, 15.48e6, A2);
+  fluctuation_options fo{};
+  fo.form_loss = 1.7;
+  fo.form_loss_area = Aref;
+  for (const auto kind : {dissipation::roe, dissipation::rusanov}) {
+    fo.kind = kind;
+    const auto d = fluctuations_dK(eos, ql, qr, gl, gr, fo);
+    auto at = [&](real K) {
+      auto o = fo;
+      o.form_loss = K;
+      return fluctuations(eos, ql, qr, gl, gr, o);
+    };
+    const auto a = at(2.7), b = at(0.7);
+    real worst = 0, scale = 0;
+    for (std::size_t i = 0; i < 3; ++i) {
+      worst = std::max({worst, std::abs((a.dm[i] - b.dm[i]) / 2.0 - d.dm[i]), std::abs((a.dp[i] - b.dp[i]) / 2.0 - d.dp[i])});
+      scale = std::max({scale, std::abs(a.dm[i]), std::abs(a.dp[i])});
+    }
+    std::printf("  dD/dK (face, %s) vs affine difference: %.2e of |D|\n", kind == dissipation::roe ? "roe" : "rusanov",
+                worst / scale);
+    STDG_CHECK(worst <= 64 * eps * scale);
+    // momentum: d(D^- + D^+)/dK = dF^/dK
+    STDG_CHECK_CLOSE(d.dm[1] + d.dp[1], face_form_loss_dK(ql, qr, A, A2, Aref), 1e-13 * std::abs(d.dm[1] + d.dp[1]));
+  }
+}
+
+STDG_TEST(volume_source_derivative_in_K) {
+  // add_loss_derivative vs the affine difference of add_volume_source in K, with wall friction
+  // on (it does not depend on K), and its series vs the uniform-state closed form.
+  const linear_viscosity lv;
+  element_geometry<N> geo{};
+  geo.area[0] = 0.3;
+  geo.area[1] = 0.02;
+  friction_geometry<N> fg{};
+  fg.ds_dxi = 0.4;
+  fg.hydraulic_diameter = constant_series<N>(0.0125);
+  fg.roughness = 2e-6;
+  fg.loss_area = 0.25;
+  fg.loss_shape[1] = 0.3;
+  const auto U = element_from([](real x, real t) {
+    const real A = 0.3 + 0.02 * x, rho = 750 + 10 * x - 5 * t, u = 2.0 * std::sin(1.3 * x + 0.4 * t) + 0.3;
+    return make_q(rho, u, 1.3e6 + 1e4 * t, A);
+  });
+  std::vector<real> d(U.size(), 0.0), a(U.size(), 0.0), b(U.size(), 0.0);
+  STDG_CHECK(SK::add_loss_derivative(U, geo, fg, d) == eos_status::in_table);
+  fg.loss_coefficient = 2.5;
+  (void)SK::add_volume_source(lv, U, geo, fg, a);
+  fg.loss_coefficient = 0.5;
+  (void)SK::add_volume_source(lv, U, geo, fg, b);
+  real worst = 0, scale = 0;
+  for (std::size_t i = 0; i < U.size(); ++i) {
+    worst = std::max(worst, std::abs((a[i] - b[i]) / 2.0 - d[i]));
+    scale = std::max(scale, std::abs(a[i]));
+  }
+  std::printf("  dV_src/dK vs affine difference: %.2e of |V_src|\n", worst / scale);
+  STDG_CHECK(worst <= 256 * eps * scale);
 }
 
 int main() { return stdg::test::run_all(); }

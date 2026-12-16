@@ -161,6 +161,13 @@ template <std::size_t n>
   for (std::size_t i = 0; i < n; ++i) r.d[i] = e * a.d[i];
   return r;
 }
+template <std::size_t n>
+[[nodiscard]] inline dual<n> atan(const dual<n>& a) noexcept {
+  dual<n> r(std::atan(a.v));
+  const real h = 1.0 / (1.0 + a.v * a.v);
+  for (std::size_t i = 0; i < n; ++i) r.d[i] = h * a.d[i];
+  return r;
+}
 /// a^p for a real exponent p (a > 0).
 template <std::size_t n>
 [[nodiscard]] inline dual<n> pow(const dual<n>& a, real p) noexcept {

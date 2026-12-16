@@ -24,8 +24,9 @@
 //  * hydrostatic correction: dp* = dp + dphi int A rho dsigma / A_bar, i.e. the pressure
 //    jump minus the jump that balances gravity on the chosen path;
 //  * form-loss correction (WP-FRIC #85, docs/friction.md): a face with loss coefficient
-//    K = opt.form_loss adds F^ = (K/2) A_bar rho_bar u_bar|u_bar| to D^- + D^+ (momentum,
-//    split equally) and dp* gains F^/A_bar, so the pressure jump that balances the loss is
+//    K = opt.form_loss referred to the area A_ref = opt.form_loss_area adds
+//    F^ = (K/2)(A_bar/A_ref)^2 A_bar rho_bar u_bar|u_bar| to D^- + D^+ (momentum, split
+//    equally) and dp* gains F^/A_bar, so the pressure jump that balances the loss is
 //    a stationary wave like the hydrostatic jump and is not damped as an acoustic wave
 //    (without it the steady loss is off by O(M), the defect of T6 Num 2.4);
 //  * Harten's entropy fix on the acoustic |lambda| (delta = harten * c, C^1); the contact
@@ -51,6 +52,7 @@
 // potential jumps at rest when rho is continuous, not for stationary density jumps.
 
 #include <array>
+#include <cmath>
 
 #include "stdg/core.hpp"
 #include "stdg/euler/dual.hpp"
@@ -69,7 +71,8 @@ struct fluctuation_options {
   dissipation kind = dissipation::roe;
   real harten = 0.1;      ///< entropy-fix width delta = harten * c_bar for the acoustic fields
   real mach_cutoff = 0;   ///< lower bound M_cut of z (roe_lm only; no recommended value, D16)
-  real form_loss = 0;     ///< loss coefficient K >= 0 of the face (0: none; docs/friction.md)
+  real form_loss = 0;       ///< loss coefficient K >= 0 of the face (0: none; docs/friction.md)
+  real form_loss_area = 0;  ///< reference area A_ref of K [m^2]; required (> 0) when K != 0
 };
 
 template <class T>
@@ -105,11 +108,14 @@ template <class T>
   return {T(0.0), -pint * dA + dphi * Arho, dphi * Arhou};
 }
 
-/// Fluctuations D^-, D^+ at a face with geometry jump (gl -> gr).
+namespace detail {
+/// Fluctuations with the face loss coefficient K as a scalar of type T (the public overloads
+/// pass opt.form_loss; fluctuations_dK seeds it). opt.form_loss itself is not used here.
 template <class T, Eos E>
-[[nodiscard]] fluctuation_result<T> fluctuations(const E& eos, const vec3<T>& ql, const vec3<T>& qr,
-                                                 const geometry& gl, const geometry& gr,
-                                                 const fluctuation_options& opt = {}) {
+[[nodiscard]] fluctuation_result<T> fluctuations_with_loss(const E& eos, const vec3<T>& ql, const vec3<T>& qr,
+                                                           const geometry& gl, const geometry& gr,
+                                                           const fluctuation_options& opt, const T& K,
+                                                           bool has_loss) {
   const primitive<T> wl = to_primitive(eos, ql, gl.area);
   const primitive<T> wr = to_primitive(eos, qr, gr.area);
   fluctuation_result<T> r{};
@@ -135,8 +141,12 @@ template <class T, Eos E>
   // Primitive jumps with the hydrostatic correction of the pressure jump.
   const T drho = wr.rho - wl.rho;
   const T du = wr.u - wl.u;
-  // Face form loss F^ = (K/2) A_bar rho_bar u_bar |u_bar| (zero for K = 0 or at rest).
-  const T loss = opt.form_loss != 0 ? 0.5 * opt.form_loss * Am * rho * u * absolute(u) : T(0.0);
+  // Face form loss F^ = (K/2)(A_bar/A_ref)^2 A_bar rho_bar u_bar |u_bar| (zero for K = 0 or at rest).
+  T loss(0.0);
+  if (has_loss) {
+    const real g = Am / opt.form_loss_area;
+    loss = 0.5 * g * g * Am * K * rho * u * absolute(u);
+  }
   const T dpstar = (wr.p - wl.p) + (gr.phi - gl.phi) * path_mass(wl, wr, gl, gr) / Am + loss / Am;
 
   // Primitive dissipation vector (d_rho, d_u, d_p).
@@ -179,6 +189,53 @@ template <class T, Eos E>
     r.dp[i] = central + 0.5 * d[i];
   }
   return r;
+}
+
+inline void check_form_loss(const fluctuation_options& opt) {
+  expects(opt.form_loss == 0 || (opt.form_loss_area > 0 && std::isfinite(opt.form_loss_area)),
+          "fluctuation_options: a form loss needs its reference area form_loss_area > 0");
+}
+}  // namespace detail
+
+/// Fluctuations D^-, D^+ at a face with geometry jump (gl -> gr).
+template <class T, Eos E>
+[[nodiscard]] fluctuation_result<T> fluctuations(const E& eos, const vec3<T>& ql, const vec3<T>& qr,
+                                                 const geometry& gl, const geometry& gr,
+                                                 const fluctuation_options& opt = {}) {
+  detail::check_form_loss(opt);
+  return detail::fluctuations_with_loss(eos, ql, qr, gl, gr, opt, T(opt.form_loss), opt.form_loss != 0);
+}
+
+/// Exact derivative of the fluctuations with respect to the face loss coefficient K
+/// (opt.form_loss), for a calibrated K that is an unknown of the steady solve (D33, T8 §8).
+/// D^-/+ are affine in K at fixed traces; the derivative is taken in dual arithmetic with K
+/// seeded, at the given K (it does not depend on K). Requires opt.form_loss_area > 0.
+struct fluctuation_dK_result {
+  vec3<real> dm{}, dp{};  ///< dD^-/dK, dD^+/dK
+  eos_status status = eos_status::in_table;
+};
+
+template <Eos E>
+[[nodiscard]] fluctuation_dK_result fluctuations_dK(const E& eos, const vec3<real>& ql, const vec3<real>& qr,
+                                                    const geometry& gl, const geometry& gr,
+                                                    const fluctuation_options& opt) {
+  expects(opt.form_loss_area > 0 && std::isfinite(opt.form_loss_area),
+          "fluctuations_dK: reference area form_loss_area > 0");
+  vec3<dual<1>> l{}, r{};
+  for (std::size_t i = 0; i < 3; ++i) {
+    l[i] = dual<1>(ql[i]);
+    r[i] = dual<1>(qr[i]);
+  }
+  dual<1> K(opt.form_loss);
+  K.d[0] = 1.0;
+  const auto f = detail::fluctuations_with_loss(eos, l, r, gl, gr, opt, K, true);
+  fluctuation_dK_result out;
+  out.status = f.status;
+  for (std::size_t i = 0; i < 3; ++i) {
+    out.dm[i] = f.dm[i].d[0];
+    out.dp[i] = f.dp[i].d[0];
+  }
+  return out;
 }
 
 /// Fluctuations and their exact Jacobians with respect to q_L and q_R (fixed geometry).

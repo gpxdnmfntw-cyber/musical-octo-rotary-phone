@@ -18,8 +18,8 @@ def churchill(Re, r, At=None):
 def colebrook(Re, r):
     x = 1 / np.sqrt(churchill(Re, r))
     for _ in range(60):  # Newton on x = 1/sqrt(f), converged far before 60 steps
-        g = x + 2 * np.log10(r / 3.7 + 2.51 * x / Re)
-        dg = 1 + 2 / np.log(10) * (2.51 / Re) / (r / 3.7 + 2.51 * x / Re)
+        g = x + 2 * np.log10(r / 3.71 + 2.51 * x / Re)
+        dg = 1 + 2 / np.log(10) * (2.51 / Re) / (r / 3.71 + 2.51 * x / Re)
         x = x - g / dg
     return 1 / x**2
 

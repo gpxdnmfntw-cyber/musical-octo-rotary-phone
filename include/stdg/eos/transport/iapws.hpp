@@ -23,14 +23,27 @@
 // stores exactly these functions as Chebyshev series (PLAN.md D15).
 //
 // The critical enhancement lambda_2 needs c_p, c_v and (d rho/d p)_T from the equation of
-// state; it is evaluated pointwise from those (no stored data) and is real-valued only.
+// state; it is evaluated pointwise from those (no stored data). It is templated on the
+// scalar like the background terms (D32 §7, ADR 0032: lambda and its exact derivatives come
+// from one place; taken over from PR #118), so a caller that carries the EOS outputs as dual
+// numbers gets the exact derivative of lambda_2.
 //
-// Templates: the background functions accept any scalar X with exp/log/sqrt found by ADL
-// or in std (double, std::complex<double> for complex-step checks, stdg::euler::dual).
+// The industrial zeta(T_R, rho) of Eq. (25) is piecewise in density (Eq. 26, five ranges).
+// lambda_2 is evaluated on the range of the current density and differentiated on that
+// range (the range is a frozen branch, like any piecewise formula). The pieces join only to
+// the accuracy of the fit: the jumps of lambda and of its derivatives at the four range
+// boundaries are measured in tests/eos/test_transport.cpp (zeta_range_boundary_jumps) and
+// reported in docs/friction.md §7.1; no smoothing is added (ADR 0032 §7).
+//
+// Templates: all functions accept any scalar X with exp/log/sqrt/pow/atan found by ADL or in
+// std (double, std::complex<double> for complex-step checks, stdg::euler::dual). Branches
+// (density range, clamps, Delta chi > 0, y >= 1.2e-7) are taken on the real part.
 
 #include <array>
 #include <cmath>
+#include <complex>
 #include <numbers>
+#include <type_traits>
 
 #include "stdg/core.hpp"
 
@@ -171,63 +184,111 @@ template <class X>
   return exp(ln_conductivity_background_reduced(X(T_star) / T, rho / rho_star)) * lambda_star;
 }
 
-/// zeta(T_R, rho) = (d rhobar / d pbar)_T at T_R, industrial Eq. (25), Table 6. The density
-/// range of Eq. (26) is a branch of the release (the ranges join only to the accuracy of the
-/// fit); it is differentiated on the active branch by callers that need derivatives.
-[[nodiscard]] inline real zeta_reference(real rho) {
-  const real d = rho / rho_star;
-  const int j = d <= 0.310559006 ? 0 : d <= 0.776397516 ? 1 : d <= 1.242236025 ? 2 : d <= 1.863354037 ? 3 : 4;
-  real s = 0, p = 1;
-  for (int i = 0; i < 6; ++i) {
-    s += p * detail::A[i][j];
-    p *= d;
+// ---------------------------------------------------------------------------------------
+// Critical enhancement (R15-11 Eqs. 18-25), templated.
+
+namespace detail {
+/// Real part of a scalar (real, std::complex, or a type with value() found by ADL).
+template <class X>
+[[nodiscard]] constexpr real re(const X& x) {
+  if constexpr (std::is_arithmetic_v<X>) {
+    return static_cast<real>(x);
+  } else if constexpr (requires { x.real(); }) {
+    return x.real();
+  } else {
+    return value(x);
   }
-  return 1.0 / s;
+}
+}  // namespace detail
+
+/// Upper bounds of the density ranges j = 0..3 of Eq. (26), in rhobar = rho/rho*
+/// (100, 250, 400, 600 kg/m^3 as printed; j = 4 above the last one).
+inline constexpr std::array<real, 4> zeta_range_upper = {0.310559006, 0.776397516, 1.242236025, 1.863354037};
+
+/// Density range j of Eq. (26) for rho [kg/m^3]: rhobar <= bound_j, as printed.
+[[nodiscard]] inline int zeta_range(real rho) {
+  const real d = rho / rho_star;
+  int j = 0;
+  while (j < 4 && d > zeta_range_upper[static_cast<std::size_t>(j)]) ++j;
+  return j;
+}
+
+/// zeta(T_R, rho) = (d rhobar / d pbar)_T at T_R by Eq. (25) with the coefficients of range j
+/// (Table 6), for any rho: 1 / sum_i A_ij rhobar^i.
+template <class X>
+[[nodiscard]] X zeta_reference_on_range(const X& rho, int j) {
+  expects(j >= 0 && j <= 4, "zeta_reference_on_range: range 0..4");
+  const X d = rho / rho_star;
+  X s(0.0), p(1.0);
+  for (int i = 0; i < 6; ++i) {
+    s = s + p * detail::A[i][j];
+    p = p * d;
+  }
+  return X(1.0) / s;
+}
+
+/// zeta(T_R, rho), industrial Eq. (25), Table 6, on the density range of rho (Eq. 26).
+/// The range is a frozen branch: derivatives are those of the active piece.
+template <class X>
+[[nodiscard]] X zeta_reference(const X& rho) {
+  return zeta_reference_on_range(rho, zeta_range(detail::re(rho)));
 }
 
 /// Thermodynamic inputs of the critical enhancement (SI), from the equation of state.
-struct thermo_inputs {
-  real rho = 0;        ///< kg/m^3
-  real T = 0;          ///< K
-  real cp = 0;         ///< J/(kg K)
-  real cv = 0;         ///< J/(kg K)
-  real drho_dp_T = 0;  ///< (d rho/d p)_T [kg/(m^3 Pa)]
-  real mu = 0;         ///< viscosity [Pa s] (industrial: R12-08 with mu_2 = 1)
+template <class X>
+struct basic_thermo_inputs {
+  X rho{};        ///< kg/m^3
+  X T{};          ///< K
+  X cp{};         ///< J/(kg K)
+  X cv{};         ///< J/(kg K)
+  X drho_dp_T{};  ///< (d rho/d p)_T [kg/(m^3 Pa)]
+  X mu{};         ///< viscosity [Pa s] (industrial: R12-08 with mu_2 = 1)
 };
+using thermo_inputs = basic_thermo_inputs<real>;
 
 /// Intermediate quantities of the critical enhancement (for verification, R15-11 Table 7-9).
-struct enhancement_parts {
-  real xi = 0;       ///< correlation length [m]
-  real Z = 0;        ///< Z(y), Eq. (19)
-  real lambda2 = 0;  ///< W/(m K)
+template <class X>
+struct basic_enhancement_parts {
+  X xi{};       ///< correlation length [m]
+  X Z{};        ///< Z(y), Eq. (19)
+  X lambda2{};  ///< W/(m K)
 };
+using enhancement_parts = basic_enhancement_parts<real>;
 
 /// Critical enhancement lambda_2, R15-11 Eqs. (18)-(24), industrial zeta(T_R) by Eq. (25)
-/// and the clamps of footnote 2 (zeta and c_p outside (0, 1e13] are set to 1e13).
-[[nodiscard]] inline enhancement_parts critical_enhancement(const thermo_inputs& in) {
+/// on density range `range` of Eq. (26) (-1: the range of in.rho, the release), and the
+/// clamps of footnote 2 (zeta and c_p outside (0, 1e13] are set to 1e13, with zero
+/// derivative). Any scalar X; the branches are taken on the real parts.
+template <class X>
+[[nodiscard]] basic_enhancement_parts<X> critical_enhancement(const basic_thermo_inputs<X>& in, int range = -1) {
+  using std::atan;
+  using std::exp;
+  using std::pow;
+  using detail::re;
   constexpr real Lambda = 177.8514, qD = 1.0 / 0.40e-9, nu = 0.630, gamma = 1.239, xi0 = 0.13e-9,
                  Gamma0 = 0.06, TR = 1.5, big = 1e13;
-  enhancement_parts out;
-  const real Tr = in.T / T_star, Dr = in.rho / rho_star;
-  real zeta = in.drho_dp_T * (p_star / rho_star);
-  if (!(zeta > 0) || zeta > big) zeta = big;
-  real cp = in.cp;
-  if (!(cp > 0) || cp > big) cp = big;
-  const real dchi = Dr * (zeta - zeta_reference(in.rho) * TR / Tr);
-  if (!(dchi > 0)) return out;  // Delta chi < 0 is set to zero (Sect. 2.7): xi = 0, Z = 0
-  out.xi = xi0 * std::pow(dchi / Gamma0, nu / gamma);
-  const real y = qD * out.xi;
-  if (y < 1.2e-7) return out;  // Eq. (21)
-  const real kappa_inv = in.cv / cp;
+  basic_enhancement_parts<X> out{X(0.0), X(0.0), X(0.0)};
+  const X Tr = in.T / T_star, Dr = in.rho / rho_star;
+  X zeta = in.drho_dp_T * (p_star / rho_star);
+  if (!(re(zeta) > 0) || re(zeta) > big) zeta = X(big);
+  X cp = in.cp;
+  if (!(re(cp) > 0) || re(cp) > big) cp = X(big);
+  const int j = range < 0 ? zeta_range(re(in.rho)) : range;
+  const X dchi = Dr * (zeta - zeta_reference_on_range(in.rho, j) * TR / Tr);
+  if (!(re(dchi) > 0)) return out;  // Delta chi < 0 is set to zero (Sect. 2.7): xi = 0, Z = 0
+  out.xi = xi0 * pow(dchi / Gamma0, nu / gamma);
+  const X y = qD * out.xi;
+  if (re(y) < 1.2e-7) return out;  // Eq. (21)
+  const X kappa_inv = in.cv / cp;
   out.Z = 2.0 / (std::numbers::pi * y) *
-          ((1.0 - kappa_inv) * std::atan(y) + kappa_inv * y -
-           (1.0 - std::exp(-1.0 / (1.0 / y + y * y / (3.0 * Dr * Dr)))));
+          ((1.0 - kappa_inv) * atan(y) + kappa_inv * y - (1.0 - exp(-1.0 / (1.0 / y + y * y / (3.0 * Dr * Dr)))));
   out.lambda2 = Lambda * Dr * (cp / R_specific) * Tr / (in.mu / mu_star) * out.Z * lambda_star;
   return out;
 }
 
 /// Thermal conductivity [W/(m K)] = lambda_0 lambda_1 + lambda_2, R15-11 Eq. (15).
-[[nodiscard]] inline real conductivity(const thermo_inputs& in) {
+template <class X>
+[[nodiscard]] X conductivity(const basic_thermo_inputs<X>& in) {
   return conductivity_background(in.rho, in.T) + critical_enhancement(in).lambda2;
 }
 

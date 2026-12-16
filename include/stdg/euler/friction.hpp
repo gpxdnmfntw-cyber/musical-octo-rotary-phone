@@ -14,11 +14,11 @@
 // The turbulent term A_t is either Churchill's explicit
 //   A_t = [2.457 ln(1/((7/Re)^0.9 + 0.27 r))]^16                   (churchill_1977)
 // or the exact Colebrook solution f_C(Re, r) inserted as its own asymptote,
-//   A_t = (8/f_C)^8,   1/sqrt(f_C) = -2 log10(r/3.7 + 2.51/(Re sqrt(f_C)))   (churchill_colebrook),
-// r = eps/D_h the relative roughness. For large Re, f -> 8 A_t^(-1/8), so churchill_colebrook
+//   A_t = (8/f_C)^8,   1/sqrt(f_C) = -2 log10(r/c + 2.51/(Re sqrt(f_C)))   (churchill_colebrook),
+// r = eps/D_h the relative roughness, c = colebrook_c = 3.71. For large Re, f -> 8 A_t^(-1/8), so churchill_colebrook
 // IS Colebrook in turbulent flow (up to the B-term: < 1e-3 for Re >= 4000 and r <= 0.01,
 // < 5e-5 for Re >= 6000 and r <= 0.05; docs/friction.md) and Churchill's transition
-// interpolation between the two limits. Colebrook is solved in v = r/3.7 + 2.51 x/Re by Newton
+// interpolation between the two limits. Colebrook is solved in v = r/c + 2.51 x/Re by Newton
 // on a concave increasing function from v = 1, which converges monotonically (no tolerance:
 // it stops when an iterate no longer increases); derivatives by the implicit function theorem.
 //
@@ -26,17 +26,29 @@
 // that bound is below u/2 (u the unit round-off): the turbulent terms are then not evaluated.
 // This is an exact floating-point statement, not a threshold (D16), and it covers u = 0.
 //
-// Form loss: a loss coefficient K referred to the local dynamic head removes
-// K rho u|u|/2 of stagnation pressure, i.e. the momentum source -K A rho u|u|/2 =
-// -K q1|u|/2 (T6 Def 3.1 row (M), same convention). In a pipe it is placed either
-//   * in an element, with a loss density k(xi) (Chebyshev series, int k dxi = K), or
-//   * at a face, with face value F^ = (K/2) Abar rhobar ubar|ubar| (arithmetic means of
-//     the traces) split equally into D^- and D^+ (fluctuation_options::form_loss).
+// Form loss (D33, ADR 0033 §2): a loss coefficient K is always given with its reference area
+// A_ref, the area of the dynamic head it is referred to. It removes K rho u_ref|u_ref|/2 of
+// stagnation pressure, u_ref = (rho u A)/(rho A_ref) the velocity at the reference area, so the
+// momentum source of a loss acting on the local area A is
+//   F_K = -A K rho u_ref|u_ref|/2 = -(K/2)(A/A_ref)^2 q1|u|
+// (T6 Def 3.1 row (M) for A_ref = A, the same convention). It is placed
+//   * in an element, with a loss density K s(xi) (s a Chebyshev series, int s dxi = 1), for a
+//     loss distributed over a length (core C3, spacer grids smeared);
+//   * at a face, with face value F^ = (K/2)(Abar/A_ref)^2 Abar rhobar ubar|ubar| (arithmetic
+//     means of the traces) split equally into D^- and D^+ (fluctuation_options::form_loss),
+//     for a component at an element boundary inside a pipe (core inlet C2, steam generator
+//     tube ends);
+//   * in the node row (M) of a junction (T6), as the stagnation-pressure loss
+//     dp_K = K mdot|mdot|/(2 rho A_ref^2) (node_form_loss), for C1, C4 and the bypass.
+// Every source is linear in K, and its exact derivative with respect to K (an unknown of the
+// steady solve when K is calibrated, T8 §8) is exposed: form_loss_dK, face_form_loss_dK,
+// node_form_loss_dK, source_kernel::add_loss_derivative, fluctuations_dK and
+// element_kernel::face_loss_derivative.
 //
 // Energy: the wall is at rest, so neither friction nor form losses do work on the total
 // energy (T2 §2.1, P9); the mechanical dissipation -u F >= 0 appears as internal energy and
 // entropy production (-u F)/T >= 0 (T2 (2.3)). Sign: u F_w = -A mu u^2 phi/(2 D_h^2) <= 0
-// because mu, phi > 0; u F_K = -K q0 |u|^3/(2) <= 0 for K >= 0.
+// because mu, phi > 0; u F_K = -(K/2)(A/A_ref)^2 q0 |u|^3 <= 0 for K >= 0.
 //
 // Scalars: every function is templated on X in {real, dual<n>, std::complex<real>}; complex
 // is for complex-step verification (|u| is continued as u sign(Re u)).
@@ -44,15 +56,15 @@
 // References (docs/friction.md lists what was read):
 //   S.W. Churchill, Chem. Eng. 84(24) (1977) 91-92 [original not read; the formula is taken
 //     from H.M. Benavides-Munoz, Water 16 (2024) 2328, Eqs. (12)-(14), which was read].
-//   C.F. Colebrook, J. ICE 11 (1939) 133-156 [not read; the equation as in Benavides-Munoz
-//     Eq. (8), with the conventional 3.7 instead of 3.71].
+//   C.F. Colebrook, J. ICE 11 (1939) 133-156 [not read; the equation as printed in
+//     Benavides-Munoz Eq. (8), including the constant 3.71 (D30, D33; ADR 0033 §5)].
 
 #include <cmath>
 #include <complex>
 #include <concepts>
 #include <limits>
 #include <numbers>
-#include <type_traits>
+#include <type_traits>  // std::type_identity_t
 
 #include "stdg/core.hpp"
 #include "stdg/euler/dual.hpp"
@@ -134,14 +146,20 @@ template <class X>
 // ---------------------------------------------------------------------------------------
 // Friction factor.
 
-/// Colebrook (Darcy): the root x = 1/sqrt(f) of x + 2 log10(r/3.7 + 2.51 x/Re) = 0 for
-/// Re > 0, 0 <= r < 3.7 (the root exists and is unique exactly in this range). Solved in
-/// v = r/3.7 + 2.51 x/Re: h(v) = v - a + b k ln v (a = r/3.7, b = 2.51/Re, k = 2/ln 10) is
+/// Roughness constant c of the Colebrook equation, 1/sqrt(f) = -2 log10(r/c + 2.51/(Re sqrt f)).
+/// 3.71 as printed in H.M. Benavides-Munoz, Water 16 (2024) 2328, Eq. (8), the source that was
+/// read (D30 §2.3, D33; ADR 0033 §5). Colebrook (1939) was not read; if it is read and prints
+/// 3.7, the work package that read it changes this constant without a new decision.
+inline constexpr real colebrook_c = 3.71;
+
+/// Colebrook (Darcy): the root x = 1/sqrt(f) of x + 2 log10(r/c + 2.51 x/Re) = 0 for
+/// Re > 0, 0 <= r < c (the root exists and is unique exactly in this range; c = colebrook_c).
+/// Solved in v = r/c + 2.51 x/Re: h(v) = v - a + b k ln v (a = r/c, b = 2.51/Re, k = 2/ln 10) is
 /// increasing and concave with h(a) < 0 < h(1); Newton from v = 1 lands left of the root and
 /// then increases monotonically. x = -k ln v avoids the cancellation in (v - a)/b.
 [[nodiscard]] inline real colebrook_inverse_sqrt(real Re, real r) {
-  expects(Re > 0 && std::isfinite(Re) && r >= 0 && r < 3.7, "colebrook: Re > 0, 0 <= r < 3.7");
-  const real a = r / 3.7, b = 2.51 / Re, k = 2.0 / std::numbers::ln10;
+  expects(Re > 0 && std::isfinite(Re) && r >= 0 && r < colebrook_c, "colebrook: Re > 0, 0 <= r < 3.71");
+  const real a = r / colebrook_c, b = 2.51 / Re, k = 2.0 / std::numbers::ln10;
   auto h = [&](real v) { return v - a + b * k * std::log(v); };
   real v = 1.0;
   v -= h(v) / (1.0 + b * k / v);  // from the right: lands at or left of the root (concavity)
@@ -162,7 +180,7 @@ template <class X>
   } else {
     const real x0 = colebrook_inverse_sqrt(fdetail::re(Re), r);
     const real k = 2.0 / std::numbers::ln10;
-    const X v = X(r / 3.7) + 2.51 * x0 / Re;
+    const X v = X(r / colebrook_c) + 2.51 * x0 / Re;
     const X G = X(x0) + k * fdetail::log_x(v);
     const X Gx = X(1.0) + k * (2.51 / Re) / v;
     X x = X(x0) - G / Gx;  // derivative part: -G'/G_x; value kept at the real root
@@ -182,11 +200,11 @@ template <class X>
   return X(1.0) / (x * x);
 }
 
-/// phi(Re) = f(Re, r) Re (Darcy), for Re >= 0, 0 <= r < 3.7: 64 in the laminar limit,
+/// phi(Re) = f(Re, r) Re (Darcy), for Re >= 0, 0 <= r < colebrook_c: 64 in the laminar limit,
 /// smooth (at least C^35 at Re = 0, analytic for Re > 0), and phi(0) = 64 exactly.
 template <class X>
 [[nodiscard]] X friction_phi(const X& Re, real r, const friction_options& opt = {}) {
-  expects(r >= 0 && r < 3.7, "friction: 0 <= relative roughness < 3.7");
+  expects(r >= 0 && r < colebrook_c, "friction: 0 <= relative roughness < 3.71");
   const real R = fdetail::re(Re);
   expects(R >= 0 && std::isfinite(R), "friction: Re >= 0");
   constexpr real half_u = std::numeric_limits<real>::epsilon() / 4;
@@ -242,7 +260,7 @@ static_assert(Viscosity<constant_viscosity>);
 /// Local wall data at a point.
 struct wall {
   real hydraulic_diameter = 1;  ///< D_h [m] > 0
-  real roughness = 0;           ///< absolute roughness eps [m], 0 <= eps < 3.7 D_h
+  real roughness = 0;           ///< absolute roughness eps [m], 0 <= eps < colebrook_c D_h
 };
 
 template <class X>
@@ -260,7 +278,7 @@ template <class X, Viscosity V>
   using fdetail::re;
   const bool finite = std::isfinite(re(q[0])) && std::isfinite(re(q[1])) && std::isfinite(re(q[2]));
   if (!(area > 0) || !finite || !(re(q[0]) > 0) || !(w.hydraulic_diameter > 0) || !(w.roughness >= 0) ||
-      !(w.roughness < 3.7 * w.hydraulic_diameter)) {
+      !(w.roughness < colebrook_c * w.hydraulic_diameter)) {
     s.status = eos_status::invalid;
     return s;
   }
@@ -281,23 +299,56 @@ template <class X, Viscosity V>
   return s;
 }
 
-/// Form-loss momentum source of a loss coefficient K: -K q1 |u| / 2 = -K A rho u|u|/2.
-/// For a loss density k(xi) this is the source per unit xi. Precondition: q0 > 0.
+/// Form-loss momentum source of a loss coefficient K with reference area A_ref, acting on the
+/// local area A: F_K = -(K/2)(A/A_ref)^2 q1|u| (= -A K rho u_ref|u_ref|/2). For a loss density
+/// K s(xi) pass K s(xi): the result is then the source per unit xi. Preconditions: q0 > 0,
+/// A > 0, A_ref > 0. K may be of the scalar type X (complex step in K).
 template <class X>
-[[nodiscard]] X form_loss(const vec3<X>& q, real K) {
+[[nodiscard]] X form_loss(const vec3<X>& q, const std::type_identity_t<X>& K, real area, real reference_area) {
   const X u = q[1] / q[0];
-  return -0.5 * K * q[1] * fdetail::abs_x(u);
+  const real g = area / reference_area;
+  return -0.5 * g * g * K * q[1] * fdetail::abs_x(u);
 }
 
-/// Face form-loss value F^ = (K/2) Abar rhobar ubar |ubar| from the two traces (arithmetic
-/// means of A, rho = q0/A, u = q1/q0). It enters D^- + D^+ (momentum) with weight 1 and is
-/// split equally. Precondition: admissible traces.
+/// d F_K / d K: the source of a unit coefficient (exact, F_K is linear in K).
 template <class X>
-[[nodiscard]] X face_form_loss(const vec3<X>& ql, const vec3<X>& qr, real area_l, real area_r, real K) {
+[[nodiscard]] X form_loss_dK(const vec3<X>& q, real area, real reference_area) {
+  return form_loss(q, X(1.0), area, reference_area);
+}
+
+/// Face form-loss value F^ = (K/2)(Abar/A_ref)^2 Abar rhobar ubar|ubar| from the two traces
+/// (arithmetic means of A, rho = q0/A, u = q1/q0). It enters D^- + D^+ (momentum) with weight
+/// 1 and is split equally. Precondition: admissible traces, A_ref > 0.
+template <class X>
+[[nodiscard]] X face_form_loss(const vec3<X>& ql, const vec3<X>& qr, real area_l, real area_r,
+                               const std::type_identity_t<X>& K, real reference_area) {
   const real Abar = 0.5 * (area_l + area_r);
+  const real g = Abar / reference_area;
   const X rho = 0.5 * (ql[0] / area_l + qr[0] / area_r);
   const X u = 0.5 * (ql[1] / ql[0] + qr[1] / qr[0]);
-  return 0.5 * K * Abar * rho * u * fdetail::abs_x(u);
+  return 0.5 * g * g * K * Abar * rho * u * fdetail::abs_x(u);
+}
+
+/// d F^ / d K (exact, F^ is linear in K).
+template <class X>
+[[nodiscard]] X face_form_loss_dK(const vec3<X>& ql, const vec3<X>& qr, real area_l, real area_r,
+                                  real reference_area) {
+  return face_form_loss(ql, qr, area_l, area_r, X(1.0), reference_area);
+}
+
+/// Stagnation-pressure loss of a junction port, for the node row (M) of T6:
+/// dp_K = K mdot|mdot| / (2 rho A_ref^2), signed with the flow (mdot > 0 loses pressure in the
+/// flow direction). rho is the density of the stream that carries the loss. Preconditions:
+/// rho > 0, A_ref > 0.
+template <class X>
+[[nodiscard]] X node_form_loss(const X& mdot, const X& rho, const std::type_identity_t<X>& K, real reference_area) {
+  return 0.5 * K * mdot * fdetail::abs_x(mdot) / (rho * (reference_area * reference_area));
+}
+
+/// d dp_K / d K (exact, dp_K is linear in K).
+template <class X>
+[[nodiscard]] X node_form_loss_dK(const X& mdot, const X& rho, real reference_area) {
+  return node_form_loss(mdot, rho, X(1.0), reference_area);
 }
 
 /// Mechanical dissipation rate -u F >= 0 of a momentum source F at velocity u.
