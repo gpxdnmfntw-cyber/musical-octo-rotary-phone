@@ -265,8 +265,10 @@ struct SolveStats {
   long inadmissible_residuals = 0;  ///< residual evaluations the callback flagged recoverable/inadmissible
   long nonfinite_prec_solves = 0;   ///< preconditioner solves rejected for NaN/Inf results
   /// KINSOL returns without iterating (KIN_INITIAL_GUESS_OK: ||f_scale F(u0)||_inf <=
-  /// 0.01 fnorm_tol), also counted for a PTC phase that starts below the tolerance. A slab
-  /// accepted this way did not move (PLAN.md D17, gate LM-3).
+  /// 0.01 fnorm_tol, kinsol.c:1186), also counted for a PTC phase that starts with the same
+  /// test passed; a PTC phase that starts between 0.01 fnorm_tol and fnorm_tol is `converged`
+  /// with KIN_SUCCESS and zero steps and is not counted (ADR 0024 §1). A slab accepted this
+  /// way did not move (PLAN.md D17, gate LM-3).
   long initial_guess_returns = 0;
   real max_block_pivot_ratio = 0.0; ///< worst max|U_ii|/min|U_ii| over all block setups (0: none)
   real min_block_rcond = -1.0;      ///< smallest block rcond estimate (-1: not estimated)
@@ -275,24 +277,34 @@ struct SolveStats {
   long ptc_rejected_steps = 0;      ///< rejected pseudo-time steps
   long ptc_polish_attempts = 0;     ///< plain Newton attempts from PTC iterates
   real ptc_final_dt = 0.0;          ///< last pseudo time step size
-  real fnorm = 0.0;                 ///< ||f_scale * F(u)||_2 at return (last KINSOL iterate; exact
-                                    ///< recomputation after a PTC phase)
-  // All counters except `fnorm`, `max_block_pivot_ratio`, `min_block_rcond`
+  /// ||f_scale * F(u)||_2 at the returned iterate u. KIN_SUCCESS / KIN_INITIAL_GUESS_OK of a
+  /// plain solve: KINGetFuncNorm (KINSOL evaluated F at u). Every other return, and every PTC
+  /// result: recomputed from one evaluation of the unshifted F at the returned u (PLAN.md D24,
+  /// ADR 0024 §1). NaN if that evaluation failed.
+  real fnorm = 0.0;
+  /// ||f_scale * F(u)||_inf at the returned iterate u, the norm of KINSOL's stopping test
+  /// (kinsol.c:1849-1855). Recomputed as `fnorm` for every return other than KIN_SUCCESS /
+  /// KIN_INITIAL_GUESS_OK; for those two it is the value KINSOL tested, not re-evaluated (-1:
+  /// KINSOL does not export it; the test passed by definition). NaN if the evaluation failed.
+  real fnorm_inf = -1.0;
+  // All counters except `fnorm`, `fnorm_inf`, `max_block_pivot_ratio`, `min_block_rcond`
   // and `ptc_final_dt` are summed over every KINSOL call of the solve (the
   // line-search attempt, every PTC step and polish attempt).
 };
 
 /// Outcome of a solve, derived from the KINSOL flag and wrapper checks.
 enum class SolveStatus {
-  converged,              ///< KIN_SUCCESS / KIN_INITIAL_GUESS_OK with finite residual, or
-                          ///< KIN_STEP_LT_STPTOL with ||f_scale F||_2 <= fnorm_tol
-  converged_step,         ///< KIN_STEP_LT_STPTOL with the residual above fnorm_tol, after a
-                          ///< full Newton step with a current Jacobian/preconditioner: the
-                          ///< step is the error estimate, so the iterate is converged in the
-                          ///< step norm (scsteptol). converged() is true. A step shortened by
-                          ///< the line search, by max_newton_step, by constraints or by a
-                          ///< rejected residual evaluation is reported as `stalled`.
-  stalled,                ///< KIN_STEP_LT_STPTOL with residual above fnorm_tol (not a full step)
+  converged,              ///< KINSOL's residual test ||f_scale F(u)||_inf <= fnorm_tol holds at
+                          ///< the returned iterate (PLAN.md D24, ADR 0024 §1): KIN_SUCCESS /
+                          ///< KIN_INITIAL_GUESS_OK with finite residual, or KIN_STEP_LT_STPTOL
+                          ///< whose iterate passes the test when F is evaluated there
+  step_tolerance,         ///< KIN_STEP_LT_STPTOL, the iterate fails the residual test, and the
+                          ///< last step was a full Newton step (no backtrack, no rejected
+                          ///< evaluation, no constraints, not capped by max_newton_step).
+                          ///< Not converged: converged() is false. The step test never
+                          ///< certifies convergence (ADR 0024 §1).
+  stalled,                ///< KIN_STEP_LT_STPTOL, the iterate fails the residual test, after a
+                          ///< shortened step (cap, constraint, halving, backtrack)
   nonfinite_residual,     ///< residual had NaN/Inf entries KINSOL could not step around
   preconditioner_failed,  ///< preconditioner setup failed (singular/ill-conditioned element block)
                           ///< or its solve produced NaN/Inf that a rebuild did not cure
@@ -318,7 +330,7 @@ struct SolveResult {
   SolveStats stats;
 
   [[nodiscard]] bool converged() const noexcept {
-    return status == SolveStatus::converged || status == SolveStatus::converged_step;
+    return status == SolveStatus::converged;
   }
   /// Throws SolverError if !converged().
   void throw_if_failed() const;

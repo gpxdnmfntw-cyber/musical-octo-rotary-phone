@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <limits>
 #include <numeric>
 #include <string>
 #include <utility>
@@ -22,6 +23,7 @@
 #include <sunlinsol/sunlinsol_spfgmr.h>
 #include <sunlinsol/sunlinsol_spgmr.h>
 
+#include "stdg/solver/scaling.hpp"
 #include "stdg/solver/vector.hpp"
 
 namespace stdg::solver {
@@ -63,6 +65,8 @@ struct KinsolSolver::Impl {
   long call_rejected = 0;        // rejected residual evaluations in the current KINSol call
   real max_step_effective = -1;  // KINSOL's effective max Newton step of this call (< 0: unknown)
   bool last_step_full = false;   // the last KINSol call ended after a full Newton step
+  bool recompute_failed = false; // the residual recomputed at the returned iterate failed
+  bool norms_skipped = false;    // the norms at the returned iterate were not recomputed (NaN)
 
   Impl() = default;
   Impl(const Impl&) = delete;
@@ -477,7 +481,8 @@ int run_kinsol(Impl& s, std::span<real> u, int strategy, long max_iterations, So
   add(KINGetNumFuncEvals, acc.residual_evaluations);
   add(KINGetNumBacktrackOps, acc.backtracks);
   add(KINGetNumBetaCondFails, acc.beta_condition_failures);
-  KINGetFuncNorm(s.kmem, &acc.fnorm);
+  KINGetFuncNorm(s.kmem, &acc.fnorm);  // replaced by recompute_norms() where it is stale
+  acc.fnorm_inf = -1;                  // KINSOL does not export the max norm of its test
   if (s.newton()) {
     add(KINGetNumLinIters, acc.linear_iterations);
     add(KINGetNumLinFuncEvals, acc.linear_residual_evaluations);
@@ -503,59 +508,6 @@ void finish_stats(const Impl& s, SolveResult& r) {
       r.failed_block_health = s.bj.reports()[static_cast<std::size_t>(r.failed_block)].health;
     }
   }
-}
-
-/// Classification of a plain KINSol outcome. KIN_STEP_LT_STPTOL counts as
-/// converged only if the residual meets the tolerance; the L2 norm bounds the
-/// max norm used by KINSOL's own test from above, so this is conservative.
-void classify(const Impl& s, SolveResult& r) {
-  const SolveStats& st = r.stats;
-  const bool finite = std::isfinite(st.fnorm);
-  std::string detail;
-  if (r.flag == KIN_SUCCESS || r.flag == KIN_INITIAL_GUESS_OK) {
-    r.status = finite ? SolveStatus::converged : SolveStatus::nonfinite_residual;
-  } else if (r.flag == KIN_STEP_LT_STPTOL) {
-    r.status = !finite                 ? SolveStatus::nonfinite_residual
-               : st.fnorm <= r.fnorm_tol ? SolveStatus::converged
-               : s.last_step_full        ? SolveStatus::converged_step
-                                         : SolveStatus::stalled;
-  } else if (s.last_nonfinite || !finite) {
-    r.status = SolveStatus::nonfinite_residual;
-  } else if (s.last_inadmissible) {
-    r.status = SolveStatus::inadmissible_state;
-  } else if (r.flag == KIN_LSETUP_FAIL ||
-             (s.last_prec_nonfinite &&
-              (r.flag == KIN_LINSOLV_NO_RECOVERY || r.flag == KIN_LSOLVE_FAIL))) {
-    r.status = SolveStatus::preconditioner_failed;
-  } else {
-    r.status = SolveStatus::failed;
-  }
-  if (r.status == SolveStatus::nonfinite_residual && s.nonfinite_index >= 0) {
-    detail = "non-finite residual component " + std::to_string(s.nonfinite_index) + " (" +
-             std::to_string(s.nonfinite_count) + " evaluation(s) rejected)";
-    r.nonfinite_index = s.nonfinite_index;
-  } else if (r.status == SolveStatus::nonfinite_residual) {
-    r.nonfinite_index = s.nonfinite_index;
-  } else if (r.status == SolveStatus::inadmissible_state) {
-    detail = "residual flagged the state inadmissible (" + std::to_string(s.inadmissible_count) +
-             " evaluation(s))";
-  } else if (r.status == SolveStatus::preconditioner_failed && r.failed_block >= 0) {
-    detail = std::string(to_string(r.failed_block_health)) + " element block " +
-             std::to_string(r.failed_block);
-  } else if (r.status == SolveStatus::preconditioner_failed) {
-    detail = "non-finite preconditioner solve (" + std::to_string(s.nonfinite_prec) + " rejected)";
-  } else if (r.status == SolveStatus::stalled) {
-    char buf[96];
-    std::snprintf(buf, sizeof buf, "%.3e > fnorm_tol = %.3e", st.fnorm, r.fnorm_tol);
-    detail = std::string("scaled step below scaled_step_tol with ||f_scale F||_2 = ") + buf;
-  } else if (r.status == SolveStatus::converged_step) {
-    char buf[96];
-    std::snprintf(buf, sizeof buf, "%.3e > fnorm_tol = %.3e", st.fnorm, r.fnorm_tol);
-    detail = std::string("full Newton step below scaled_step_tol with ||f_scale F||_2 = ") + buf;
-  }
-  r.message = std::string(to_string(r.status)) + " [" + flag_name(r.flag) + "]";
-  if (!detail.empty()) r.message += ": " + detail;
-  if (r.flag < 0 && !s.ctx->last_error().empty()) r.message += "; " + s.ctx->last_error();
 }
 
 /// Evaluate the unshifted residual at u (outside KINSOL). Returns false if the
@@ -594,6 +546,112 @@ bool eval_true(Impl& s, std::span<const real> u, std::span<real> f, SolveStats& 
   return true;
 }
 
+/// Plain path, every flag other than KIN_SUCCESS / KIN_INITIAL_GUESS_OK (PLAN.md D24, ADR 0024
+/// §1): KINGetFuncNorm can be stale there (constraint path of KIN_STEP_LT_STPTOL, kinsol.c:1338,
+/// :692; line search ended with lambda < lambda_min or cut by a constraint, KIN_LINESEARCH_NONCONV,
+/// kinsol.c:1504-1508, :1634-1640), so F is evaluated once at the returned iterate and fnorm /
+/// fnorm_inf are taken from it. If that evaluation fails, the norms are NaN and classify()
+/// reports the status of that failure. Not done when the residual is known not to be evaluable
+/// or must not be called again (failed first evaluation, user `unrecoverable`, setup/memory
+/// errors): the norms are NaN there. Newton strategies only: in Strategy::fixed_point the
+/// callback is the map G, not a residual F, and KINSOL's norm is that of the last update.
+void recompute_norms(Impl& s, std::span<const real> u, SolveResult& r) {
+  s.recompute_failed = false;
+  s.norms_skipped = false;
+  if (!s.newton() || r.flag == KIN_SUCCESS || r.flag == KIN_INITIAL_GUESS_OK) return;
+  SolveStats& st = r.stats;
+  const real nan = std::numeric_limits<real>::quiet_NaN();
+  if (s.first_eval_failed || s.user_unrecoverable || r.flag == KIN_ILL_INPUT ||
+      r.flag == KIN_MEM_FAIL || r.flag == KIN_NO_MALLOC) {
+    st.fnorm = nan;
+    st.fnorm_inf = nan;
+    s.norms_skipped = true;
+    return;
+  }
+  // The KINSOL-side diagnostics that classify() reads; restored if the evaluation succeeds.
+  const bool nonfinite = s.last_nonfinite;
+  const bool inadmissible = s.last_inadmissible;
+  const index_t bad = s.nonfinite_index;
+  std::vector<real> f(u.size());
+  real inf = 0, l2 = 0;
+  if (eval_true(s, u, f, st, inf, l2)) {
+    st.fnorm = l2;
+    st.fnorm_inf = inf;
+    s.last_nonfinite = nonfinite;
+    s.last_inadmissible = inadmissible;
+    s.nonfinite_index = bad;
+  } else {
+    st.fnorm = nan;
+    st.fnorm_inf = nan;
+    s.recompute_failed = true;
+  }
+}
+
+/// Classification of a plain KINSol outcome (PLAN.md D24, ADR 0024 §1). A solve is converged
+/// iff KINSOL's own test ||f_scale F(u)||_inf <= fnorm_tol holds at the returned iterate and the
+/// flag is non-negative. KIN_SUCCESS / KIN_INITIAL_GUESS_OK: KINSOL evaluated that test at the
+/// returned iterate. KIN_STEP_LT_STPTOL: the norms were recomputed at the returned iterate
+/// (recompute_norms); KINGetFuncNorm is not used, because on the constraint path it is -1 or
+/// belongs to the previous iterate (kinsol.c:459, :692, :1338-1342) and it is the L2 norm.
+/// A failed test after a full Newton step is `step_tolerance`, after a shortened step `stalled`.
+void classify(const Impl& s, SolveResult& r) {
+  const SolveStats& st = r.stats;
+  // NaN norms that were not recomputed (norms_skipped) say nothing about the residual.
+  const bool finite = std::isfinite(st.fnorm) || s.norms_skipped;
+  std::string detail;
+  if (s.recompute_failed) {
+    // The evaluation at the returned iterate failed: report the status of that failure.
+    r.status = s.last_nonfinite      ? SolveStatus::nonfinite_residual
+               : s.last_inadmissible ? SolveStatus::inadmissible_state
+                                     : SolveStatus::failed;
+  } else if (r.flag == KIN_SUCCESS || r.flag == KIN_INITIAL_GUESS_OK) {
+    r.status = finite ? SolveStatus::converged : SolveStatus::nonfinite_residual;
+  } else if (r.flag == KIN_STEP_LT_STPTOL) {
+    r.status = st.fnorm_inf <= r.fnorm_tol ? SolveStatus::converged
+               : s.last_step_full          ? SolveStatus::step_tolerance
+                                           : SolveStatus::stalled;
+  } else if (s.last_nonfinite || !finite) {
+    r.status = SolveStatus::nonfinite_residual;
+  } else if (s.last_inadmissible) {
+    r.status = SolveStatus::inadmissible_state;
+  } else if (r.flag == KIN_LSETUP_FAIL ||
+             (s.last_prec_nonfinite &&
+              (r.flag == KIN_LINSOLV_NO_RECOVERY || r.flag == KIN_LSOLVE_FAIL))) {
+    r.status = SolveStatus::preconditioner_failed;
+  } else {
+    r.status = SolveStatus::failed;
+  }
+  if (r.status == SolveStatus::nonfinite_residual && s.nonfinite_index >= 0) {
+    detail = "non-finite residual component " + std::to_string(s.nonfinite_index) + " (" +
+             std::to_string(s.nonfinite_count) + " evaluation(s) rejected)";
+    r.nonfinite_index = s.nonfinite_index;
+  } else if (r.status == SolveStatus::nonfinite_residual) {
+    r.nonfinite_index = s.nonfinite_index;
+  } else if (r.status == SolveStatus::inadmissible_state) {
+    detail = "residual flagged the state inadmissible (" + std::to_string(s.inadmissible_count) +
+             " evaluation(s))";
+  } else if (r.status == SolveStatus::preconditioner_failed && r.failed_block >= 0) {
+    detail = std::string(to_string(r.failed_block_health)) + " element block " +
+             std::to_string(r.failed_block);
+  } else if (r.status == SolveStatus::preconditioner_failed) {
+    detail = "non-finite preconditioner solve (" + std::to_string(s.nonfinite_prec) + " rejected)";
+  } else if (r.status == SolveStatus::failed && s.recompute_failed) {
+    detail = "residual not evaluable at the returned iterate";
+  } else if (r.status == SolveStatus::stalled || r.status == SolveStatus::step_tolerance) {
+    char buf[96];
+    std::snprintf(buf, sizeof buf, "%.3e > fnorm_tol = %.3e", st.fnorm_inf, r.fnorm_tol);
+    detail = std::string(r.status == SolveStatus::stalled ? "shortened" : "full Newton") +
+             " step below scaled_step_tol with ||f_scale F||_inf = " + buf;
+  } else if (r.status == SolveStatus::converged && r.flag == KIN_STEP_LT_STPTOL) {
+    char buf[96];
+    std::snprintf(buf, sizeof buf, "%.3e <= fnorm_tol = %.3e", st.fnorm_inf, r.fnorm_tol);
+    detail = std::string("residual test passed at the returned iterate, ||f_scale F||_inf = ") + buf;
+  }
+  r.message = std::string(to_string(r.status)) + " [" + flag_name(r.flag) + "]";
+  if (!detail.empty()) r.message += ": " + detail;
+  if (r.flag < 0 && !s.ctx->last_error().empty()) r.message += "; " + s.ctx->last_error();
+}
+
 bool step_flag_ok(int flag) {
   return flag == KIN_SUCCESS || flag == KIN_INITIAL_GUESS_OK || flag == KIN_MAXITER_REACHED ||
          flag == KIN_STEP_LT_STPTOL;
@@ -613,6 +671,7 @@ void run_ptc(Impl& s, std::span<real> u, SolveResult& r, SolveStats& acc) {
   r.used_ptc = true;
 
   real finf = 0, f2 = 0;
+  const real nan = std::numeric_limits<real>::quiet_NaN();
   auto fail_at_eval = [&] {
     r.status = s.last_nonfinite ? SolveStatus::nonfinite_residual
                : s.last_inadmissible ? SolveStatus::inadmissible_state
@@ -621,17 +680,29 @@ void run_ptc(Impl& s, std::span<real> u, SolveResult& r, SolveStats& acc) {
   };
   if (!eval_true(s, u, f, acc, finf, f2)) {
     fail_at_eval();
+    acc.fnorm = nan;
+    acc.fnorm_inf = nan;
     r.flag = KIN_FIRST_SYSFUNC_ERR;
     r.message = std::string(to_string(r.status)) + ": pseudo-transient continuation cannot start, "
                 "the residual is not evaluable at the starting point";
     return;
   }
   acc.fnorm = f2;
-  if (finf <= tol) {
+  acc.fnorm_inf = finf;
+  // ADR 0024 §1: an initial-guess return only for KINSOL's own test (kinsol.c:1186, factor
+  // 0.01); between 0.01 tol and tol the start is converged with zero steps, not an IG return.
+  if (finf <= kinsol_initial_guess_factor * tol) {
     ++acc.initial_guess_returns;
     r.status = SolveStatus::converged;
     r.flag = KIN_INITIAL_GUESS_OK;
-    r.message = "converged [KIN_INITIAL_GUESS_OK]: residual already below tolerance";
+    r.message = "converged [KIN_INITIAL_GUESS_OK]: residual already below 0.01 fnorm_tol";
+    return;
+  }
+  if (finf <= tol) {
+    r.status = SolveStatus::converged;
+    r.flag = KIN_SUCCESS;
+    r.message = "converged [KIN_SUCCESS]: pseudo-transient continuation started below fnorm_tol "
+                "(0 steps)";
     return;
   }
 
@@ -652,6 +723,7 @@ void run_ptc(Impl& s, std::span<real> u, SolveResult& r, SolveStats& acc) {
   };
   while (acc.ptc_steps < po.max_steps) {
     const real f2_prev = f2;
+    const real finf_prev = finf;
     std::copy(u.begin(), u.end(), usave.begin());
     s.uref.assign(usave);
     auto sh = s.shift.span();
@@ -664,6 +736,7 @@ void run_ptc(Impl& s, std::span<real> u, SolveResult& r, SolveStats& acc) {
     if (!accept) {
       std::copy(usave.begin(), usave.end(), u.begin());
       f2 = f2_prev;
+      finf = finf_prev;
       ++acc.ptc_rejected_steps;
       if (++rejections > po.max_rejections) {
         why = "too many consecutive rejected steps";
@@ -676,6 +749,7 @@ void run_ptc(Impl& s, std::span<real> u, SolveResult& r, SolveStats& acc) {
     ++acc.ptc_steps;
     acc.ptc_final_dt = dt;
     acc.fnorm = f2;
+    acc.fnorm_inf = finf;
     if (finf <= tol) {
       r.status = SolveStatus::converged;
       r.flag = KIN_SUCCESS;
@@ -693,6 +767,7 @@ void run_ptc(Impl& s, std::span<real> u, SolveResult& r, SolveStats& acc) {
       }
       if (done) {
         acc.fnorm = f2;
+        acc.fnorm_inf = finf;
         r.status = SolveStatus::converged;
         r.flag = pf;
         r.message = "converged [" + flag_name(pf) + "] by pseudo-transient continuation + Newton polish: " +
@@ -710,6 +785,7 @@ void run_ptc(Impl& s, std::span<real> u, SolveResult& r, SolveStats& acc) {
     acc.ptc_final_dt = dt;
   }
   acc.fnorm = f2;
+  acc.fnorm_inf = finf;
   r.status = SolveStatus::failed;
   r.flag = why == "max_steps reached" ? KIN_MAXITER_REACHED : last_flag;
   char buf[96];
@@ -736,6 +812,8 @@ SolveResult KinsolSolver::solve(std::span<real> u) {
   s.last_prec_nonfinite = false;
   s.first_eval_failed = false;
   s.user_unrecoverable = false;
+  s.recompute_failed = false;
+  s.norms_skipped = false;
   s.nonfinite_index = -1;
   s.max_pivot_ratio = 0;
   s.min_rcond = -1;
@@ -780,6 +858,8 @@ SolveResult KinsolSolver::solve(std::span<real> u) {
   if (run_plain) {
     r.flag = run_kinsol(s, u, kin_strategy(s.opt.strategy), s.opt.max_iterations, acc);
     r.stats = acc;
+    recompute_norms(s, u, r);
+    acc.residual_evaluations = r.stats.residual_evaluations;
     finish_stats(s, r);
     classify(s, r);
     first_message = r.message;
@@ -833,7 +913,7 @@ void KinsolSolver::set_block_lu(const BlockLuOptions& opt) { impl_->opt.block_lu
 const char* to_string(SolveStatus s) noexcept {
   switch (s) {
     case SolveStatus::converged: return "converged";
-    case SolveStatus::converged_step: return "converged_step";
+    case SolveStatus::step_tolerance: return "step_tolerance";
     case SolveStatus::stalled: return "stalled";
     case SolveStatus::nonfinite_residual: return "nonfinite_residual";
     case SolveStatus::preconditioner_failed: return "preconditioner_failed";

@@ -4,9 +4,11 @@
 
 #include <cmath>
 #include <cstdio>
+#include <utility>
 #include <vector>
 
 #include "stdg/solver/kinsol_solver.hpp"
+#include "stdg/solver/scaling.hpp"
 #include "test_util.hpp"
 
 using stdg::real;
@@ -135,6 +137,61 @@ STDG_TEST(ptc_mass_changes_the_flow) {
   const long a = run(1.0), b = run(10.0);
   std::printf("  PTC steps: mass 1 -> %ld, mass 10 -> %ld\n", a, b);
   STDG_CHECK(b != a);
+}
+
+// PTC entry test (PLAN.md D24, ADR 0024 §1): an initial-guess return is counted only for
+// KINSOL's own test ||f_scale F(u0)||_inf <= 0.01 fnorm_tol (kinsol.c:1186). F(u) = u - c from
+// u0 = 0 with PTC from the start, default tolerance:
+//  - c = 0.5 fnorm_tol (between 0.01 fnorm_tol and fnorm_tol): converged with KIN_SUCCESS and
+//    zero PTC steps, not an initial-guess return;
+//  - c = 0.005 fnorm_tol: KIN_INITIAL_GUESS_OK, counted;
+//  - c = 2 fnorm_tol: the PTC iterates (at least one step), no initial-guess return.
+STDG_TEST(ptc_entry_counts_initial_guess_only_below_kinsol_test) {
+  sv::Context ctx;
+  const real tol = sv::kinsol_default_fnormtol();
+  auto run = [&](real c) {
+    sv::NonlinearProblem p;
+    p.size = 1;
+    p.residual = [c](std::span<const real> u, std::span<real> f) {
+      f[0] = u[0] - c;
+      return CallbackStatus::ok;
+    };
+    sv::KinsolOptions o;
+    o.ptc.mode = sv::PtcMode::only;
+    sv::KinsolSolver s(ctx, std::move(p), o);
+    std::vector<real> u = {0.0};
+    const auto r = s.solve(u);
+    std::printf("  c = %.3e fnorm_tol: %s, IG returns %ld, PTC steps %ld, fnorm_inf %.3e\n",
+                c / tol, r.message.c_str(), r.stats.initial_guess_returns, r.stats.ptc_steps,
+                r.stats.fnorm_inf);
+    STDG_CHECK(r.fnorm_tol == tol);
+    STDG_CHECK(r.used_ptc);
+    return std::make_pair(r, u[0]);
+  };
+  {
+    const auto [r, u] = run(0.5 * tol);
+    STDG_CHECK(r.converged());
+    STDG_CHECK(r.flag == 0);  // KIN_SUCCESS
+    STDG_CHECK(r.stats.initial_guess_returns == 0);
+    STDG_CHECK(r.stats.ptc_steps == 0);
+    STDG_CHECK(r.stats.fnorm_inf == 0.5 * tol);
+    STDG_CHECK(u == 0.0);
+  }
+  {
+    const auto [r, u] = run(0.005 * tol);
+    STDG_CHECK(r.converged());
+    STDG_CHECK(r.flag == 1);  // KIN_INITIAL_GUESS_OK
+    STDG_CHECK(r.stats.initial_guess_returns == 1);
+    STDG_CHECK(r.stats.ptc_steps == 0);
+    STDG_CHECK(u == 0.0);
+  }
+  {
+    const auto [r, u] = run(2 * tol);
+    STDG_CHECK(r.converged());
+    STDG_CHECK(r.stats.initial_guess_returns == 0);
+    STDG_CHECK(r.stats.ptc_steps >= 1);
+    STDG_CHECK(r.stats.fnorm_inf <= tol);
+  }
 }
 
 int main() { return stdg::test::run_all(); }
