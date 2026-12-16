@@ -12,6 +12,7 @@
 
 #include "stdg/cheb/basis.hpp"
 #include "stdg/cheb/matrix.hpp"
+#include "stdg/cheb/runtime.hpp"
 #include "stdg/core.hpp"
 
 namespace stdg::cheb {
@@ -20,18 +21,7 @@ namespace stdg::cheb {
 template <std::size_t M>
 [[nodiscard]] constexpr std::array<real, M> derivative(const std::array<real, M>& c) noexcept {
   std::array<real, M> d{};
-  if constexpr (M >= 2) {
-    // d_{n-1} = d_{n+1} + 2 n c_n, n = M-1, ..., 1, with d_{M-1} = d_M = 0.
-    real dp1 = 0;  // d_{n+1}
-    real dn = 0;   // d_n
-    for (std::size_t n = M - 1; n >= 1; --n) {
-      const real dm1 = dp1 + 2 * static_cast<real>(n) * c[n];
-      d[n - 1] = dm1;
-      dp1 = dn;
-      dn = dm1;
-    }
-    d[0] *= 0.5;
-  }
+  detail::derivative_kernel(c.data(), M, d.data());
   return d;
 }
 
@@ -75,15 +65,7 @@ template <std::size_t M>
 [[nodiscard]] constexpr std::array<real, M + 1> antiderivative(
     const std::array<real, M>& c) noexcept {
   std::array<real, M + 1> b{};
-  auto at = [&](std::size_t k) -> real { return k < M ? c[k] : real{0}; };
-  for (std::size_t n = 1; n <= M; ++n) {
-    const real lower = (n == 1) ? 2 * at(0) : at(n - 1);
-    b[n] = (lower - at(n + 1)) / (2 * static_cast<real>(n));
-  }
-  // Fix the constant: F(-1) = b_0 + sum_{n>=1} (-1)^n b_n = 0.
-  real s = 0;
-  for (std::size_t n = 1; n <= M; ++n) s += (n % 2 == 0) ? b[n] : -b[n];
-  b[0] = -s;
+  detail::antiderivative_kernel(c.data(), M, b.data());
   return b;
 }
 
