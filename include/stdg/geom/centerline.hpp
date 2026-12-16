@@ -85,7 +85,8 @@ struct FitOptions {
   /// Closed loop: the last point must coincide with the first (within 1e-9 of the
   /// polyline length). C0 and C1 (slope in the chord parameter, estimated from the data
   /// across the seam) are enforced at the seam; seam jumps of tangent and curvature are
-  /// reported. s wraps modulo length(); s = 0 and s = length() are the same point.
+  /// reported, but curvature periodicity is NOT enforced (see FitReport::seam_curvature_jump).
+  /// s wraps modulo length(); s = 0 and s = length() are the same point.
   bool closed = false;
 };
 
@@ -134,7 +135,16 @@ enum class Side { right, left };
 
 class Centerline {
 public:
-  /// Fit a centerline to ordered points (at least two, no coincident consecutive points).
+  /// Fit a centerline to ordered points. Preconditions (checked; violation throws
+  /// contract_violation): at least two points; consecutive points must be distinct
+  /// (zero chord length is rejected). Near-duplicate points (very short but non-zero
+  /// chords) are NOT rejected by this check: they make the chord-length parametrization
+  /// and the Menger-based arc correction unreliable and may degrade the fit or the
+  /// curvature report, so the input should be decimated or cleaned upstream.
+  /// Corners shallower than `FitOptions::corner_angle` (default 1 rad) are not detected
+  /// automatically and must be given explicitly in `FitOptions::corners`.
+  /// For closed loops the seam C0/C1 conditions are enforced, but curvature periodicity
+  /// across the seam is only reported (`FitReport::seam_curvature_jump`), not enforced.
   [[nodiscard]] static Centerline fit(std::span<const Vec3> points, const FitOptions& opt = {});
 
   [[nodiscard]] real length() const { return length_; }
