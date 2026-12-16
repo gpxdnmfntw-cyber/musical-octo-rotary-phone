@@ -5,3 +5,5 @@ target_compile_definitions(test_if97_reference PRIVATE
   STDG_IF97_REF_CSV="${CMAKE_CURRENT_SOURCE_DIR}/data/if97_iapws_reference.csv")
 stdg_add_test(test_if97_inverse SOURCES test_if97_inverse.cpp LIBS stdg_if97 LABELS eos)
 stdg_add_test(test_expected SOURCES test_expected.cpp LABELS eos)
+stdg_add_test(test_eos_table SOURCES test_eos_table.cpp LABELS eos)
+target_compile_definitions(test_eos_table PRIVATE STDG_EOS_TABLE_DIR="${PROJECT_SOURCE_DIR}/data/eos")

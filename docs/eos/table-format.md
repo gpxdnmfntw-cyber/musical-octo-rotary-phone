@@ -71,8 +71,11 @@ Every patch declares extension lengths `dX > 0` and `du > 0`. With `σ = sign`, 
   `(sx,su)` is a tensor series `Σ g_ij T_i(λ_X) T_j(λ_u)` with
   `λ_X = X` if `sx = 0`, else `λ_X = 2 d_X / dX − 1`; `λ_u = u` if `su = 0`, else `λ_u = 2 d_u / du − 1`.
   Its degree is `nX` (resp. `nu`) in an interior direction and `r` in an extended one. It equals the order-`r` clamped
-  Taylor expansion of `S` (T3 D10.1(3)); it is the exact linear image `L_X c L_uᵀ` of `c` under the edge-jet and
-  Taylor→Chebyshev maps, and the reader checks this.
+  Taylor expansion of `S` (T3 D10.1(3)); it is the linear image `L_X c L_uᵀ` of `c`, where
+  `L = M E` per extended direction: `E_ik = σ^{k} T_k^{(i)}(1)` (edge jet in the outward variable `d`) and
+  `M_mi` = Chebyshev coefficient `m` (in `τ = 2d/d_max − 1`) of `d^i/i!`. `M` is built exactly: the coefficients of
+  `(τ+1)^i` are dyadic rationals obtained by repeated multiplication with `T_0 + T_1`
+  (`τ T_k = (T_{k+1} + T_{|k−1|})/2`), then scaled by `(d_max/2)^i / i!`. The reader recomputes every piece.
 * **Derivatives** in an extended direction: `∂/∂X = (2 σ_X / dX) ∂/∂λ_X`, likewise for `u`.
 * `r = 3` (m_F = 2, ruling D-4): the potential is `C³` across every edge and corner.
 
@@ -159,8 +162,9 @@ end phase
 end
 ```
 
-For an `invalid` check vector all ten values are `nan`. Check vectors cover pure zones, blend zones, every edge and
-corner extension and invalid states.
+The status of a check vector is the **geometric** status of sections 3 and 4 (the evaluator's sign conditions of
+section 5 are not part of the stored function). For an `invalid` check vector all ten values are `nan`. Check vectors
+cover pure zones, blend zones, edge and corner extensions of every patch, and invalid states.
 
 ## 7. Provenance and accuracy
 
@@ -184,13 +188,24 @@ edges and corners; candidate evaluated at the reference input `(ρ, e)`, (B) thr
 | `g` | \|δg\| [J/kg]; `g_tol` = \|δg\| / tol_g(T) (T3 §7, ≤ 1 required) |
 | `d3` | T3 ∇c² row: max(\|δ(ρ ∂_ρ c²)\|, \|δ(c_v T ∂_e c²)\|)/c² (provisional target 5e-2, reported, not gated) |
 | `tail_X`, `tail_u` | largest coefficient of the last four degrees over the largest coefficient, per direction |
-| `w_min` | minimum of `w` over `[−1, 1]` and the extension ranges |
+| `w_min` | minimum of `w` over `[−1, 1]` and the extension ranges (sampled) |
+| `N` | degree of the patch (square) |
+| `not_in_table` | verification states not `in_table` or rejected by the sign conditions (must be 0) |
+| `meets` | 1 if every T3 §7 row (`T`, `p_rel`, `c2_rel`, `cv_rel`, `g_tol ≤ 1`) holds and `not_in_table = 0` |
+
+The verification states lie in the single-equation zones of the claimed domain (T3 §7: the tolerances apply there).
+Blend-zone deviations, extension sweeps and the convergence study are in `data/eos/build_report.txt` and
+`data/eos/convergence_report.txt`.
+
+**Reproducibility.** `python tools/eos_fit/build_tables.py --check` regenerates the tables and compares every stored
+coefficient with the files (the `meta` lines `generator`, `created`, `command` naturally differ between runs).
 
 ## 8. Validation by the reader
 
 `stdg::eos::table::load()` rejects a file, naming the line, if any of these fails: magic and version; SHA-256; record
 syntax and order; required `meta` keys; finite numbers; `hu ≠ 0`, `dX, du > 0`; `w > 0` sampled on `[−1, 1]` and the
 recorded `w_gate` values positive and equal to the stored `β`; `weight` equal to the exact septic coefficients;
-bands increasing and disjoint; every piece equal to the linear image of `c` (relative `1e-12` of `max|c|`); every
+bands increasing and disjoint; every piece equal to the recomputed linear image of `c` within the rounding bound
+`10³ ε Σ|L_X,ai c_ij L_u,bj|` (both sides sum the same products in a different order); every
 `check` vector reproduced by the reference evaluator (relative `1e-10` of the largest magnitude of that derivative
 order among the vectors of the phase, and identical status).
