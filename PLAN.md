@@ -49,7 +49,7 @@ $-\tfrac{2}{\Delta s}[\widehat{\partial_\xi\mathcal I_Nf}+\widehat{\mathcal I_N(
 | L2 | IF97 Chebyshev surrogates (A) $s(\rho,e)$ and (B) $f(\rho,T)$, liquid/vapour incl. metastable | Error vs reference IF97; consistency; benchmark → choose | L1, L2b |
 | L2b | Point kinetics + decay heat + poisoning (prescribed reactivity) | Analytic/reference PKE solutions (step/ramp reactivity), ANS-5.1 tables, Xe transients; order $2N+1$ at slab ends | L1, L2 |
 | L3 | Two-phase water/steam BN with full relaxation, residual $\alpha$, positivity | BN Riemann problems; Edwards–O'Brien blowdown | L5a |
-| L4 | n-phase BN with NCG phases, N-phase closures, gas–gas relaxation | Entropy production; 3-phase Riemann; N₂ injection | L5b |
+| L4 | n-phase BN with NCG phases (sole production model), closure C1 with the trace-liquid singularity fix (T2 #7), gas–gas p/u/T relaxation, mixing entropy, Dalton force | Entropy production; 3-phase Riemann; N₂ slug into steam at $\alpha_1\to\alpha_{\min}$; agreement with the reduced liquid + gas-mixture model in the relaxed limit (verification reference only) | L5b |
 | L5a | Radial heat structures (rod/pipe/annulus), wall coupling, kinetics feedback hookup | Analytic conduction; heated pipe; coupled kinetics–rod test | L3 |
 | L5b | Wall friction/heat transfer: single-phase → boiling, CHF, post-CHF | Correlation reproduction; heated channel | L4 |
 | L6 | Networks: junctions, 0D volumes, BCs, valves, breaks/critical flow | Junction conservation; natural-circulation loop; break blowdown | — |
