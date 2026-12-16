@@ -21,12 +21,13 @@ inline DelayedNeutronData keepin(real Lambda) {
 template <std::size_t N>
 std::vector<real> march_uniform(const KineticsModel& m, std::function<real(real)> rho, const std::vector<real>& y0,
                                 real T, int K, bool guard = true, std::vector<SlabRecord>* rec = nullptr,
-                                std::function<real(real)> n_presc = {}) {
+                                std::function<real(real)> n_presc = {}, bool sign_halving = true) {
   solver::Context ctx;
   KineticsSlab<N> s(m, std::move(rho));
   if (n_presc) s.set_prescribed_amplitude(std::move(n_presc));
   MarchOptions o;
   o.step_guard = guard;
+  o.sign_halving = sign_halving;
   PointKineticsMarch<N> mar(ctx, std::move(s), o);
   mar.keep_records(rec != nullptr);
   mar.set_state(0, y0);

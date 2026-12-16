@@ -23,7 +23,7 @@ Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and c
 | Path | Contents |
 |---|---|
 | `include/stdg/core.hpp` | Common definitions |
-| `include/stdg/cheb/` | Chebyshev algebra: basis, calculus, products, projection, tensors, Legendre-test lifting, typed `coeffs`/`nodal` API, runtime-degree kernels |
+| `include/stdg/cheb/` | Chebyshev algebra: basis, calculus, products, projection, tensors, Legendre-test lifting, typed `coeffs`/`nodal` API, runtime-degree kernels, Chebyshev → Bernstein positivity enclosure (`bernstein.hpp`) |
 | `include/stdg/la/` | Small dense linear algebra |
 | `include/stdg/geom/` | Pipe centerline curves from 3D point sets (arc length, tangent, curvature) |
 | `include/stdg/dg/` | Implicit space-time DG for scalar laws, slab system, block-tridiagonal solve, time marching |

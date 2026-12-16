@@ -58,6 +58,8 @@ struct PoisonData {
 /// Decay-heat model assembled from a data set, the fission fractions and the rated power.
 struct DecayHeatModel {
   real P0 = 0;             ///< rated power [W]
+  /// sum phi_k - 1 of the input fission fractions (reported; the model uses phi_k / sum phi).
+  real fission_fraction_defect = 0;
   real F0 = 0;             ///< nominal fission rate [fissions/s] at n = 1
   real prompt_fraction = 0;  ///< P_fis,0 / P0 (T4 1.5)
   std::vector<real> a;       ///< a_kj = phi_k alpha_kj F0 / P0 [1/s], all nuclides
@@ -77,8 +79,15 @@ struct DecayHeatModel {
 
 struct DecayHeatOptions {
   real P0 = 0;  ///< rated power [W], > 0
-  /// Fission fractions phi_k by nuclide name (sum 1).
+  /// Fission fractions phi_k by nuclide name. They must sum to 1 within the precision declared
+  /// in fission_fraction_resolution; the model uses phi_k / sum phi and reports the defect.
   std::vector<std::pair<std::string, real>> fission_fractions;
+  /// Declared precision of the fission fractions: the rounding unit of the data, e.g. 1e-4
+  /// for fractions given to four decimals (0: exact data). Each rounded fraction is within
+  /// half a unit of its exact value, so the sum of K fractions is within K/2 units of 1, plus
+  /// the round-off of the K - 1 additions (gamma_{K-1} with u = DBL_EPSILON, as in D17).
+  /// A larger defect is rejected; nothing else is chosen here (D16).
+  real fission_fraction_resolution = 0;
   real m = 0;  ///< uncertainty multiplier: alpha -> alpha + m alpha_sigma
   /// Capture rate per fission r_c; overrides the data file (ENDF data write 0).
   std::optional<real> capture_per_fission;

@@ -16,7 +16,7 @@ EXTS = {".hpp", ".h", ".cpp", ".cc", ".cxx"}
 # Forbidden basis / node vocabulary (case-insensitive).
 FORBIDDEN = re.compile(
     r"\b(legendre|lagrange|radau|bernstein|hermite|b-?spline|spline|monomial|"
-    r"gauss[-_ ]?(legendre|lobatto|radau)|newton[-_ ]cotes|vandermonde)\b",
+    r"gauss[-_ ]?(legendre|lobatto|radau)|newton[-_ ]cotes|vandermonde|power[-_ ]basis)\b",
     re.IGNORECASE,
 )
 
@@ -30,9 +30,9 @@ ALLOW = [
      "Names the unweighted L2 projection / Legendre test space provided by stdg::cheb (projection.hpp, lifting.hpp); data stays Chebyshev."),
     ("*", re.compile(r"vandermonde.*\bT_[a-z0-9]", re.IGNORECASE),
      "Chebyshev Vandermonde (CGL values of T_n), not a monomial Vandermonde."),
-    ("*/kinetics/*", re.compile(r"bernstein", re.IGNORECASE),
-     "Bernstein coefficients as an a-posteriori positivity enclosure of a Chebyshev series "
-     "(T4 5.6, report only); the unknowns stay Chebyshev."),
+    ("*", re.compile(r"cheb::(bernstein_bounds|chebyshev_to_bernstein)|stdg/cheb/bernstein\.hpp"),
+     "Names the Chebyshev -> Bernstein enclosure operator of stdg::cheb (bernstein.hpp), "
+     "used as an a-posteriori positivity bound of a Chebyshev series; data stays Chebyshev."),
 ]
 
 

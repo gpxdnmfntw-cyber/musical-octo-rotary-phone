@@ -1,5 +1,5 @@
-// Galerkin operators, DG(N) amplification = Pade, step-guard constants, eigenvalues, Bernstein
-// bounds (T4 5.2, 5.3, 5.6). WP L2b-PK (#57).
+// Galerkin operators, DG(N) amplification = Pade, step-guard constants, eigenvalues
+// (T4 5.2, 5.3). WP L2b-PK (#57). The Bernstein enclosure is tested in tests/cheb.
 #include <cmath>
 #include <complex>
 #include <limits>
@@ -103,16 +103,15 @@ STDG_TEST(step_guard_constants_match_T4) {
   STDG_CHECK_CLOSE(pade_real_pole(4), 6.2867, 5e-5);
   STDG_CHECK_CLOSE(pade_real_pole(6), 8.9368, 5e-5);
   for (const std::size_t N : {std::size_t{1}, std::size_t{3}, std::size_t{5}, std::size_t{7}}) STDG_CHECK(std::isnan(pade_real_pole(N)));
-  // odd N interior sign limits z*_N. T4 quotes 1.50, 3.24, 5.03, 6.81 (two decimals). An
-  // independent monomial-basis DG solve with Gauss quadrature (NumPy) gives 3.241533,
-  // 5.023405 and 6.8124. T4's 5.03 is 0.007 high, so the T4 values are checked to 0.01.
-  // N = 1 is exactly 3/2 (u(0+) = 0 there).
+  // odd N interior sign limits z*_N. Independent computations (NumPy DG solves in two other
+  // bases, PR #115 and its review) give 3.241533, 5.023405 and 6.812402. T4 prints 5.03 for
+  // N = 5; the correct value is z*_5 = 5.0234 (T4 erratum, docs/kinetics.md), so T4's 5.03 is
+  // not asserted. N = 1 is exactly 3/2 (u(0+) = 0 there).
   STDG_CHECK_CLOSE(dg_interior_sign_limit<1>(), 1.5, 1e-10);
   STDG_CHECK_CLOSE(dg_interior_sign_limit<3>(), 3.241533474, 1e-8);
   STDG_CHECK_CLOSE(dg_interior_sign_limit<5>(), 5.023405112, 1e-8);
   STDG_CHECK_CLOSE(dg_interior_sign_limit<3>(), 3.24, 0.01);
-  STDG_CHECK_CLOSE(dg_interior_sign_limit<5>(), 5.03, 0.01);
-  STDG_CHECK_CLOSE(dg_interior_sign_limit<7>(), 6.81, 0.01);
+  STDG_CHECK_CLOSE(dg_interior_sign_limit<7>(), 6.812402, 5e-6);
   // even N: interior minimum >= 1 at p_N/2; N = 4 interior turns negative near 5.19 (T4)
   STDG_CHECK(dg_scalar_interior_min<2>(0.5 * pade_real_pole(2)) >= 1 - 1e-12);
   STDG_CHECK(dg_scalar_interior_min<4>(0.5 * pade_real_pole(4)) >= 1 - 1e-12);
@@ -210,30 +209,6 @@ STDG_TEST(eigenvalues_general_matrices) {
   for (std::size_t i = 0; i < 12; ++i) tr += R[i * 12 + i];
   STDG_CHECK_CLOSE(s.real(), tr, 1e-12);
   STDG_CHECK(std::abs(s.imag()) < 1e-12);
-}
-
-STDG_TEST(bernstein_bounds_enclose_polynomial) {
-  std::mt19937 gen(3);
-  std::uniform_real_distribution<real> U(-1, 1);
-  for (int trial = 0; trial < 50; ++trial) {
-    const std::size_t n = 2 + static_cast<std::size_t>(trial % 6);
-    std::vector<real> c(n);
-    for (auto& v : c) v = U(gen);
-    real mn = 1e300, mx = 0;
-    for (int k = 0; k <= 2000; ++k) {
-      const real xi = -1 + 2.0 * k / 2000;
-      const real v = cheb::eval(std::span<const real>(c), xi);
-      mn = std::min(mn, v);
-      mx = std::max(mx, std::abs(v));
-    }
-    const BernsteinBounds b = bernstein_bounds(c);
-    STDG_CHECK(b.min <= mn + 1e-14);
-    STDG_CHECK(b.max_abs >= mx - 1e-14);
-  }
-  // endpoints: first/last Bernstein coefficients are u(0), u(1)
-  const std::vector<real> c = {1.0, 0.5, 0.25};  // 1 + 0.5 T1 + 0.25 T2, min > 0
-  const BernsteinBounds b = bernstein_bounds(c);
-  STDG_CHECK(b.min > 0);
 }
 
 int main() { return stdg::test::run_all(); }

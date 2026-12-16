@@ -1,13 +1,16 @@
 // Decay-heat data reader (T4 3.2): SHA-256, the merged ENDF/B-VIII.0 data sets, load-time rules,
 // and the fitted pulse response against the exact summation table. WP L2b-PK (#57).
 #include <cmath>
+#include <cstdio>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <regex>
 #include <sstream>
 #include <string>
 
 #include "stdg/kinetics/decay_heat_data.hpp"
+#include "stdg/kinetics/model.hpp"
 #include "test_util.hpp"
 
 using namespace stdg;
@@ -202,6 +205,45 @@ STDG_TEST(pulse_fit_vs_summation_table) {
     }
     STDG_CHECK(tested > 30);
   }
+}
+
+// Fission fractions given to four decimals (non-blocking 5 of the #115 review): the sum may
+// miss 1 by up to K/2 rounding units. The admissible defect is derived from the declared
+// resolution (DecayHeatOptions::fission_fraction_resolution), the model uses the normalised
+// fractions and reports the defect.
+STDG_TEST(fission_fractions_with_declared_precision) {
+  const std::string three =
+      "format_version 1\ntitle synthetic\nsource synthetic\nplaceholder yes\nenergy_convention total\n"
+      "nuclide X energy_rec_J 3.0e-11\ngroup X 1.0e-13 1.0\n"
+      "nuclide Y energy_rec_J 3.1e-11\ngroup Y 2.0e-13 0.1\n"
+      "nuclide Z energy_rec_J 3.2e-11\ngroup Z 3.0e-13 0.01\n";
+  DecayHeatLoadOptions lo;
+  lo.allow_placeholder = true;  // synthetic data
+  const DecayHeatData d = parse_decay_heat(three, "t", lo);
+  auto build = [&](real phi, real resolution, DecayHeatModel* out) {
+    DecayHeatOptions o;
+    o.P0 = 1e9;
+    o.fission_fractions = {{"X", phi}, {"Y", phi}, {"Z", phi}};
+    o.fission_fraction_resolution = resolution;
+    try {
+      const DecayHeatModel m = make_decay_heat_model(d, o);
+      if (out) *out = m;
+      return true;
+    } catch (const contract_violation&) {
+      return false;
+    }
+  };
+  DecayHeatModel exact, rounded;
+  STDG_CHECK(build(1.0 / 3.0, 0.0, &exact));         // exact data, round-off only
+  STDG_CHECK(!build(0.3333, 0.0, nullptr));          // four decimals not declared: rejected
+  STDG_CHECK(build(0.3333, 1e-4, &rounded));         // declared: |sum - 1| = 1e-4 <= 3/2 1e-4
+  STDG_CHECK(!build(0.3330, 1e-4, nullptr));         // 1e-3 is more than the rounding allows
+  std::printf("  four-decimal fractions: defect %.3e\n", rounded.fission_fraction_defect);
+  STDG_CHECK(std::abs(rounded.fission_fraction_defect + 1e-4) <= 1e-15);
+  // Normalised: the same model as the exact fractions 1/3, to round-off.
+  STDG_CHECK(rounded.a.size() == exact.a.size());
+  for (std::size_t j = 0; j < exact.a.size(); ++j)
+    STDG_CHECK(std::abs(rounded.a[j] - exact.a[j]) <= 8 * std::numeric_limits<real>::epsilon() * exact.a[j]);
 }
 
 int main() { return stdg::test::run_all(); }

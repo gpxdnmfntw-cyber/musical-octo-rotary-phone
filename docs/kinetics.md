@@ -39,7 +39,11 @@ observables.
   - `DelayedNeutronData`: Λ, β_i and λ_i. These are user input; no group set is bundled.
   - `PoisonData`, with `endfb80_u235(phi0, σ_X, σ_S)`.
   - `DecayHeatModel` and `make_decay_heat_model`:
-    - fission fractions;
+    - fission fractions, with a declared precision `fission_fraction_resolution` (the rounding
+      unit of the data, e.g. 1e-4 for four decimals). The sum of K fractions may miss 1 by K/2
+      units plus the round-off γ_{K−1} of the sum (u = DBL_EPSILON); a larger defect is
+      rejected. The model uses φ_k/Σφ and reports Σφ − 1 as `fission_fraction_defect`. Exact
+      data (resolution 0) allow the round-off only;
     - actinide chain;
     - capture correction G(t) with r_c;
     - `irradiated_state(t_irr)` (T4 §3.5).
@@ -69,13 +73,16 @@ observables.
     interior sign limit z*_N for odd N.
   - Real eigenvalues via Hessenberg reduction and the Francis QR algorithm (EISPACK hqr).
   - `growth_rate` of the core linearisation.
-  - `bernstein_bounds` (Chebyshev to Bernstein).
+- `stdg/cheb/bernstein.hpp` (in `stdg::cheb`, D15): the direct Chebyshev → Bernstein operator
+  `cheb::chebyshev_to_bernstein` (closed-form matrix, no intermediate basis) and the enclosure
+  `cheb::bernstein_bounds`. The kinetics march calls it for its positivity report; it is
+  tested in `tests/cheb/test_cheb_bernstein.cpp`.
 - `march.hpp`:
   - `PointKineticsMarch<N>` marches slab by slab with KINSOL.
   - `Coupling<N>` is the border interface for a monolithic coupled system [X | Y]. It provides
     observables, residual and Jacobian blocks.
   - `SlabRecord` holds per-slab output: the slab-end values and power, Newton and Krylov counts,
-    ω, and the Bernstein positivity report.
+    ω, the number of sign-test halvings, and the Bernstein positivity report.
 - `lumped_fuel.hpp`: `LumpedFuel<N>`, with θ' = a(P/P0 − 1) − bθ. It is a toy coupling for
   verification only, not a plant model.
 
@@ -99,6 +106,16 @@ supplies:
     - ε times its equilibrium at n = 1.
 
     For the coupled side, U comes from `Coupling::magnitudes`.
+
+    **D17 extension (interpretation for ODE blocks).** ADR 0017 sets U from the variable's own
+    magnitude in the slab-start state. The second and third floors above go beyond that: they
+    are needed because precursors, poisons and decay-heat groups can start at zero (a fresh
+    core, a cold start, a decay-heat group before irradiation), where the own magnitude is 0 and
+    gives no scale. The equilibrium at the slab's amplitude scale is the magnitude the variable
+    moves towards within the slab; ε times its equilibrium at n = 1 is a floor at round-off of
+    the full-power value, so a variable that is zero and stays zero is scaled as round-off of
+    its own physical size. This is recorded here as this block's interpretation of D17; the
+    lead may move it into ADR 0017.
   - `f_scale = 1/S` per field (one variable's N+1 Galerkin rows):
     S = max(B, 100 γ_n T / u^(1/3)).
     - B = max |R(u0)| over the field's rows.
@@ -124,12 +141,52 @@ supplies:
 
 - The slab-end recovery of T4 §5.3 is left out. Its selection criterion (z_min = 10) is not
   derived, so the output is the slab-end value u(t_{n+1}^-) (T4 §5.4 default).
-- Bernstein bounds are reported per slab only. Nothing is rejected on them.
+- The interior positivity test of T4 §5.6 (reject a slab whose interior minimum is below −τ
+  times its maximum) is not implemented: see "Open D16 conflict" below. Bernstein bounds of
+  the interior are reported per slab only.
+
+**Positivity: slab-end sign test (T4 §5.6, §10 item 3).** After a slab converges, the slab-end
+values of n, of every precursor d_i and of every poison (ι, χ, π, σ) are tested for a negative
+sign. This is an exact test on computed values, with no tolerance, which D16 and D19 allow. If
+one is negative, the slab is not accepted: it is halved, and the two halves are solved in turn,
+recursively, at most 5 times (h/32). Beyond that the march returns a failure with the variable,
+the time and the slab size. With a prescribed amplitude (T4 Prop. 4.1(3)) n is an input and
+the precursors are read by no other row (the n row is replaced; poisons and decay heat are fed
+by n), so only the poisons are tested. Without this, every long cooling slab at odd N would be
+refused: R_N has a real zero on the negative axis (R_1(z) < 0 for z < −3), so a precursor group
+with λh beyond it ends the slab negative, and λ_6 = 3/s would need h < 1 s. (Precursors that end
+a prescribed phase negative are carried into a following solved phase; that case is not
+tested.) The bound of 5 is KINSOL's own for the analogous case: after a
+recoverable residual failure KINSOL halves the Newton step and retries at most MAX_RECVR = 5
+times. `MarchOptions::sign_halving` (default on) turns the test off only to show the raw DG
+slab in tests. Regression: a −15β scram at N = 1 and h = 1.5 ms gave n = −2.93e-2 at the slab
+end; with the test, n stays positive (`default_march_scram_minus_15_beta_stays_positive`).
+
+**Open D16 conflict (for the lead / an ADR).** T4 §5.6 specifies, besides the sign of the slab
+end, a test of the slab interior relative to a tolerance τ: a slab is rejected if the interior
+minimum of n (or of a precursor) is below −τ times its maximum. That τ has no derivation, and
+D16 forbids a chosen tolerance. The interior can go far negative while the slab end is
+positive: at a −15β scram with h = 1.5 ms the Bernstein ratio of n is −0.357 (N = 2) and
+−0.470 (N = 3), so the heat source ∫n·v over the slab goes negative by 36–47 % of its maximum.
+Until the lead rules (a derived τ, an exact interior criterion such as min_j b_j ≥ 0, or no
+interior test), the interior is reported per slab (`SlabRecord::bernstein_ratio`) and not
+enforced.
 
 **Step guard.** Before each slab, ω is computed at the upwind state for the largest ρ_ext over
 the padded nodes, with the feedback frozen at the upwind observables. The slab is split if
 hω > limit. The coupled system's own modes are not included; they need the coupled
 linearisation (L3).
+
+**Why the odd-N guard has no margin.** For odd N the limit is z*_N itself, the value of hω at
+which the interior minimum of the scalar growing mode u' = ωu is exactly zero (for even N T4
+binds p_N/2). The computed z*_N is the lower end of the final bisection bracket, so it lies on
+the non-negative side. No margin factor is applied, because:
+- the guard is a statement about the scalar mode only; it bounds neither the interior of the
+  full system nor the coupled thermal-hydraulic modes, so a margin would not make it rigorous;
+- a factor (z*_N/2, say) would be a number without derivation (D16);
+- the slab-end sign is now enforced exactly by the sign test above, and the interior is the
+  open D16 conflict above.
+A margin can follow from a T4 amendment.
 
 ## Driver
 
@@ -148,12 +205,14 @@ The driver starts from the steady state at n = 1 and prints the slab-end values 
 | Pulse fit against the ENDF summation table, per-decade fit error | within the stated errors |
 | Galerkin operators (exact), DG(N) = (N,N+1) Padé for N = 1,2,3,4,6, padded interpolation exact to degree 2N | 1e-13 |
 | p_N = 1, 3.6378, 6.2867, 8.9368; z*_1 = 1.5, z*_3 = 3.241533, z*_5 = 5.023405 | see erratum |
-| Eigenvalues against inhour roots and general matrices; Bernstein enclosure | pass |
+| Eigenvalues against inhour roots and general matrices | pass |
 | Jacobian against complex step: full model (poisons, U-235 decay heat with actinides and capture correction, two feedbacks) at N = 1 and 3, Λ = 0, prescribed n, PKE only; J_Kz; structured solve; power linearity | ≤ 3e-16 relative |
 | Step ρ, Λ = 1e-3, against the matrix exponential: slab-end order | 2.96 / 4.97 / 6.96 for N = 1/2/3 |
 | Step ρ = β/2, Λ = 2e-5, against expm | 4e-14 |
 | Ramp 0.004 /s against Gauss IRK and the T4 table | matches to 2 digits |
-| Scram −5β and −15β: positivity, Bernstein report, guard sub-slabs | pass |
+| Scram −5β and −15β: positivity, Bernstein report, guard sub-slabs; −15β at N = 1, h = 1.5 ms with the default march: n > 0 after sign-test halvings | pass |
+| Fission fractions to four decimals with declared resolution 1e-4: accepted and normalised; undeclared or too large a defect rejected | pass |
+| `cheb::chebyshev_to_bernstein` against the series (N ≤ 16), end rows, constants, matrix vs runtime; `cheb::bernstein_bounds` enclosure | pass |
 | Supercritical guard (hω = 8.5): unguarded n < 0; guarded 5 sub-slabs, 1.2464e4 against exact 1.2157e4 | pass |
 | Prompt-jump limit: error O(Λ) | 4.65e-4, 4.67e-5, 4.68e-6 |
 | Xe-135 after shutdown (n = 0) against the closed form: slab-end order | 2.95 (N=1), 4.9 (N=2) |
@@ -164,5 +223,6 @@ The driver starts from the steady state at n = 1 and prints the slab-end values 
 | Doppler √(1+θ) feedback through the border, against Gauss IRK: bordered Jacobian against central differences 1e-10; discrete-solution order (KINSOL solution identical) | 2.89, 2.96 (N=1); 4.88, 4.89 (N=2) |
 | D17: steady slab accepted at iteration 0; slab with δρ = 1e-6 iterated | 0 / 5 Newton iterations over 5 slabs |
 
-**Erratum for T4 §5.3.** z*_5 = 5.0234, not 5.03 (z*_3 = 3.2415 rounds to 3.24). An independent
-NumPy DG check in the monomial basis confirms 3.241533 and 5.023405.
+**Erratum for T4 §5.3.** z*_5 = 5.0234, not 5.03 (z*_3 = 3.2415 rounds to 3.24; z*_7 = 6.8124).
+Two independent NumPy DG checks in other bases (PR #115 and its review) confirm 3.241533,
+5.023405 and 6.812402. The tests assert the computed values, not T4's 5.03.

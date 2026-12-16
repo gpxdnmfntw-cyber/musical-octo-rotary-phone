@@ -1,7 +1,9 @@
 // Point kinetics with KINSOL (default tolerances): step and ramp reactivity against
 // independent references, slab-end order 2N+1, prompt jump, positivity, step guard
 // (T4 sections 5.2-5.6, 7). WP L2b-PK (#57).
+#include <algorithm>
 #include <cstdio>
+#include <limits>
 #include <string>
 
 #include "pke_common.hpp"
@@ -123,8 +125,10 @@ STDG_TEST(ramp_reactivity_vs_gauss_irk_and_T4_table) {
 }
 
 // T4 5.6: no negative n for a scram of rho = -5 beta for any h (N <= 3), single slab from
-// equilibrium; a deep scram (-15 beta, N = 1, h = 1.5 ms) gives a negative slab-end n, flagged by
-// the Bernstein report; four sub-slabs (bisection, T4 remedy 2) restore positivity.
+// equilibrium. A deep scram (-15 beta, N = 1, h = 1.5 ms) gives a negative slab-end n when the
+// slab is accepted as solved (sign halving off; flagged by the Bernstein report). With the
+// default options the march halves the slab on the exact sign test (B1 of the #115 review) and
+// n stays positive.
 STDG_TEST(positivity_scram) {
   KineticsModel m;
   m.dn = keepin(2e-5);
@@ -143,17 +147,48 @@ STDG_TEST(positivity_scram) {
   scan(std::integral_constant<std::size_t, 3>{});
 
   const real rho = -15 * beta, h = 1.5e-3;
-  std::vector<SlabRecord> rec;
-  const auto y1 = march_uniform<1>(m, [rho](real) { return rho; }, y0, h, 1, true, &rec);
   const ref::Vec ex = expm_apply(m, rho, h, y0);
-  std::printf("  N=1 rho=-15 beta h=1.5 ms: n_end %.4e (exact %.4Le), Bernstein ratio %.3e\n", y1[0], ex[0],
-              rec.back().bernstein_ratio);
+  std::vector<SlabRecord> rec;
+  // Unprotected DG(1) slab: negative slab-end n (R_1(z) < 0 for z < -3).
+  const auto y1 = march_uniform<1>(m, [rho](real) { return rho; }, y0, h, 1, true, &rec, {}, false);
+  std::printf("  N=1 rho=-15 beta h=1.5 ms, no halving: n_end %.4e (exact %.4Le), Bernstein ratio %.3e\n",
+              y1[0], ex[0], rec.back().bernstein_ratio);
   STDG_CHECK(y1[0] < 0);
   STDG_CHECK(rec.back().bernstein_ratio < 0 && rec.back().bernstein_var == 0);
-  const auto y4 = march_uniform<1>(m, [rho](real) { return rho; }, y0, h, 4, true, &rec);
+  const auto y4 = march_uniform<1>(m, [rho](real) { return rho; }, y0, h, 4, true, &rec, {}, false);
   std::printf("  four sub-slabs: n_end %.4e\n", y4[0]);
   STDG_CHECK(y4[0] > 0);
   STDG_CHECK(std::abs(y4[0] - static_cast<double>(ex[0])) < 0.1 * static_cast<double>(ex[0]));
+}
+
+// Regression for B1 of the #115 review: with the default options (guard on, sign halving on)
+// a -15 beta scram at N = 1 and h = 1.5 ms must give n > 0 at the slab end. The slab is halved
+// on the exact sign test until every slab-end n, d_i is non-negative.
+STDG_TEST(default_march_scram_minus_15_beta_stays_positive) {
+  KineticsModel m;
+  m.dn = keepin(2e-5);
+  const real beta = m.dn.beta_total();
+  const auto y0 = m.steady_state(1.0);
+  const real rho = -15 * beta, h = 1.5e-3;
+  const ref::Vec ex = expm_apply(m, rho, h, y0);
+  std::vector<SlabRecord> rec;
+  const auto y = march_uniform<1>(m, [rho](real) { return rho; }, y0, h, 1, true, &rec);
+  STDG_CHECK(!y.empty());
+  if (y.empty()) return;
+  int deepest = 0;
+  real hsum = 0;
+  for (const auto& r : rec) {
+    deepest = std::max(deepest, r.halvings);
+    hsum += r.h;
+    for (std::size_t v = 0; v < y0.size(); ++v) STDG_CHECK(r.y_end[v] >= 0);
+  }
+  std::printf("  default march: %zu slabs (deepest halving %d), n_end %.4e (exact %.4Le, rel. err %.2e)\n",
+              rec.size(), deepest, y[0], ex[0], std::abs(y[0] - static_cast<double>(ex[0])) / static_cast<double>(ex[0]));
+  STDG_CHECK(y[0] > 0);
+  STDG_CHECK(deepest >= 1 && deepest <= PointKineticsMarch<1>::kMaxHalvings);
+  STDG_CHECK(std::abs(hsum - h) <= 4 * std::numeric_limits<real>::epsilon() * h);
+  // Accuracy at the resulting slab size: within 10 % as with four uniform sub-slabs above.
+  STDG_CHECK(std::abs(y[0] - static_cast<double>(ex[0])) < 0.1 * static_cast<double>(ex[0]));
 }
 
 // T4 5.3 step guard: supercritical step, N = 2, requested slab of 60 s. Without the guard
@@ -170,7 +205,8 @@ STDG_TEST(step_guard_supercritical) {
   const real T = 60;
   std::printf("  omega_0 = %.5f 1/s, h omega = %.2f, p_2 = %.4f\n", om, T * om, pade_real_pole(2));
   STDG_CHECK(T * om > pade_real_pole(2));
-  const auto ybad = march_uniform<2>(m, [rho](real) { return rho; }, y0, T, 1, false);
+  // Unguarded and without the sign halving: the raw DG(2) slab.
+  const auto ybad = march_uniform<2>(m, [rho](real) { return rho; }, y0, T, 1, false, nullptr, {}, false);
   STDG_CHECK(!ybad.empty() && ybad[0] < 0);
   std::vector<SlabRecord> rec;
   const auto y = march_uniform<2>(m, [rho](real) { return rho; }, y0, T, 1, true, &rec);

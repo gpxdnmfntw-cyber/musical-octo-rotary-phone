@@ -2,6 +2,10 @@
 #include "stdg/kinetics/model.hpp"
 
 #include <cmath>
+#include <limits>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "stdg/kinetics/poison_data.hpp"
 
@@ -54,13 +58,24 @@ DecayHeatModel make_decay_heat_model(const DecayHeatData& data, const DecayHeatO
   expects(opt.P0 > 0, "make_decay_heat_model: P0 > 0");
   expects(!opt.fission_fractions.empty(), "make_decay_heat_model: fission fractions required");
   expects(opt.t_irr > 0, "make_decay_heat_model: t_irr > 0");
+  expects(opt.fission_fraction_resolution >= 0, "make_decay_heat_model: fission_fraction_resolution >= 0");
   real fsum = 0;
   for (const auto& [name, phi] : opt.fission_fractions) {
     expects(phi >= 0, "make_decay_heat_model: fission fraction >= 0");
     fsum += phi;
   }
-  expects(std::abs(fsum - 1) <= 64 * std::numeric_limits<real>::epsilon(),
-          "make_decay_heat_model: fission fractions must sum to 1");
+  // Admissible defect from the declared data precision (see DecayHeatOptions): K fractions,
+  // each within half a rounding unit, plus the round-off gamma_{K-1} of the sum (u = eps).
+  const real K = static_cast<real>(opt.fission_fractions.size());
+  const real n_u = (K - 1) * std::numeric_limits<real>::epsilon();
+  const real allowed = 0.5 * K * opt.fission_fraction_resolution + n_u / (1 - n_u);
+  if (!(std::abs(fsum - 1) <= allowed))
+    throw contract_violation("make_decay_heat_model: fission fractions sum to " + std::to_string(fsum) +
+                             "; the declared resolution " + std::to_string(opt.fission_fraction_resolution) +
+                             " allows |sum - 1| <= " + std::to_string(allowed));
+  // Normalised fractions: the model uses phi_k / sum phi (the defect is reported).
+  std::vector<std::pair<std::string, real>> fractions = opt.fission_fractions;
+  for (auto& f : fractions) f.second /= fsum;
   const real rc = opt.capture_per_fission.value_or(data.actinide ? data.actinide->capture_per_fission : 0.0);
   expects(rc >= 0, "make_decay_heat_model: r_c >= 0");
   expects(rc == 0 || data.actinide.has_value(),
@@ -69,7 +84,7 @@ DecayHeatModel make_decay_heat_model(const DecayHeatData& data, const DecayHeatO
 
   // Energies per fission [J] at n = 1: prompt (E_rec - eps) and decay heat after irradiation.
   real e_prompt = 0, e_dh = 0;
-  for (const auto& [name, phi] : opt.fission_fractions) {
+  for (const auto& [name, phi] : fractions) {
     const DecayHeatNuclide& nu = data.nuclide(name);
     const real eps = data.delayed_energy(name, opt.m, rc);
     if (!(nu.energy_rec_J - eps > 0))
@@ -79,6 +94,7 @@ DecayHeatModel make_decay_heat_model(const DecayHeatData& data, const DecayHeatO
   }
   DecayHeatModel m;
   m.P0 = opt.P0;
+  m.fission_fraction_defect = fsum - 1;
   m.actinides = rc > 0;
   if (m.actinides) {
     const auto& A = *data.actinide;
@@ -100,7 +116,7 @@ DecayHeatModel make_decay_heat_model(const DecayHeatData& data, const DecayHeatO
   m.F0 = opt.P0 / (e_prompt + e_dh);
   const real f = m.F0 / opt.P0;
   m.prompt_fraction = f * e_prompt;
-  for (const auto& [name, phi] : opt.fission_fractions) {
+  for (const auto& [name, phi] : fractions) {
     for (const auto& g : data.nuclide(name).groups) {
       m.a.push_back(phi * (g.alpha + opt.m * g.alpha_sigma) * f);
       m.lambda.push_back(g.lambda);

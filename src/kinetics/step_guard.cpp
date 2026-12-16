@@ -1,4 +1,4 @@
-// Step guard ingredients (T4 5.3), eigenvalues, Bernstein bounds (T4 5.6). WP L2b-PK (#57).
+// Step guard ingredients (T4 5.3) and eigenvalues. WP L2b-PK (#57).
 #include "stdg/kinetics/step_guard.hpp"
 
 #include <algorithm>
@@ -317,42 +317,6 @@ std::vector<real> core_linearisation(const KineticsModel& m, std::span<const rea
   for (std::size_t i = 1; i < nc; ++i)
     for (std::size_t j = 1; j < nc; ++j) R[(i - 1) * dim + j - 1] = J[i * nc + j] - J[i * nc] * J[j] / J[0];
   return R;
-}
-
-BernsteinBounds bernstein_bounds(std::span<const real> c) {
-  const std::size_t n = c.size();
-  expects(n >= 1, "bernstein_bounds: empty series");
-  const std::size_t N = n - 1;
-  // Power-basis coefficients in s of sum_k c_k T_k(2s - 1) (recurrence on polynomials in s).
-  std::vector<long double> a(n, 0.0L), tkm1(n, 0.0L), tk(n, 0.0L), tkp1(n, 0.0L);
-  tkm1[0] = 1;                           // T_0
-  if (N >= 1) { tk[0] = -1; tk[1] = 2; }  // T_1 = 2s - 1
-  a[0] += c[0];
-  if (N >= 1)
-    for (std::size_t i = 0; i < n; ++i) a[i] += c[1] * tk[i];
-  for (std::size_t k = 1; k < N; ++k) {
-    std::fill(tkp1.begin(), tkp1.end(), 0.0L);
-    for (std::size_t i = 0; i < n; ++i) {
-      tkp1[i] += -2 * tk[i] - tkm1[i];
-      if (i + 1 < n) tkp1[i + 1] += 4 * tk[i];
-    }
-    for (std::size_t i = 0; i < n; ++i) a[i] += c[k + 1] * tkp1[i];
-    tkm1 = tk;
-    tk = tkp1;
-  }
-  auto binom = [](std::size_t m, std::size_t k) {
-    long double b = 1;
-    for (std::size_t i = 1; i <= k; ++i) b = b * static_cast<long double>(m - k + i) / static_cast<long double>(i);
-    return b;
-  };
-  BernsteinBounds r{std::numeric_limits<real>::infinity(), 0};
-  for (std::size_t j = 0; j <= N; ++j) {
-    long double b = 0;
-    for (std::size_t i = 0; i <= j; ++i) b += binom(j, i) / binom(N, i) * a[i];
-    r.min = std::min(r.min, static_cast<real>(b));
-    r.max_abs = std::max(r.max_abs, static_cast<real>(std::abs(b)));
-  }
-  return r;
 }
 
 }  // namespace stdg::kinetics

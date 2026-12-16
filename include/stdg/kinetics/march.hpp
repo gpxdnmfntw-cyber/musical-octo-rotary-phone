@@ -32,9 +32,38 @@
 // coupled system (L3).
 //
 // Output: the slab-end value u(t_{n+1}^-) (T4 5.4 default). The slab-end recovery (5.3) is not
-// implemented, because its selection criterion is not derived. Positivity: Bernstein bounds of
-// n, the precursors, the poisons and the total decay power are recorded per slab (report only,
-// D16).
+// implemented, because its selection criterion is not derived.
+//
+// Positivity (T4 5.6).
+//   - Slab-end sign test (enforced). If the slab-end value of n, of any precursor d_i or of any
+//     poison is negative, the slab is not accepted: it is halved and the two halves are solved
+//     in turn, recursively, at most kMaxHalvings = 5 times (h/32); beyond it the march reports
+//     a failure. The bound is KINSOL's own for the analogous case: after a recoverable residual
+//     failure KINSOL halves the Newton step and retries, at most MAX_RECVR = 5 times
+//     (src/kinsol/kinsol.c), then gives up. This is an exact test on computed values (negative or not), with no
+//     tolerance, which D16 and D19 allow. It is the bisection remedy of T4 5.6 and its 10 item
+//     3 for the slab end. With a prescribed amplitude (T4 Prop. 4.1(3)) n is an input, and the
+//     precursors are read by no other row (the n row is replaced; poisons and decay heat are
+//     fed by n), so only the poisons are tested. Otherwise, for odd N, every long cooling slab
+//     would be refused: R_N has a real zero on the negative axis (R_1(z) < 0 for z < -3), so a
+//     precursor group with lambda h beyond it ends the slab negative, and lambda_6 = 3/s needs
+//     h < 1 s, more than five halvings below a cooling slab of minutes or hours.
+//   - Interior enclosure (report only). The interior polynomials of n, the precursors, the
+//     poisons and the total decay power are enclosed with cheb::bernstein_bounds and the
+//     smallest relative lower bound is recorded per slab. T4 5.6 also asks to reject a slab
+//     whose interior minimum is below -tau times its maximum; that tau is a tolerance with no
+//     derivation and is an open D16 conflict for the lead (docs/kinetics.md), so it is not
+//     implemented. For N = 2 and 3 at a -15 beta scram the interior of n goes negative by
+//     36-47 % of its maximum while the slab end is positive (review of #115).
+//
+// Step guard margin. For odd N the guard uses z*_N itself, the value at which the interior
+// minimum of the scalar growing mode is exactly zero; the computed z*_N is the lower end of
+// the final bisection bracket, so it lies on the non-negative side. No further margin is
+// applied: the guard is a statement about the scalar mode u' = omega u (it does not bound the
+// interior of the coupled system in any case, and the coupled TH modes are not in omega), a
+// margin factor would have no derivation (D16), and the sign test above enforces the slab-end
+// sign exactly. For even N T4 binds p_N/2, which already lies well inside the region where the
+// interior stays positive.
 
 #include <algorithm>
 #include <cmath>
@@ -45,6 +74,7 @@
 #include <string>
 #include <vector>
 
+#include "stdg/cheb/bernstein.hpp"
 #include "stdg/kinetics/slab.hpp"
 #include "stdg/kinetics/step_guard.hpp"
 #include "stdg/solver/dense_lu.hpp"
@@ -79,6 +109,9 @@ public:
 
 struct MarchOptions {
   bool step_guard = true;
+  /// Halve a slab whose slab-end n, precursor or poison value is negative (see the file
+  /// comment). Off only to show the unguarded DG solution in tests.
+  bool sign_halving = true;
   solver::Strategy strategy = solver::Strategy::line_search;
 };
 
@@ -91,8 +124,10 @@ struct SlabRecord {
   long newton = 0, krylov = 0;
   real omega = -std::numeric_limits<real>::infinity();  ///< guard growth rate (real)
   real max_real_part = -std::numeric_limits<real>::infinity();
-  /// Smallest Bernstein coefficient relative to the largest, over n, d_i, poisons and the
-  /// total decay power (report only; >= 0 certifies non-negativity of all of them).
+  /// Halvings of the requested (guarded) slab that produced this slab (sign test).
+  int halvings = 0;
+  /// Smallest lower bound of cheb::bernstein_bounds relative to its max_abs, over n, d_i,
+  /// poisons and the total decay power (report only; >= 0 certifies non-negativity of all).
   real bernstein_ratio = 1;
   index_t bernstein_var = -1;  ///< variable attaining it (-1: total decay power)
 };
@@ -101,6 +136,8 @@ template <std::size_t N>
 class PointKineticsMarch {
 public:
   static constexpr std::size_t n1 = N + 1;
+  /// Largest number of successive halvings of one slab by the sign test (file comment).
+  static constexpr int kMaxHalvings = 5;
 
   PointKineticsMarch(solver::Context& ctx, KineticsSlab<N> slab, MarchOptions opt = {},
                      Coupling<N>* coupling = nullptr)
@@ -175,7 +212,7 @@ private:
   real rho_ext_at(real t) const { return slab_.rho_ext(t); }
   real feedback_rho_upwind() const { return fb_upwind_; }
 
-  bool one_slab(real h, real om, real mr) {
+  bool one_slab(real h, real om, real mr, int depth = 0) {
     slab_.set_slab(t_, h, y_);
     if (cpl_) cpl_->set_slab(t_, h);
     jac_ok_ = false;  // the slab changed: the cached Jacobian is stale
@@ -191,7 +228,29 @@ private:
     SlabRecord rec;
     rec.t0 = t_;
     rec.h = h;
+    rec.halvings = depth;
     rec.y_end = slab_.end_values(Y);
+    if (opt_.sign_halving) {
+      // Exact sign test on the slab-end n, precursors and poisons (the core variables). With a
+      // prescribed amplitude n is an input and the precursors feed no other row (the n row is
+      // replaced), so only the poisons are tested (file comment).
+      const Layout& Lc = slab_.layout();
+      const index_t first = slab_.prescribed_amplitude() ? 1 + Lc.G : 0;
+      index_t neg = -1;
+      for (index_t v = first; v < Lc.core() && neg < 0; ++v)
+        if (rec.y_end[static_cast<std::size_t>(v)] < 0) neg = v;
+      if (neg >= 0) {
+        if (depth >= kMaxHalvings) {
+          failure_ = "negative slab-end value of variable " + std::to_string(neg) + " at t = " +
+                     std::to_string(t_) + " after " + std::to_string(kMaxHalvings) +
+                     " halvings (h = " + std::to_string(h) + ")";
+          return false;
+        }
+        const real h1 = 0.5 * h;
+        if (!one_slab(h1, om, mr, depth + 1)) return false;
+        return one_slab(h - h1, om, mr, depth + 1);
+      }
+    }
     rec.newton = r.stats.nonlinear_iterations;
     rec.krylov = r.stats.linear_iterations;
     rec.omega = om;
@@ -229,7 +288,7 @@ private:
   void positivity_report(std::span<const real> Y, std::span<const real> pd, SlabRecord& rec) const {
     const Layout& L = slab_.layout();
     auto test = [&](std::span<const real> c, index_t var) {
-      const BernsteinBounds b = bernstein_bounds(c);
+      const cheb::BernsteinBounds b = cheb::bernstein_bounds(c);
       const real ratio = b.max_abs > 0 ? b.min / b.max_abs : 0.0;
       if (ratio < rec.bernstein_ratio) {
         rec.bernstein_ratio = ratio;

@@ -7,7 +7,8 @@
 //           beyond it. The slab interior turns negative before p_N for N >= 4. T4 binds
 //           h omega <= p_N / 2.
 //   odd N:  no real pole. The slab interior polynomial of a growing mode first reaches zero at
-//           z*_N (1.50, 3.24, 5.03, 6.81 for N = 1, 3, 5, 7). T4 binds h omega <= z*_N.
+//           z*_N (1.50, 3.24, 5.02, 6.81 for N = 1, 3, 5, 7; T4 prints 5.03 for N = 5, an
+//           erratum: z*_5 = 5.0234). T4 binds h omega <= z*_N (no margin; see march.hpp).
 // p_N and z*_N are computed here from their definitions, not tabulated: p_N is the root of the
 // closed-form Q_{N+1}; z*_N is the smallest z > 0 at which min_s u(s; z) = 0 for the DG(N)
 // solution of u' = z u, u^- = 1.

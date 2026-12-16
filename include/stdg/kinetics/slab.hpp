@@ -690,12 +690,4 @@ private:
   bool has_G_ = false;
 };
 
-/// Bernstein lower bound (T4 5.6, remedy 1; report only): the smallest Bernstein coefficient
-/// on [0, 1] of the degree-N polynomial with Chebyshev coefficients c (on xi = 2s - 1), and the
-/// largest absolute Bernstein coefficient. min <= min_s u(s), max >= max_s |u(s)|.
-struct BernsteinBounds {
-  real min = 0, max_abs = 0;
-};
-[[nodiscard]] BernsteinBounds bernstein_bounds(std::span<const real> c);
-
 }  // namespace stdg::kinetics

@@ -101,6 +101,7 @@ STDG_TEST(xenon_after_shutdown_closed_form) {
       std::vector<SlabRecord> rec;
       const auto y = march_uniform<N>(m, [](real) { return 0.0; }, y0, T, K, true, &rec, [](real) { return 0.0; });
       STDG_CHECK(!y.empty());
+      if (y.empty()) return;
       real e = 0;
       for (const auto& r : rec) e = std::max(e, std::abs(r.y_end[static_cast<std::size_t>(L.chi())] - chi(r.t0 + r.h)) / x0);
       err.push_back(e);
