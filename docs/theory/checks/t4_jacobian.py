@@ -128,4 +128,97 @@ sv2 = np.linalg.svd(Jfd[nk:nx, 0:nk], compute_uv=False)
 rk2 = int(np.sum(sv2 > 1e-12 * sv2[0]))
 ok2 = rk <= (N + 1) and rk2 <= 2 * (N + 1)
 print(f"[{'PASS' if ok2 else 'FAIL'}] border ranks: kin-PDE rank {rk} (<= (N+1)*n_obs = {N+1}), PDE-kin rank {rk2} (<= (N+1)*2 quantities n,h)")
-sys.exit(0 if (ok and ok2) else 1)
+
+# =====================================================================================================
+# Variant E (exact Galerkin, #29 design): all unknowns on the same CGL nodes, exact integration.
+# n-row nonlinear terms:   int l_i (rho_ext(t) + r_h(s) - w_X chi - beta) n ds with r_h = padded interpolant of
+# r(z) = aD ln(z/z0) on M = 2N+1 CGL nodes; Jacobian through the triple-product tensors
+#   T_ijk = int l_i l_j l_k,    TM_ikm = int l_i l_k q_m  (q_m Lagrange basis of the padding nodes).
+# =====================================================================================================
+NE = 3
+cg = cgl_nodes(NE)
+Dg, Mg, Ag, l0g = lagrange_matrices(cg)
+Mpad = 2 * NE + 1
+padn = pad_nodes("cgl", Mpad)
+xq, wq = gauss_rule(3 * NE + 8)
+Lq = lagrange_eval(cg, xq)           # [q, j] = l_j(x_q)
+Lpq = lagrange_eval(padn, xq)        # [q, m] = q_m(x_q)
+Lpad = lagrange_eval(cg, padn)       # [m, l] = l_l(pad_m)
+Tijk = np.einsum("q,qi,qj,qk->ijk", wq, Lq, Lq, Lq)
+TMikm = np.einsum("q,qi,qk,qm->ikm", wq, Lq, Lq, Lpq)
+Bik = np.einsum("q,qi,qk,q->ik", wq, Lq, Lq, rho_ext(t0 + h * xq))
+rfun = lambda z: aD * np.log(z / z0)
+rder = lambda z: aD / z
+
+
+def residual_E(x):
+    Y = x[: (NE + 1) * m].reshape(NE + 1, m)
+    T = x[(NE + 1) * m:]
+    Uq = Lq @ Y
+    Tq_pad = Lpad @ T
+    rq = Lpq @ rfun(Tq_pad)
+    Fq = np.zeros((len(xq), m), dtype=complex)
+    tq = t0 + h * xq
+    for q in range(len(xq)):
+        Fq[q] = Fvec(tq[q], Uq[q], rho_ext(tq[q]) + rq[q] - wX * Uq[q, 2 + G])
+    jump = l0g @ Y - ynm
+    rows_k = E * (Ag @ Y) + np.outer(l0g, E * jump) - h * (Lq * wq[:, None]).T @ Fq
+    src = (Pf * (Mg @ Y[:, 0]) + P0 * (Mg @ Y[:, 3 + G]) - kc * (Mg @ T)) / Cc
+    rows_p = Ag @ T + l0g * (l0g @ T - Tm) - h * src
+    return np.concatenate([rows_k.ravel(), rows_p])
+
+
+def analytic_E(x):
+    Y = x[: (NE + 1) * m].reshape(NE + 1, m).real
+    T = x[(NE + 1) * m:].real
+    nk = (NE + 1) * m
+    J = np.zeros((nk + NE + 1, nk + NE + 1))
+    nvec, chi = Y[:, 0], Y[:, 2 + G]
+    r_m = rfun(Lpad @ T)
+    for i in range(NE + 1):
+        for k in range(NE + 1):
+            # linear/ mass parts
+            blk = (Ag[i, k] + l0g[i] * l0g[k]) * np.diag(E)
+            F_lin = np.zeros((m, m))
+            Mik = Mg[i, k]
+            # n-row
+            F_lin[0, 0] = Bik[i, k] + TMikm[i, k, :] @ r_m - wX * (Tijk[i, :, k] @ chi) - BETA * Mik
+            F_lin[0, 1:1 + G] = LAM_I * Mik
+            F_lin[0, 2 + G] = -wX * (Tijk[i, k, :] @ nvec)          # d/dchi_k of  - w_X int l_i chi n
+            F_lin[1:1 + G, 0] = BETA_I * Mik
+            F_lin[1:1 + G, 1:1 + G] = -np.diag(LAM_I) * Mik
+            F_lin[1 + G, 0] = gI / nu * Phi * Mik; F_lin[1 + G, 1 + G] = -lI * Mik
+            F_lin[2 + G, 0] = gX / nu * Phi * Mik - Phi * (Tijk[i, :, k] @ chi)
+            F_lin[2 + G, 1 + G] = lI * Mik
+            F_lin[2 + G, 2 + G] = -lX * Mik - Phi * (Tijk[i, k, :] @ nvec)
+            F_lin[3 + G, 0] = a_j * Mik; F_lin[3 + G, 3 + G] = -l_j * Mik
+            J[i * m:(i + 1) * m, k * m:(k + 1) * m] += blk - h * F_lin
+        # kinetics-PDE: n-row only: -h sum_{k,mm} TM_ikm n_k r'(z_mm) Lpad[mm, l]
+        for l in range(NE + 1):
+            J[i * m, nk + l] += -h * np.sum(TMikm[i, :, :] * nvec[:, None] * (rder(Lpad @ T) * Lpad[:, l])[None, :])
+    for l in range(NE + 1):
+        for l2 in range(NE + 1):
+            J[nk + l, nk + l2] += Ag[l, l2] + l0g[l] * l0g[l2] + h * kc / Cc * Mg[l, l2]
+            J[nk + l, l2 * m + 0] += -h * Pf / Cc * Mg[l, l2]
+            J[nk + l, l2 * m + 3 + G] += -h * P0 / Cc * Mg[l, l2]
+    return J
+
+
+xE = np.concatenate([np.tile(ynm, (NE + 1, 1)).ravel() * (1 + 0.1 * rng.standard_normal((NE + 1) * m)),
+                     Tm * (1 + 0.02 * rng.standard_normal(NE + 1))])
+nxE = len(xE)
+JfdE = np.zeros((nxE, nxE))
+for k in range(nxE):
+    xc = xE.astype(complex)
+    xc[k] += 1e-30j
+    JfdE[:, k] = residual_E(xc).imag / 1e-30
+JanE = analytic_E(xE)
+errE = np.max(np.abs(JanE - JfdE)) / np.max(np.abs(JfdE))
+okE = errE < 1e-12
+print(f"[{'PASS' if okE else 'FAIL'}] variant E (exact Galerkin, triple-product tensors) Jacobian vs complex-step: {errE:.2e}")
+nkE = (NE + 1) * m
+rkE = int(np.sum(np.linalg.svd(JfdE[:nkE, nkE:], compute_uv=False) > 1e-12 * np.linalg.svd(JfdE[:nkE, nkE:], compute_uv=False)[0]))
+rpE = int(np.sum(np.linalg.svd(JfdE[nkE:, :nkE], compute_uv=False) > 1e-12 * np.linalg.svd(JfdE[nkE:, :nkE], compute_uv=False)[0]))
+ok3 = rkE <= NE + 1 and rpE <= 2 * (NE + 1)
+print(f"[{'PASS' if ok3 else 'FAIL'}] variant E border ranks: kin-PDE {rkE} (<= (N+1) n_obs = {NE+1}), PDE-kin {rpE} (<= 2(N+1))")
+sys.exit(0 if (ok and ok2 and okE and ok3) else 1)

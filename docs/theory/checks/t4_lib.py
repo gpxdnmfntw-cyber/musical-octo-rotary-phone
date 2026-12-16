@@ -91,8 +91,11 @@ class SlabDG:
             self.D, self.Mass, self.A, self.l0 = lagrange_matrices(n)
         if variant == "radau":
             self.w = self._radau_weights()
-        if variant == "gauss":
-            M = M or (N + 12)
+        self.nonpoly = None
+        if variant in ("gauss", "exact"):
+            # 'exact' = exact Galerkin: Gauss rule with M >= (3N+1)/2 is exact for the bilinear terms; we take
+            # a generous default.  'gauss' with a user M (e.g. N+1) is a deliberately under-integrated variant.
+            M = M or ((3 * N + 8) if variant == "exact" else (N + 12))
             self.xq, self.wq = gauss_rule(M)
             self.Lq = lagrange_eval(self.nodes, self.xq) if N > 0 else np.ones((M, 1))
             self.Aq = self.A
@@ -116,10 +119,18 @@ class SlabDG:
         if self.variant == "cgl":
             F = np.array([f(tn[j], U[j]) for j in range(N + 1)])
             return Ev * (self.A @ U) - h * (self.Mass @ F) + self.l0[:, None] * (Ev * jump)[None, :]
-        if self.variant == "gauss":
+        if self.variant in ("gauss", "exact"):
             Uq = self.Lq @ U
             tq = t0 + h * self.xq
-            Fq = np.array([f(tq[q], Uq[q]) for q in range(len(self.xq))])
+            if self.nonpoly is None:
+                Fq = np.array([f(tq[q], Uq[q]) for q in range(len(self.xq))])
+            else:
+                # non-polynomial scalar term g(t,u): interpolate at the padding nodes, then exact product
+                g, pad = self.nonpoly
+                Up = lagrange_eval(self.nodes, pad) @ U
+                gv = np.array([g(t0 + h * pad[k], Up[k]) for k in range(len(pad))])
+                Gq = lagrange_eval(pad, self.xq) @ gv
+                Fq = np.array([f(tq[q], Uq[q], Gq[q]) for q in range(len(self.xq))])
             # int l_i f dt (scaled by h later) = sum_q w_q l_i(x_q) F_q
             rhs = (self.Lq * self.wq[:, None]).T @ Fq
             return Ev * (self.A @ U) - h * rhs + self.l0[:, None] * (Ev * jump)[None, :]
@@ -146,6 +157,13 @@ class SlabDG:
             U = U + dU.reshape(U.shape)
         self.nit = it
         return U
+
+    def end_derivative(self, U, h):
+        """du/dt at the slab end (s=1), from the nodal values (CGL: last node is s=1)."""
+        if self.N == 0:
+            return np.zeros(U.shape[1])
+        L = lagrange_matrices(self.nodes)[0]
+        return (L[-1] @ U) / h
 
     def evaluate(self, U, s):
         """Evaluate slab polynomial at s in [0,1] (array)."""
@@ -183,3 +201,14 @@ def pke_rhs_factory(Lam, rho_fun, beta_i=BETA_I, lam_i=LAM_I, q=0.0):
 
 def pke_equilibrium(n0=1.0, beta_i=BETA_I, lam_i=LAM_I):
     return np.concatenate([[n0], beta_i * n0 / lam_i])
+
+
+def pad_nodes(kind, M):
+    """Node sets on [0,1] used for padded interpolation of non-polynomial terms."""
+    if kind == "cgl":
+        return cgl_nodes(M - 1)
+    if kind == "gauss":
+        return gauss_rule(M)[0]
+    if kind == "radau":
+        return radau_nodes(M - 1)
+    raise ValueError(kind)
