@@ -62,7 +62,7 @@ struct Burgers {
     return u > 0 ? 1.0 : (u < 0 ? -1.0 : 0.0);
   }
   /// Exact Riemann (Godunov) flux for the convex flux u^2/2 (e.g. R.J. LeVeque, "Finite
-  /// Volume Methods for Hyperbolic Problems", CUP 2002, Sect. 12.2):
+  /// Volume Methods for Hyperbolic Problems", CUP 2002, Ch. 12):
   ///   uL <= uR: min over [uL, uR] of f;  uL > uR: max(f(uL), f(uR)).
   [[nodiscard]] FluxValue godunov(real uL, real uR) const noexcept {
     if (uL <= uR) {

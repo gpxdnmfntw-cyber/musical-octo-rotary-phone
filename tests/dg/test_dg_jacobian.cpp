@@ -79,10 +79,11 @@ void check_linearization(SlabOptions o, real dt) {
   // (4) factorized line solve: normwise backward error
   //   eta = ||T x - b|| / (||T|| ||x|| + ||b||)   (infinity norms, Rigal-Gaches).
   // The cyclic block elimination pivots inside each diagonal block but not across blocks,
-  // so eta is bounded by c u (1 + growth) (Higham 2002, Thm 13.6), not by u alone. The bound
-  // 1e-12 (about 4500 u) is fixed a priori; observed: <= 3e-16 except Burgers N = 6, nu = 5
-  // with pointwise speeds (up to 1.3e-13). A relative residual ||Tx-b||/||b|| is not a
-  // backward error and the forward error |x - V| carries cond(T), so neither is checked.
+  // so eta is bounded by c u (1 + growth), not by u alone (N.J. Higham, "Accuracy and
+  // Stability of Numerical Algorithms", 2nd ed., SIAM 2002, Ch. 13). Bound 1e-12 (about
+  // 4500 u); observed <= 3e-16 except Burgers N = 6, nu = 5 with pointwise speeds (up to
+  // 1.3e-13, docs/dg.md Sect. 6). A relative residual ||Tx-b||/||b|| is not a backward error
+  // and the forward error |x - V| carries cond(T), so neither is checked.
   STDG_CHECK(T.factorize());
   std::vector<real> x(TV), Tx(n);
   T.solve_in_place(x);

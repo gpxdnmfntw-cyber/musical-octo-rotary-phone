@@ -13,7 +13,7 @@
 // fill of the corner blocks is carried in a last block column E_i (rows 0..K-2) and in a
 // last block row F_i (columns 0..K-2), the standard bordered elimination of a cyclic
 // tridiagonal system (e.g. G.H. Golub & C.F. Van Loan, "Matrix Computations", 4th ed.,
-// JHU Press 2013, Sect. 4.5.1 for block tridiagonal LU). Cost: about 4 K b^3 flops
+// JHU Press 2013, Sect. 4.5, for block tridiagonal LU). Cost: about 4 K b^3 flops
 // (b = block size) for the factorization, versus K b^3 * 2/3 for element-block Jacobi.
 // Stability: no inter-block pivoting is safe when the diagonal blocks dominate, which holds
 // for the upwind slab Jacobian (the element blocks are the time-DG + upwind operators);
