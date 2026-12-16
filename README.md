@@ -2,50 +2,128 @@
 
 stdg is a research code for simulating area-averaged (quasi-1D, along a pipe centerline) n-phase Baer–Nunziato two-phase flow, with liquid water, steam and non-condensable gases as separate phases. It uses implicit space-time discontinuous Galerkin discretisations on Chebyshev bases, coupled to reactor kinetics and heat structures, and targets the reproduction of APR1400 Design Control Document (DCD) analyses, layer by layer.
 
+No multi-phase solver exists yet. The code on the integration branch covers the Chebyshev and nonlinear-solver foundations, single-phase Euler kernels and pipe networks, and the water/steam equation-of-state and decay-heat data that later layers need. The agreed design, layered roadmap and gate criteria are in [PLAN.md](PLAN.md).
+
 ## Status
 
-Early development. The project is at layer **L0** (Chebyshev algebra, centerline geometry, SUNDIALS/KINSOL integration and an implicit space-time DG test for Burgers' equation). No physics solver exists yet. See [PLAN.md](PLAN.md) for the agreed design, the layered roadmap and the gate criteria.
+Per layer (layer definitions and gates: PLAN.md §3). "Merged" means merged into `claude/serene-cray-nyaihk`; "in progress" means an open pull request or issue, not yet merged.
+
+| Layer | State | What exists |
+|---|---|---|
+| L0 Foundations | Complete; gate report pending (`docs/gates/L0.md` not yet written) | Chebyshev algebra (`stdg::cheb`, 1D/2D/3D tensors, typed coefficient/nodal API), centerline curves from 3D points (`stdg::geom`), SUNDIALS/KINSOL integration and Newton–Krylov wrapper (`stdg::solver`), implicit space-time DG for scalar conservation laws (advection, Burgers; `stdg::dg`), Python reference prototype (`prototypes/python/`) |
+| L1 Single-phase Euler | Partly merged | Merged: quasi-1D Euler kernels (`stdg::euler`), network format and topology (`stdg::net`), network preconditioner (`stdg::precond`), verification suite and gate definitions (`stdg::verify`, `docs/verification/L1.md`). In progress: the space-time slab for systems with non-conservative products (L1-B) and the robustness work (troubled-cell detection and positivity-preserving subcell fallback, L1-D) |
+| L2 Water/steam EOS | Partly merged | Merged: reference IAPWS-IF97 (`stdg::eos::if97`), runtime candidate (A) surrogate `s(rho,e)` (`stdg::eos::surrogate_a`) with its Euler adapter, and the neutral EOS benchmark harness (`benchmarks/eos/`, protocol in `docs/eos/benchmark-protocol.md`). Candidate (B) `f(rho,T)` is not yet merged and no candidate has been chosen |
+| L2b Kinetics and decay heat | Partly merged | Merged: decay-heat data from ENDF/B-VIII.0 summation (`data/decay_heat/`, `tools/decay_heat/`). In progress: point kinetics, decay heat and poisoning in space-time DG |
+| L3 and later | Not started | No code |
+
+Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and critical flow) and T7 (analytic Jacobians and Chebyshev-structured preconditioners) are under review in open pull requests. Decision D17 (nondimensionalization) is pending and is not yet in PLAN.md.
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
-| `include/stdg/` | Header-only core library (`core.hpp` present; further modules planned) |
-| `tests/` | Test harness (`test_util.hpp`) and per-module test directories (`tests/core/` present) |
-| `docs/theory/` | Mathematics track: theory manual, chapters T1–T6 (README present; chapters planned) |
-| `docs/decisions/` | Architecture decision records (ADRs), see its [index](docs/decisions/README.md) |
-| `.github/` | CI workflow (GCC 13 and Clang 18) and pull request template |
-| `CMakeLists.txt` | Top-level build; picks up modules automatically |
-| `PLAN.md`, `CONTRIBUTING.md` | Design decisions and development workflow |
-
-Planned, not yet present:
-
-- `src/<module>/`: compiled modules, each with its own `CMakeLists.txt` (planned; discovered automatically by the top-level build).
-- `cmake/Sundials.cmake`: SUNDIALS integration defining `stdg::sundials` (planned; included optionally by the top-level build).
-- `docs/gates/`: per-layer verification reports `Lx.md` (planned; see PLAN.md §3).
-- `docs/theory/checks/`: Python/SymPy/NumPy scripts that check theory derivations, outside the C++ build (planned; see PLAN.md §3b).
+| `include/stdg/core.hpp` | Common definitions |
+| `include/stdg/cheb/` | Chebyshev algebra: basis, calculus, products, projection, tensors, Legendre-test lifting, typed `coeffs`/`nodal` API, runtime-degree kernels |
+| `include/stdg/la/` | Small dense linear algebra |
+| `include/stdg/geom/` | Pipe centerline curves from 3D point sets (arc length, tangent, curvature) |
+| `include/stdg/dg/` | Implicit space-time DG for scalar laws, slab system, block-tridiagonal solve, time marching |
+| `include/stdg/solver/` | KINSOL wrapper, vector adapter, block-Jacobi and dense-LU preconditioning |
+| `include/stdg/euler/` | Quasi-1D single-phase Euler kernels: state, EOS concept, fluctuations, element residual, dual numbers |
+| `include/stdg/net/` | Pipe network input format, topology, components, boundary conditions, time series |
+| `include/stdg/precond/` | Network preconditioner: block-line LU with low-rank couplings, junction Schur complement, reuse |
+| `include/stdg/eos/if97/` | Reference IAPWS-IF97 and thermodynamic potentials (under `include/stdg/eos/`) |
+| `include/stdg/eos/surrogate_a/` | Candidate (A) Chebyshev EOS surrogate `s(rho,e)`, tables, jets, Euler adapter |
+| `include/stdg/verify/` | Exact and manufactured reference solutions and gate helpers for L1 |
+| `src/dg/` | Compiled part of `stdg::dg` (slab system, block-tridiagonal) |
+| `src/eos/` | IF97 reference implementation, coefficient tables, inverse solves |
+| `src/geom/` | Centerline curves and mesh |
+| `src/net/` | Network parsing, build, layout, time series |
+| `src/precond/` | Network preconditioner kernels |
+| `src/solver/` | KINSOL wrapper, block-Jacobi, dense LU, solver context |
+| `tests/` | Test harness (`tests/test_util.hpp`) and per-module tests: `cheb`, `core`, `dg`, `eos`, `euler`, `geom`, `net`, `precond`, `solver`, `verify` |
+| `benchmarks/eos/` | EOS benchmark harness (`bench_eos`) and report script |
+| `cmake/Sundials.cmake` | Fetches and builds the pinned SUNDIALS; defines `stdg::sundials` |
+| `tools/ci/` | CI checks: `check_chebyshev_only.py` (D15) and `check_readme_sync.py` (README entries) |
+| `tools/decay_heat/` | Generator for the decay-heat data files (see its README) |
+| `tools/if97/` | IF97 coefficient check, cross-check against independent implementations, reference evaluator |
+| `tools/verification/` | Symbolic manufactured-solution generator and checker, with pinned `requirements.txt` |
+| `data/decay_heat/` | Public decay-heat data (ENDF/B-VIII.0 summation), fit and validation reports; provenance in its README |
+| `prototypes/python/` | P0 Python reference prototype of the space-time DG and its recorded results |
+| `docs/` | Documentation; see the index below |
+| `docs/decisions/` | Architecture decision records |
+| `docs/theory/` | Theory manual T1–T5 and `checks/`, the Python scripts that check the derivations |
+| `docs/verification/` | Verification case definitions (`L1.md`) |
+| `docs/eos/` | EOS benchmark protocol |
+| `docs/examples/` | Example input files (`docs/examples/net/`: networks) |
+| `.github/` | CI workflow and pull request template |
 
 ## Build and test
 
 Requirements:
 
-- A C++23 compiler. GCC 13 and Clang 18 are the tested compilers.
+- A C++23 compiler. GCC 13 and Clang 18 are the tested compilers (CI builds both).
 - CMake 3.25 or newer.
 - Ninja (used by the commands below).
-- SUNDIALS is the only planned third-party dependency. It will be fetched automatically once integrated; until then the build has no third-party dependencies.
+- Network access at configure time: SUNDIALS v7.9.0 is fetched with `FetchContent` from `https://github.com/LLNL/sundials.git` (shallow clone of the tag). The checked-out commit is verified against the pinned SHA (`312fc0f3684f27209ca9dc9249d194436eb41a7a`) and configure fails on a mismatch. Only KINSOL is built (serial, double precision, 64-bit indices, static). See `cmake/Sundials.cmake`.
+- Optional: Python 3 with `sympy` and `mpmath` (pinned in `tools/verification/requirements.txt`). If they are missing, the symbolic MMS test `verify_mms_symbolic` is not registered.
 
 ```sh
-cmake -S . -B build -G Ninja && cmake --build build && ctest --test-dir build --output-on-failure
+python3 -m venv .venv && .venv/bin/pip install -r tools/verification/requirements.txt
+cmake -S . -B build -G Ninja -DPython3_EXECUTABLE=$PWD/.venv/bin/python
+cmake --build build --parallel 2
+ctest --test-dir build --output-on-failure --timeout 600
 ```
 
-The default configuration treats warnings as errors (`STDG_WERROR=ON`). To use a specific compiler, pass `-DCMAKE_CXX_COMPILER=g++-13` or `-DCMAKE_CXX_COMPILER=clang++-18` to the configure step.
+The build compiles many template-heavy translation units. On a machine with little memory use a low job count (`--parallel 2` or `-j2`) rather than the default.
+
+CMake options:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `STDG_WERROR` | `ON` | Treat warnings as errors (the warning flags apply to stdg targets only, not to SUNDIALS) |
+| `STDG_WITH_SUNDIALS` | `ON` | Fetch SUNDIALS and build the components that need KINSOL. `OFF` skips the fetch |
+| `STDG_BUILD_TESTS` | `ON` | Build and register the tests |
+
+Select a compiler with `-DCMAKE_CXX_COMPILER=g++-13` or `-DCMAKE_CXX_COMPILER=clang++-18`. The default build type is `RelWithDebInfo`.
+
+Theory checks (not part of the C++ build or of ctest):
+
+```sh
+python3 -m venv .venv && .venv/bin/pip install sympy numpy mpmath scipy
+.venv/bin/python docs/theory/checks/t5_run_all.py
+```
+
+Some scripts import further packages (for example `iapws` in the T3 checks); install what a script reports as missing. See [docs/theory/README.md](docs/theory/README.md).
 
 ## Documentation
 
-- [PLAN.md](PLAN.md): agreed design decisions (D1–D13), governing equations, layered roadmap, mathematics track and open benchmark items.
-- [CONTRIBUTING.md](CONTRIBUTING.md): issue, branch, pull request, CI and gate workflow, and code rules.
-- [docs/theory/](docs/theory/): theory manual, the mathematical reference that the code is reviewed against.
-- [docs/decisions/](docs/decisions/): architecture decision records, one per decision in PLAN.md §1 plus the mathematics track.
+- [PLAN.md](PLAN.md): design decisions D1–D16, governing equations, layered roadmap, mathematics track, open benchmark items.
+- [CONTRIBUTING.md](CONTRIBUTING.md): issue, branch, pull request, CI and gate workflow, code rules.
+- [docs/decisions/](docs/decisions/README.md): architecture decision records 0001–0014.
+- [docs/theory/](docs/theory/README.md): theory manual, the mathematical reference the code is reviewed against.
+  - [T1 space-time DG](docs/theory/T1-spacetime-dg.md)
+  - [T2 n-phase Baer–Nunziato model](docs/theory/T2-nphase-bn.md)
+  - [T3 IF97 Chebyshev surrogates](docs/theory/T3-if97-surrogates.md)
+  - [T4 point kinetics, decay heat, poisoning](docs/theory/T4-point-kinetics.md)
+  - [T5 radial conduction](docs/theory/T5-radial-conduction.md)
+- [docs/dg.md](docs/dg.md): implicit space-time DG slab for scalar conservation laws (L0-D).
+- [docs/solver.md](docs/solver.md): KINSOL backend and Newton–Krylov wrapper (L0-C).
+- [docs/euler.md](docs/euler.md): quasi-1D Euler kernels (L1-A).
+- [docs/net-format.md](docs/net-format.md): network input format `stdg-net 1` (L1-C); examples in [docs/examples/net/](docs/examples/net/).
+- [docs/precond.md](docs/precond.md): network preconditioner (L1-E).
+- [docs/verification/L1.md](docs/verification/L1.md): L1 verification cases, norms and orders.
+- [docs/eos/benchmark-protocol.md](docs/eos/benchmark-protocol.md): EOS benchmark protocol.
+- [data/decay_heat/README.md](data/decay_heat/README.md) and [tools/decay_heat/README.md](tools/decay_heat/README.md): decay-heat data and its generator.
+- [prototypes/python/RESULTS.md](prototypes/python/RESULTS.md): Python prototype results.
+
+## Design rules
+
+- **Chebyshev throughout (D15).** Every stored or exchanged polynomial is a Chebyshev series built with `stdg::cheb`; nonlinear terms are evaluated only at (padded) CGL nodes. Enforced by `python3 tools/ci/check_chebyshev_only.py .` in CI and the PR checklist.
+- **KINSOL default tolerances only (D16).** Nonlinear stopping uses KINSOL defaults; no hand-picked tolerance gates in library defaults or tests. Conditioning and positivity indicators are reported, not used to reject, unless the quantity is exactly invalid.
+
+## README upkeep
+
+`python3 tools/ci/check_readme_sync.py .` (CI job `readme-sync`) fails if this file does not mention a module, top-level header, source or benchmark directory, document, `docs/` subdirectory, gate report or CMake option. It checks presence only; accuracy of the entries is checked in review.
 
 ## Licence
 
