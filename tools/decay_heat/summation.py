@@ -16,8 +16,8 @@ which is checked), so its eigenvalues are -lambda_i, and A is a Metzler matrix: 
 
 Nuclides with a half-life below `t_short` (default 1e-5 s, i.e. far below the first output time 0.1 s) are collapsed:
 their yield, and every branch that feeds them, is passed on at once to their (non-short) descendants. This removes
-rates up to 1e22 /s from A; the effect on f(t >= 0.1 s) is of relative order lambda_daughter * t_short and is checked by
-`selftest.py` (two thresholds).
+rates up to 1e22 /s from A; the effect on f(t >= 0.1 s) is of relative order lambda_daughter * t_short. For the
+ENDF/B-VIII.0 yields of the four cases it removes a single nuclide (Fe-72, T1/2 = 1.5e-7 s, yield ~1e-12).
 
 Time integration (why this method)
 ----------------------------------
@@ -30,10 +30,14 @@ on the geometric time grid t_k = t0 * 2^(k/m):
 i.e. m dense matrix exponentials (scipy.linalg.expm, scaling and squaring with Pade, Al-Mohy & Higham 2009) for the
 base times t0 * 2^(i/m), i = 0..m-1, and one matrix squaring per further output time. Each N(t_k) = exp(A t_k) Y is
 computed from t = 0 (no accumulation of step errors). Because exp(A t) is entrywise non-negative, all squarings are
-products of non-negative matrices, which have small *componentwise* relative rounding errors (no cancellation); the
-tiny negative entries that the base Pade step can produce (|x| ~ 1e-17) are reported and set to zero. The
-result is checked in `selftest.py` against an implicit stiff ODE solver (BDF, rtol 1e-10) and against the closed-form
-Bateman solution of a two-member chain.
+products of non-negative matrices, which have small *componentwise* relative rounding errors (no cancellation).
+Error bound: the base Pade step (Al-Mohy & Higham) is accurate only in norm, i.e. to about u = 1.1e-16 relative to
+||exp(A t_base)|| ~ 1, and each squaring doubles the relative error of the entries it is built from, so after j
+squarings the error is about 2^j u = (t / t_base) u, i.e. up to ~1e-6 relative at t = 1e9 s with t_base = 0.1 s
+(5e-8 observed for the two-member chain, 9e-7 against BDF for the full chain). This is far below the fit errors.
+Tiny negative entries that the base step could produce are reported and set to zero (none occurred). The result is
+checked in `selftest.py` against an implicit stiff ODE solver (BDF, rtol 1e-10), against the closed-form Bateman
+solution of a two-member chain, and against a different base time step.
 """
 
 from __future__ import annotations

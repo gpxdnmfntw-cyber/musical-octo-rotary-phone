@@ -16,6 +16,7 @@ For each fissioning case (U-235 thermal, U-238 fast, Pu-239 thermal, Pu-241 ther
 from __future__ import annotations
 
 import argparse
+import hashlib
 import math
 import subprocess
 import sys
@@ -82,7 +83,7 @@ def fmt(x: float) -> str:
 def write_set(path: Path, *, title, source_lines, e_rec_j, nuclide, alpha_w, lam, actinide, comments):
     lines = [
         "# decay-heat data set; '#' starts a comment; keys are case-sensitive; one record per line",
-        "# format: docs/theory/T4-point-kinetics.md section 3.2 (format_version 1)",
+        "# format: docs/theory/T4-point-kinetics.md section 3.2 (format_version 1, per-nuclide energy_rec_J)",
     ]
     lines += [f"# {c}" if c else "#" for c in comments]
     lines += [
@@ -90,9 +91,8 @@ def write_set(path: Path, *, title, source_lines, e_rec_j, nuclide, alpha_w, lam
         f"title            {title}",
         f"source           {source_lines}",
         "placeholder      no",
-        f"energy_rec_J     {fmt(e_rec_j)}",
         "energy_convention total",
-        f"nuclide          {nuclide}",
+        f"nuclide          {nuclide} energy_rec_J {fmt(e_rec_j)}",
     ]
     order = np.argsort(-lam)
     for j in order:
@@ -100,6 +100,9 @@ def write_set(path: Path, *, title, source_lines, e_rec_j, nuclide, alpha_w, lam
     if actinide is not None:
         lines.append(actinide)
     lines.append("capture_correction  none")
+    # T4 3.2: SHA-256 over the canonical text of the preceding non-comment records
+    canon = "".join(" ".join(ln.split("#", 1)[0].split()) + "\n" for ln in lines if ln.split("#", 1)[0].strip())
+    lines.append(f"checksum         sha256 {hashlib.sha256(canon.encode('utf-8')).hexdigest()}")
     path.write_text("\n".join(lines) + "\n")
 
 
@@ -246,8 +249,8 @@ def main() -> int:
                 f"{e_win / 1e6:.4f} MeV, 0..inf {e_inf / 1e6:.4f} MeV;",
                 f"               MT458 EB+EGD = {(q['EB'] + q['EGD']) / 1e6:.3f} MeV, EB = {q['EB'] / 1e6:.3f}, "
                 f"EGD = {q['EGD'] / 1e6:.3f}",
-                "  validity   : fit range 0.1 s .. 1e9 s; fission-pulse, no neutron capture in fission products "
-                "(capture_correction none);",
+                "  validity   : fit range 0.1 s .. 1e9 s; NOT valid for t < 0.1 s (no data constrain the fit there);",
+                "               fission pulse, no neutron capture in fission products (capture_correction none);",
                 "               no uncertainty curve (alpha_sigma absent)",
                 "  actinide   : U-239 and Np-239 half-lives and mean decay energies (E_LP+E_EM+E_HP) from the same",
                 "               decay sublibrary; capture_per_fission r_c is reactor-specific and is NOT supplied here "

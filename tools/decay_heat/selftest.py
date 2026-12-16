@@ -2,9 +2,11 @@
 
 1. Two-member chain vs the closed-form Bateman solution (U-239 -> Np-239 with library half-lives).
 2. Full U-235 thermal fission-product chain vs an implicit stiff ODE solver (BDF, rtol 1e-10) at selected times.
-3. Two different squaring paths on the time grid (m=1 vs m=4) give the same N(t) at shared times.
-4. Short-lived collapse threshold: t_short = 1e-5 s vs 1e-6 s.
-5. Exact energy integral vs quadrature of f(t) on the grid (consistency of the inventory with (-A)^-1).
+3. A different base exponential (t0 = 0.05 s instead of 0.1 s) gives the same f(t) at shared times.
+4. Exact energy integral vs quadrature of f(t) on the grid (consistency of the inventory with (-A)^-1).
+(The short-lived collapse, t_short = 1e-5 s, removes a single fission product from the chains of all four cases,
+Fe-72 with T1/2 = 1.5e-7 s and a U-235 thermal yield of 7e-13; no chain nuclide has a half-life between 1e-5 s and
+6 ms, so a threshold comparison would be vacuous and is not made.)
 Each check prints its maximum relative difference and PASS/FAIL against a stated tolerance.
 """
 
@@ -45,7 +47,7 @@ def check_two_member(decay_dir: Path) -> None:
     s1, s2 = n1 > 1e-250, n2 > 1e-250
     err = max(np.max(np.abs(N[s1, 0, 0] / n1[s1] - 1)), np.max(np.abs(N[s2, 1, 0] / n2[s2] - 1)))
     # Rounding: j squarings multiply the relative error of the base exponential by 2^j = t / t_base, so the
-    # expected bound is about (t_end / t0) * u = 1e9 * 1.1e-16 ~ 1e-7 (relative, entrywise).
+    # expected bound is about (t_end / t0) * u = 1e9 * 1.1e-16 ~ 1e-7..1e-6 (relative).
     report("U-239/Np-239 chain vs closed-form Bateman (0.1 s..1e8 s)", err, 1e-6)
 
 
@@ -66,11 +68,12 @@ def check_full_chain(lib: dict, ys: dict) -> Chain:
            1e-5)
     print(f"      most negative entry clipped from base exponentials: {clipped:.1e}")
 
+    # a different base exponential (t0 = 0.05 s, one more squaring) at the shared times 0.1 s * 2^k
+    t5, N5, _ = pulse_inventory(ch, y0, t0=0.05, t1=1e9, m=1)
+    f5 = (N5[1:, :, 0] * ch.lam) @ (ch.e_beta + ch.e_gamma)
+    n = min(len(f5), len(f))
+    report("base step t0 = 0.05 s vs 0.1 s at shared times", float(np.max(np.abs(f5[:n] / f[:n] - 1))), 2e-6)
     t4, N4, _ = pulse_inventory(ch, y0, t0=0.1, t1=1e9, m=4)
-    f4 = (N4[::4, :, 0] * ch.lam) @ (ch.e_beta + ch.e_gamma)
-    n = min(len(f4), len(f))
-    report("grid m=4 vs m=1 at shared times (different squaring paths)", float(np.max(np.abs(f4[:n] / f[:n] - 1))),
-           1e-6)
 
     # energy over (0.1 s, t_end): exact from (-A)^-1 vs trapezoid in log t on the m=4 grid
     from scipy.linalg import solve_triangular
@@ -82,17 +85,6 @@ def check_full_chain(lib: dict, ys: dict) -> Chain:
     return ch
 
 
-def check_threshold(lib: dict, ys: dict) -> None:
-    out = []
-    for ts in (1e-5, 1e-6):
-        ch = build_chain(lib, set(ys), t_short=ts)
-        y0, _ = initial_vector(ch, lib, ys)
-        t, N, _ = pulse_inventory(ch, y0, t0=0.1, t1=1e3, m=1)
-        out.append((N[:, :, 0] * ch.lam) @ (ch.e_beta + ch.e_gamma))
-    report("short-lived collapse t_short 1e-5 s vs 1e-6 s (0.1 s..1e3 s)", float(np.max(np.abs(out[0] / out[1] - 1))),
-           1e-4)
-
-
 def main(root: Path) -> int:
     decay_dir = root / "ENDF-B-VIII.0_decay"
     check_two_member(decay_dir)
@@ -101,7 +93,6 @@ def main(root: Path) -> int:
     ch = check_full_chain(lib, ys)
     y0, _ = initial_vector(ch, lib, ys)
     _ = total_energy(ch, y0)
-    check_threshold(lib, ys)
     print("ALL PASS" if all(RESULTS) else "SOME CHECKS FAILED")
     return 0 if all(RESULTS) else 1
 
