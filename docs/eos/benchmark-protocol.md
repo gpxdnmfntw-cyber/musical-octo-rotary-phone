@@ -261,6 +261,19 @@ labelled "expected" or "preferred" in the documentation or the report.
 - Timings are on a shared machine; the IQR is reported with every median, and comparisons use the
   section 7 rule rather than single numbers.
 
+## 8a. Open amendments
+
+*Open amendment 6 (pending decision D17; not applied).* The P1 formulation (section 3.3, Amendment 3)
+has a low Jacobian reciprocal condition number (rcond about 1e-5 for the stiffened-gas stand-in).
+The cause is the scale of the energy-constraint row against the pressure rows. Any change to the
+P1 scaling will be made only after the D17 scaling decision is taken, and will be recorded here
+with its date and reason before any candidate comparison is run. Until then P1 rcond values are
+reported as measured under the current formulation.
+
+*Interface note.* Since the L1-A merge, `eos_point` carries `eos_status` (in_table, extended,
+invalid). The harness sets `invalid` on a failed reference evaluation. The second partials enter
+the residual through m_F = 2 (see the L1-A concept header). No candidate comparison has been run.
+
 ## 9. Not in scope
 
 - Two-phase mixture EOS and the Maxwell-Stefan (Dalton) diffusion term (T2), except through the

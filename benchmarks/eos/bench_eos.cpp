@@ -53,6 +53,8 @@ template <std::size_t n>
 dual<n> sqrtv(const dual<n>& x) { return euler::sqrt(x); }
 
 // ----------------------------------------------------------------- candidate adapters
+static_assert(euler::Eos<euler::stiffened_gas>);
+
 /// IAPWS-IF97 reference as an Eos (stand-in). Region equation and temperature guess are supplied
 /// by the harness per state (the reference region is a state label, not something a candidate
 /// would know from (rho, e)). First partials are analytic from the (rho, T) properties; second
@@ -81,8 +83,10 @@ struct If97Eos {
     P.p_e = f0.p_e;
     if (!f0.ok) {
       P.p_rhorho = P.p_rhoe = P.p_ee = nan_v;
+      P.status = euler::eos_status::invalid;
       return P;
     }
+    P.status = euler::eos_status::in_table;
     const real hr = 1e-5 * rho;
     const real he = 1e-5 * std::max(std::abs(e), 1e4);
     const First rp = first(rho + hr, e), rm = first(rho - hr, e);
@@ -111,6 +115,8 @@ struct If97Eos {
 
   [[nodiscard]] real temperature(real rho, real e) const { return first(rho, e).T; }
 };
+
+static_assert(euler::Eos<If97Eos>);
 
 /// Reference values at a state: first partials analytic, second partials by Richardson-extrapolated
 /// central differences of the first partials (protocol section 2.2). Returns the Richardson error
