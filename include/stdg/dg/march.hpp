@@ -16,19 +16,17 @@ namespace stdg::dg {
 
 struct MarchOptions {
   SlabSystem::Preconditioner preconditioner = SlabSystem::Preconditioner::block_jacobi;
-  /// exact J v (tangent kernel) instead of KINSOL's difference quotient. Default on: it
-  /// freezes the non-smooth branches (slab-max speed, |u|, Godunov) within a linear solve
-  /// (T1 C10); the DQ does not, and fails on discontinuous data (test_dg_burgers).
+  /// Exact J v (tangent kernel; default) or KINSOL's difference quotient. The exact tangent
+  /// is linearized at the current iterate with its branches fixed (T1 C10, Rem. 5.6(i)). The
+  /// difference quotient differentiates across kinks: the default initial guess is
+  /// constant in tau, so the slab-max speed is an exact tie over the tau-nodes at every
+  /// face and F is not differentiable there; v -> F'(u; v) is then not linear (see docs/dg.md).
   bool exact_jv = true;
-  real fnorm_tol = 1e-12;     ///< ||F||_inf stopping test (residual scaled by dt/2, O(u))
-  int krylov_max_dim = 50;
-  int krylov_max_restarts = 20;
-  long max_setup_calls = 10;
-  long max_iterations = 50;
-  /// Constant Krylov forcing term eta (linear tolerance relative to ||F||); <= 0 selects
-  /// KINSOL's Eisenstat-Walker choice 1.
-  real eta = 1e-4;
-  solver::Strategy strategy = solver::Strategy::line_search;
+  /// KINSOL settings. Library defaults only (PLAN.md D16): fnormtol = uround^(1/3),
+  /// scsteptol = uround^(2/3), Eisenstat-Walker forcing, KINSOL iteration limits; the
+  /// slab's scaling hook (ScalarSlab::scaling) makes these defaults mean "solved to the
+  /// rounding level of the residual". Studies may change Krylov sizes explicitly.
+  solver::KinsolOptions kinsol{};
 };
 
 struct MarchStats {
@@ -63,14 +61,7 @@ MarchStats march(solver::Context& ctx, Slab& slab, index_t nsteps, real dt,
   slab.set_dt(dt);
   SlabSystem sys;
   sys.add(slab);
-  solver::KinsolOptions ko;
-  ko.strategy = mo.strategy;
-  ko.fnorm_tol = mo.fnorm_tol;
-  ko.krylov_max_dim = mo.krylov_max_dim;
-  ko.krylov_max_restarts = mo.krylov_max_restarts;
-  ko.max_setup_calls = mo.max_setup_calls;
-  ko.max_iterations = mo.max_iterations;
-  ko.eta_constant = mo.eta;
+  solver::KinsolOptions ko = mo.kinsol;
   solver::KinsolSolver kin(ctx, sys.problem({mo.preconditioner, mo.exact_jv}), ko);
 
   const auto n = static_cast<std::size_t>(sys.size());
