@@ -19,6 +19,8 @@
 #include "stdg/cheb/basis.hpp"
 #include "stdg/cheb/calculus.hpp"
 #include "stdg/cheb/lifting.hpp"
+#include "stdg/cheb/product.hpp"
+#include "stdg/cheb/projection.hpp"
 #include "test_util.hpp"
 
 using namespace stdg::cheb;
@@ -119,7 +121,7 @@ std::pair<long double, long double> slab_amplification(long double z) {
 STDG_TEST(time_dg_operator_definition) {
   // L u == u' + l^- u(-1) for random u (componentwise, same arithmetic up to ordering).
   std::mt19937_64 rng(31);
-  for_each_degree<1, 12>([&]<std::size_t N>() {
+  for_each_test_degree([&]<std::size_t N>() {
     const auto& L = time_dg_operator<N>();
     const auto& lm = lift_minus<N>();
     for (int rep = 0; rep < 10; ++rep) {
@@ -142,7 +144,7 @@ STDG_TEST(time_dg_inverse_is_inverse) {
   // plus accumulation of the product), Higham (2002), Sect. 3.5 / 14.1.
   double worst = 0;
   double cond_max = 0;
-  for_each_degree<1, 12>([&]<std::size_t N>() {
+  for_each_test_degree([&]<std::size_t N>() {
     const auto& L = time_dg_operator<N>();
     const auto& X = time_dg_inverse<N>();
     double nL = 0, nX = 0;
@@ -170,13 +172,13 @@ STDG_TEST(time_dg_inverse_is_inverse) {
           worst = std::max(worst, err / (eps * S));
         }
   });
-  std::printf("  L X - I, X L - I: max |err| / (eps (|L||X|)_ij) = %.2f; max kappa_inf(L) (N<=12) = %.3g\n",
+  std::printf("  L X - I, X L - I: max |err| / (eps (|L||X|)_ij) = %.2f; max kappa_inf(L) (N<=16) = %.3g\n",
               worst, cond_max);
 }
 
 STDG_TEST(time_dg_reproduces_constants) {
   // u' = 0 with inflow 1: u = L^{-1} l^- must be the constant 1.
-  for_each_degree<1, 12>([]<std::size_t N>() {
+  for_each_test_degree([]<std::size_t N>() {
     const auto u = matvec(time_dg_inverse<N>(), lift_minus<N>());
     const auto& X = time_dg_inverse<N>();
     const auto& lm = lift_minus<N>();
@@ -188,11 +190,111 @@ STDG_TEST(time_dg_reproduces_constants) {
   });
 }
 
+namespace {
+
+/// Slab solve u = L_tau^{-1} (g + l^- u_prev) with the library tables, and the rounding
+/// bound for the coefficients: rhs_k = g_k + l^-_k u_prev carries <= eps |rhs_k|, the
+/// once-rounded inverse X differs from L_tau^{-1} by <= eps |X| entrywise, and the
+/// product accumulates N+1 terms, so |du_n| <= (N+3) eps sum_k |X_nk| (|g_k| + |l^-_k u_prev|)
+/// (Higham 2002, Sect. 3.5); the bound returned is 2 x that per coefficient.
+template <std::size_t N>
+std::pair<coeffs<N>, coeffs<N>> slab_solve(const coeffs<N>& g, double u_prev) {
+  const auto& X = time_dg_inverse<N>();
+  const auto& lm = lift_minus<N>();
+  coeffs<N> rhs{}, b{};
+  for (std::size_t k = 0; k <= N; ++k) rhs[k] = g[k] + lm[k] * u_prev;
+  const auto u = matvec(X, rhs);
+  for (std::size_t n = 0; n <= N; ++n) {
+    double S = 0;
+    for (std::size_t k = 0; k <= N; ++k) S += std::abs(X(n, k)) * (std::abs(g[k]) + std::abs(lm[k] * u_prev));
+    b[n] = 2 * static_cast<double>(N + 3) * eps * S;
+  }
+  return {u, b};
+}
+
+}  // namespace
+
+STDG_TEST(slab_solve_conserves_integral_of_rhs) {
+  // For any g in P_N: u(1) = u_prev + int g (integrate u' + l^-(u(-1) - u_prev) = g and use
+  // int l^- = 1). Bound: sum of the coefficient bounds (trace_plus is a plain sum) plus
+  // the accumulation in trace_plus and integral.
+  std::mt19937_64 rng(33);
+  double worst = 0;
+  for_each_test_degree([&]<std::size_t N>() {
+    for (int rep = 0; rep < 20; ++rep) {
+      const auto g = random_coeffs<N + 1>(rng);
+      const double u_prev = random_coeffs<1>(rng)[0] * 4;
+      const auto [u, b] = slab_solve<N>(g, u_prev);
+      const double tol = abs_sum(b) + 2 * static_cast<double>(N + 2) * eps *
+                                          (abs_sum(u) + std::abs(u_prev) + 2 * abs_sum(g));
+      const double err = std::abs(trace_plus(u) - (u_prev + integral(g)));
+      STDG_CHECK(err <= tol);
+      worst = std::max(worst, err / tol);
+    }
+  });
+  std::printf("  |u(1) - u_prev - int g|, g in P_N random: max err / bound = %.3g (N <= 16)\n", worst);
+}
+
+STDG_TEST(slab_solve_with_projected_rhs_conserves_integral_of_f) {
+  // f of degree 2N (a product of two degree-N series), g = Pi_N f: u(1) = u_prev + int f.
+  // With truncation instead of Pi_N the identity fails (printed, not asserted).
+  std::mt19937_64 rng(34);
+  double worst_trunc = 0;
+  for_each_test_degree([&]<std::size_t N>() {
+    for (int rep = 0; rep < 10; ++rep) {
+      const auto a = random_coeffs<N + 1>(rng);
+      const auto c = random_coeffs<N + 1>(rng);
+      const auto f = product(a, c);
+      const double u_prev = 0.5;
+      const auto g = l2_project<N>(f);
+      const auto [u, b] = slab_solve<N>(g, u_prev);
+      // Bound for g = Pi_N f as in test_cheb_projection.cpp, plus the slab-solve bound.
+      const auto& P = l2_projection_matrix<N, 2 * N + 1>();
+      double Sg = abs_sum(f);
+      for (std::size_t n = 0; n <= N; ++n)
+        for (std::size_t m = 0; m <= 2 * N; ++m) Sg += std::abs(P(n, m) * f[m]);
+      const double tol = abs_sum(b) + 4 * static_cast<double>(2 * N + 3) * eps *
+                                          (Sg + abs_sum(u) + std::abs(u_prev) + 2 * abs_sum(g));
+      STDG_CHECK_CLOSE(trace_plus(u), u_prev + integral(f), tol);
+      const auto [ut, bt] = slab_solve<N>(product_truncated<N>(a, c), u_prev);
+      worst_trunc = std::max(worst_trunc, std::abs(trace_plus(ut) - u_prev - integral(f)));
+    }
+  });
+  std::printf("  rhs = truncation of f instead of Pi_N f: max |u(1) - u_prev - int f| = %.3g\n", worst_trunc);
+}
+
+STDG_TEST(slab_solve_exact_for_rhs_of_degree_below_N) {
+  // deg f <= N-1: the exact solution u = u_prev + int_{-1}^{tau} f lies in P_N and
+  // satisfies the slab equation (u(-1) = u_prev), so the slab solve reproduces it.
+  // Reference: antiderivative (independent recurrence) in double, whose own rounding is
+  // bounded by 4 (N+2) eps (||f||_1 + |u_prev|) per coefficient.
+  std::mt19937_64 rng(35);
+  double worst = 0;
+  for_each_test_degree([&]<std::size_t N>() {
+    for (int rep = 0; rep < 20; ++rep) {
+      const auto f = random_coeffs<N>(rng);  // degree N-1
+      coeffs<N> g{};
+      for (std::size_t n = 0; n < N; ++n) g[n] = f[n];
+      const double u_prev = random_coeffs<1>(rng)[0] * 4;
+      const auto [u, b] = slab_solve<N>(g, u_prev);
+      auto ref = antiderivative(f);  // length N+1, F(-1) = 0
+      ref[0] += u_prev;
+      const double ref_tol = 4 * static_cast<double>(N + 2) * eps * (abs_sum(f) + std::abs(u_prev));
+      for (std::size_t n = 0; n <= N; ++n) {
+        const double err = std::abs(u[n] - ref[n]);
+        STDG_CHECK(err <= b[n] + ref_tol);
+        worst = std::max(worst, err / (b[n] + ref_tol));
+      }
+    }
+  });
+  std::printf("  slab solve vs u_prev + antiderivative(f), deg f <= N-1: max err / bound = %.3g\n", worst);
+}
+
 STDG_TEST(slab_end_value_is_subdiagonal_pade) {
   constexpr std::array<long double, 10> zs{-200.0L, -20.0L, -3.0L, -1.0L, -0.1L,
                                            0.01L,   0.5L,   1.0L,  3.0L,  8.0L};
   double worst = 0, worst_rel = 0;
-  for_each_degree<1, 12>([&]<std::size_t N>() {
+  for_each_test_degree([&]<std::size_t N>() {
     for (long double z : zs) {
       const auto [R, bound] = slab_amplification<N>(z);
       const long double ref = pade_exp(N, N + 1, z);
@@ -207,6 +309,7 @@ STDG_TEST(slab_end_value_is_subdiagonal_pade) {
   std::printf("  |u(1) - R_{N,N+1}(z)|: max / (conditioning bound) = %.3g, max / max(|R|,1) = %.3g\n",
               worst, worst_rel);
   // L-stability sanity check: R(z) -> 0 as z -> -inf (deg P < deg Q).
+  if constexpr (!in_test_range<3>) return;
   const auto [R1, b1] = slab_amplification<3>(-1.0e6L);
   STDG_CHECK(std::fabs(R1) < 1e-5L);
   (void)b1;
@@ -222,9 +325,9 @@ STDG_TEST(slab_end_order_2N_plus_1) {
   // 2 / (K ln 2) < 0.03. The finest admissible pair must give an order within 0.25 of
   // 2N+1 (the relative correction to the leading error term is O(h / (2N+2))).
   // In double precision this resolves N <= 4 (for N >= 5 the scheme error reaches the
-  // admissible floor before the asymptotic regime is entered); for all N <= 12 the slab amplification is verified to be exactly the
+  // admissible floor before the asymptotic regime is entered); for all N <= 16 the slab amplification is verified to be exactly the
   // [N/N+1] Pade approximant above, which implies order 2N+1.
-  for_each_degree<1, 4>([]<std::size_t N>() {
+  for_each_test_degree<1, 4>([]<std::size_t N>() {
     const long double T = 8.0L;
     double prev_err = -1, order = 0;
     int pairs = 0;

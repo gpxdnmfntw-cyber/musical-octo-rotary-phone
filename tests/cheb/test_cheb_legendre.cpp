@@ -20,7 +20,7 @@ STDG_TEST(legendre_columns_reproduce_bonnet_recurrence) {
   // in long double). Coefficients of P_j are positive and sum to P_j(1) = 1, so the
   // Clenshaw bound (N+1)^2 eps ||A e_j||_1 is (N+1)^2 eps.
   double worst = 0;
-  for_each_degree<1, 12>([&]<std::size_t N>() {
+  for_each_test_degree([&]<std::size_t N>() {
     const auto& A = legendre_to_chebyshev<N>();
     for (std::size_t j = 0; j <= N; ++j) {
       coeffs<N> col{};
@@ -42,7 +42,7 @@ STDG_TEST(legendre_columns_reproduce_bonnet_recurrence) {
 
 STDG_TEST(conversion_matrices_are_inverse) {
   double worst = 0;
-  for_each_degree<1, 12>([&]<std::size_t N>() {
+  for_each_test_degree([&]<std::size_t N>() {
     const auto& A = legendre_to_chebyshev<N>();
     const auto& B = chebyshev_to_legendre<N>();
     for (int order = 0; order < 2; ++order)
@@ -68,7 +68,7 @@ STDG_TEST(chebyshev_to_legendre_reproduces_series) {
   // sum_n c_n T_n(x) == sum_j b_j P_j(x) with b = B c, P_j by Bonnet in long double.
   std::mt19937_64 rng(21);
   double worst = 0;
-  for_each_degree<1, 12>([&]<std::size_t N>() {
+  for_each_test_degree([&]<std::size_t N>() {
     const auto& B = chebyshev_to_legendre<N>();
     for (int rep = 0; rep < 10; ++rep) {
       const auto c = random_coeffs<N + 1>(rng);
@@ -94,7 +94,7 @@ STDG_TEST(lifting_vectors_represent_point_evaluation) {
   // Defining property: int_{-1}^{1} l^{+-} T_m dxi = T_m(+-1) for m = 0..N, computed with
   // the exact product and the integral (independent of the Legendre construction).
   double worst = 0;
-  for_each_degree<1, 12>([&]<std::size_t N>() {
+  for_each_test_degree([&]<std::size_t N>() {
     const auto& lp = lift_plus<N>();
     const auto& lm = lift_minus<N>();
     for (std::size_t n = 0; n <= N; ++n) STDG_CHECK(lm[n] == (n % 2 == 0 ? lp[n] : -lp[n]));
@@ -124,7 +124,7 @@ STDG_TEST(lifting_vectors_represent_point_evaluation) {
 STDG_TEST(lifting_vectors_are_legendre_kernel) {
   // Cross-check against the Legendre expansion evaluated pointwise:
   // l^+(x) = sum_j (2j+1)/2 P_j(x) (Bonnet in long double).
-  for_each_degree<1, 12>([]<std::size_t N>() {
+  for_each_test_degree([]<std::size_t N>() {
     const auto& lp = lift_plus<N>();
     const double Nr = static_cast<double>(N + 1);
     for (double x : test_points) {

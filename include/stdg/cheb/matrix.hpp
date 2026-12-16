@@ -64,6 +64,7 @@ namespace detail {
 
 /// Inverse of a small nonsingular matrix by Gaussian elimination with partial pivoting,
 /// carried out in long double and rounded once to double. Setup-time only (constexpr).
+/// The accuracy argument assumes the 80-bit x87 long double; see legendre.hpp.
 /// Precondition (checked): no zero pivot is encountered.
 template <std::size_t n>
 [[nodiscard]] constexpr matrix<n, n> inverse_ld(const std::array<long double, n * n>& A_in) {

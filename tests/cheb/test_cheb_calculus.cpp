@@ -33,7 +33,7 @@ coeffs<N> monomial(std::size_t m) {
 
 STDG_TEST(monomials_are_exact) {
   // Independent check of the monomial helper: x^m at test points.
-  for_each_degree<1, 12>([]<std::size_t N>() {
+  for_each_degree<1, 16>([]<std::size_t N>() {
     for (std::size_t m = 0; m <= N; ++m) {
       const auto c = monomial<N>(m);
       for (double x : test_points) {
@@ -48,7 +48,7 @@ STDG_TEST(monomials_are_exact) {
 STDG_TEST(derivative_of_T_n_is_n_U_n_minus_1) {
   // Defining property: T_n' = n U_{n-1}. Compared pointwise via Clenshaw.
   double worst = 0;
-  for_each_degree<1, 12>([&]<std::size_t N>() {
+  for_each_degree<1, 16>([&]<std::size_t N>() {
     for (std::size_t n = 0; n <= N; ++n) {
       coeffs<N> e{};
       e[n] = 1;
@@ -74,7 +74,7 @@ STDG_TEST(derivative_of_T_n_is_n_U_n_minus_1) {
 STDG_TEST(derivative_of_monomials_exact) {
   // (xi^m)' = m xi^{m-1}: both sides are exact dyadic coefficient vectors, so the
   // derivative recurrence (integer multiples and additions of dyadic numbers) is exact.
-  for_each_degree<1, 12>([]<std::size_t N>() {
+  for_each_degree<1, 16>([]<std::size_t N>() {
     for (std::size_t m = 1; m <= N; ++m) {
       const auto d = derivative(monomial<N>(m));
       auto ref = monomial<N>(m - 1);
@@ -87,7 +87,7 @@ STDG_TEST(derivative_of_monomials_exact) {
 STDG_TEST(antiderivative_inverts_derivative) {
   std::mt19937_64 rng(3);
   double worst = 0;
-  for_each_degree<1, 12>([&]<std::size_t N>() {
+  for_each_degree<1, 16>([&]<std::size_t N>() {
     for (int rep = 0; rep < 20; ++rep) {
       const auto c = random_coeffs<N + 1>(rng);
       const auto F = antiderivative(c);
@@ -111,7 +111,7 @@ STDG_TEST(antiderivative_inverts_derivative) {
 }
 
 STDG_TEST(integral_of_monomials_and_consistency) {
-  for_each_degree<1, 12>([]<std::size_t N>() {
+  for_each_degree<1, 16>([]<std::size_t N>() {
     const auto w = integral_weights<N + 1>();
     for (std::size_t m = 0; m <= N; ++m) {
       const auto c = monomial<N>(m);

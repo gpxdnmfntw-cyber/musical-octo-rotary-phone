@@ -46,3 +46,7 @@ The default configuration treats warnings as errors (`STDG_WERROR=ON`). To use a
 - [CONTRIBUTING.md](CONTRIBUTING.md): issue, branch, pull request, CI and gate workflow, and code rules.
 - [docs/theory/](docs/theory/): theory manual, the mathematical reference that the code is reviewed against.
 - [docs/decisions/](docs/decisions/): architecture decision records, one per decision in PLAN.md §1 plus the mathematics track.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). Bundled data must be public and MIT-compatible; see [CONTRIBUTING.md](CONTRIBUTING.md).
