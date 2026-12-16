@@ -28,5 +28,6 @@ Format: Title, Status, Context, Decision, Alternatives considered, Consequences.
 | [0020](0020-decision-authority.md) | Governance: design decisions delegated to the decision authority | Accepted | PLAN.md D20 |
 | [0021](0021-dcd-steady-state-target.md) | Target: APR1400 DCD steady state and the 1 % acceptance metric | Accepted | PLAN.md D21 |
 | [0022](0022-path-to-dcd-steady-state.md) | Path to the DCD steady state: two gates, steady solve with calibration equations | Accepted | PLAN.md D22 |
+| [0023](0023-apr1400-public-data-gaps.md) | APR1400 public-data gaps: modelling assumptions and their effect on the 1 % claim | Accepted | PLAN.md D23, PR #98 |
 
-Records 0020–0022 are written by the decision authority (D20) and carry their own alternatives and evidence; PLAN.md holds the summary row.
+Records 0020–0023 are written by the decision authority (D20) and carry their own alternatives and evidence; PLAN.md holds the summary row.
