@@ -2,7 +2,7 @@
 # couplings, network Schur complement, scaling, Jacobian reuse. No SUNDIALS dependency; the
 # KINSOL glue (network_preconditioner.cpp) is built only with SUNDIALS.
 
-add_library(stdg_precond STATIC low_rank.cpp block_line.cpp network.cpp reuse.cpp)
+add_library(stdg_precond STATIC low_rank.cpp block_line.cpp network.cpp reuse.cpp slab_scaling.cpp)
 add_library(stdg::precond ALIAS stdg_precond)
 target_link_libraries(stdg_precond PUBLIC stdg stdg_solver_dense)
 

@@ -84,6 +84,11 @@ struct NonlinearProblem {
                                          std::span<real> f_scale)>;
   using JacTimesVec = std::function<CallbackStatus(std::span<const real> u, std::span<const real> v,
                                                    std::span<real> jv, bool new_u)>;
+  /// Called at the start of every solve, after the scaling hook, to (re)compute the diagonal
+  /// pseudo-transient mass matrix M from the initial guess. `mass` is preset to the value
+  /// that would be used otherwise (PtcOptions::mass, or u_scale/f_scale); all entries must
+  /// stay > 0 and finite. PLAN.md D17: M = diag(T/U) (stdg/solver/scaling.hpp).
+  using PtcMassHook = std::function<void(std::span<const real> u0, std::span<real> mass)>;
 
   /// Number of unknowns.
   index_t size = 0;
@@ -125,6 +130,9 @@ struct NonlinearProblem {
   /// Optional scaling hook, see ScalingHook.
   ScalingHook scaling;
 
+  /// Optional pseudo-transient mass hook, see PtcMassHook (used only when PTC runs).
+  PtcMassHook ptc_mass;
+
   /// Optional exact Jacobian-vector product jv <- F'(u) v. If absent, KINSOL's
   /// internal first-order difference quotient is used (JFNK). `new_u` is true
   /// on the first call after u changed (cache Jacobian data then). Supply the
@@ -155,9 +163,10 @@ inline constexpr real negative = -2.0;     ///< u_i < 0
 /// Pseudo-transient continuation (PTC), the globalization fallback of
 /// PLAN.md: when the line search fails, follow the flow du/dtau = -F(u) with
 /// backward-Euler steps of size dt_k,
-///     F(u) + M (u - u_k) / dt_k = 0,   M = diag(u_scale_i / f_scale_i),
+///     F(u) + M (u - u_k) / dt_k = 0,   M = diag(u_scale_i / f_scale_i) by default,
 /// (M makes the pseudo-time derivative consistent with the scaled variables
-/// D_u u and scaled residual D_f F), each solved approximately by a few
+/// D_u u and scaled residual D_f F; PtcOptions::mass or NonlinearProblem::ptc_mass
+/// replace it, e.g. by diag(T/U) of PLAN.md D17), each solved approximately by a few
 /// KINSOL line-search Newton iterations, and adapt dt_k by switched evolution
 /// relaxation (SER, Kelley & Keyes 1998): dt_{k+1} = dt_k ||F(u_k)|| / ||F(u_{k+1})||
 /// within [dt_min_ratio, dt_max_ratio] * dt_k. As dt grows the shift vanishes
@@ -187,6 +196,9 @@ struct PtcOptions {
   /// In `fallback` mode restart the PTC from the initial guess (true) or from
   /// the last iterate of the failed line search.
   bool restart_from_initial_guess = true;
+  /// Diagonal mass matrix M (empty: u_scale / f_scale). Size of the problem, entries > 0 and
+  /// finite. NonlinearProblem::ptc_mass, if set, overrides it at every solve.
+  std::vector<real> mass;
 };
 
 struct KinsolOptions {
@@ -252,6 +264,10 @@ struct SolveStats {
   long nonfinite_residuals = 0;     ///< residual evaluations rejected for NaN/Inf entries
   long inadmissible_residuals = 0;  ///< residual evaluations the callback flagged recoverable/inadmissible
   long nonfinite_prec_solves = 0;   ///< preconditioner solves rejected for NaN/Inf results
+  /// KINSOL returns without iterating (KIN_INITIAL_GUESS_OK: ||f_scale F(u0)||_inf <=
+  /// 0.01 fnorm_tol), also counted for a PTC phase that starts below the tolerance. A slab
+  /// accepted this way did not move (PLAN.md D17, gate LM-3).
+  long initial_guess_returns = 0;
   real max_block_pivot_ratio = 0.0; ///< worst max|U_ii|/min|U_ii| over all block setups (0: none)
   real min_block_rcond = -1.0;      ///< smallest block rcond estimate (-1: not estimated)
   // Pseudo-transient continuation (all 0 if it was not used).
@@ -270,7 +286,13 @@ struct SolveStats {
 enum class SolveStatus {
   converged,              ///< KIN_SUCCESS / KIN_INITIAL_GUESS_OK with finite residual, or
                           ///< KIN_STEP_LT_STPTOL with ||f_scale F||_2 <= fnorm_tol
-  stalled,                ///< KIN_STEP_LT_STPTOL with residual above fnorm_tol
+  converged_step,         ///< KIN_STEP_LT_STPTOL with the residual above fnorm_tol, after a
+                          ///< full Newton step with a current Jacobian/preconditioner: the
+                          ///< step is the error estimate, so the iterate is converged in the
+                          ///< step norm (scsteptol). converged() is true. A step shortened by
+                          ///< the line search, by max_newton_step, by constraints or by a
+                          ///< rejected residual evaluation is reported as `stalled`.
+  stalled,                ///< KIN_STEP_LT_STPTOL with residual above fnorm_tol (not a full step)
   nonfinite_residual,     ///< residual had NaN/Inf entries KINSOL could not step around
   preconditioner_failed,  ///< preconditioner setup failed (singular/ill-conditioned element block)
                           ///< or its solve produced NaN/Inf that a rebuild did not cure
@@ -295,7 +317,9 @@ struct SolveResult {
   index_t nonfinite_index = -1;
   SolveStats stats;
 
-  [[nodiscard]] bool converged() const noexcept { return status == SolveStatus::converged; }
+  [[nodiscard]] bool converged() const noexcept {
+    return status == SolveStatus::converged || status == SolveStatus::converged_step;
+  }
   /// Throws SolverError if !converged().
   void throw_if_failed() const;
 };

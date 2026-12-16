@@ -99,10 +99,17 @@ public:
   void scale(std::span<const real> row, std::span<const real> col);
   /// Max-abs of every row and every column (low-rank faces are expanded).
   void row_col_max(std::span<real> rowmax, std::span<real> colmax) const;
+  /// y <- |M| x, entrywise absolute values (low-rank faces are expanded). With x = U this is
+  /// T = |J| U of the D17 scaling (PLAN.md D17).
+  void abs_apply(std::span<const real> x, std::span<real> y) const;
   /// Dense row-major size() x size() copy (tests and studies; O(size()^2) memory).
   [[nodiscard]] std::vector<real> to_dense() const;
 
 private:
+  /// Calls f(row, col, value) for every stored entry (low-rank faces expanded).
+  template <class F>
+  void for_each_entry(F&& f) const;
+
   NetworkStructure s_;
   index_t n_ = 0, nb_ = 0;
   std::vector<BlockLine> pipes_;

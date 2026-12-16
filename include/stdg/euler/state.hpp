@@ -111,6 +111,27 @@ template <class T, Eos E>
   return absolute(w.u) + square_root(w.c2);
 }
 
+/// Magnitude U of the conservative unknowns for the solver scaling of PLAN.md D17 (ADR 0017):
+/// U = A rho (1, c, c^2) for (A rho, A rho u, A rho E), the magnitudes of the acoustic
+/// eigenvector, so that momentum has a nonzero scale at rest. Evaluated at the slab-start
+/// state; u_scale = 1/U (stdg/solver/scaling.hpp). Returns zeros for an inadmissible state
+/// (d17_scales then uses 1).
+template <Eos E>
+[[nodiscard]] vec3<real> magnitude(const E& eos, const vec3<real>& q, real area) {
+  const primitive<real> w = to_primitive(eos, q, area);
+  if (!w.valid()) return {0.0, 0.0, 0.0};
+  const real c = std::sqrt(w.c2);
+  const real m = std::abs(q[0]);
+  return {m, m * c, m * w.c2};
+}
+
+/// Declared operation count n of one pointwise residual entry (EOS evaluation, flux,
+/// path integral, Roe-type dissipation), for the rounding bound gamma_n of the D17 residual
+/// floor (stdg/solver/scaling.hpp). An a priori count, not a tolerance: the measured rounding
+/// error of the residual at an exact discrete root is 2e-17 to 5e-17 T, a margin of about 100
+/// below gamma_64 T (issue #76, section 4).
+inline constexpr long pointwise_operation_count = 64;
+
 /// Admissible state (to_primitive status not invalid).
 template <Eos E>
 [[nodiscard]] bool admissible(const E& eos, const vec3<real>& q, real area) {
