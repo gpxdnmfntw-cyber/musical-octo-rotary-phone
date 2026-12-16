@@ -1,7 +1,9 @@
 """T5 check: coercivity with temperature-dependent k -- the weight is the INTERPOLANT k_h, not the nodal values.
 Prop. 5.1 needs a_h = geo * k_h > 0 on the element; nodal positivity does not imply it (steep fronts, low N).
-Safeguard (mode damping, t5_model.damp_k): keeps the mean kc_0 >= k_nodal_min, scales the higher Chebyshev
-coefficients by the largest s in [0,1] with  kc_0 - s*sum|kc_j| >= kappa*k_nodal_min  (rigorous bound).
+Safeguard (t5_model.damp_k): if min k_h < kappa*k_nodal_min (kappa=1/2), the higher Chebyshev coefficients are
+scaled by the largest s in [0,1] such that the exact minimum of k_s on [-1,1] (cheb_minmax) is still >= kappa*k_nodal_min,
+found by bisection (min_x k_s is concave in s, so the admissible set is an interval). kc_0 is never changed.
+The earlier coefficient bound kc_0 - s*sum|kc_j| is NOT used (it was never positive in the probes).
 Probe: nodal k = 1+(ratio-1)/2 (1+tanh((xi-0.1)/w)) at CGL nodes (the steep-front probe of the review)."""
 import numpy as np, scipy.linalg as sl
 from t5_common import *

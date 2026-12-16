@@ -8,9 +8,11 @@
 
 #include "stdg/cheb/cheb.hpp"
 #include "stdg/geom/detail.hpp"
+#include "stdg/la/la.hpp"
 #include "test_util.hpp"
 
 using namespace stdg::geom::detail;
+using namespace stdg::la;
 using stdg::real;
 
 STDG_TEST(detail_cgl_and_transform_match_cheb_library) {

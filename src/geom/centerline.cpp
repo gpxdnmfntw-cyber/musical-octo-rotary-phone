@@ -8,6 +8,7 @@
 
 #include "stdg/geom/centerline.hpp"
 #include "stdg/geom/detail.hpp"
+#include "stdg/la/dense.hpp"
 
 namespace stdg::geom {
 
@@ -153,7 +154,7 @@ Trial fit_degree(const Problem& pr, std::size_t d) {
   t.degree = static_cast<int>(d);
   t.c.assign(3 * n, 0.0);
   if (crow.size() > n || arow.size() + crow.size() < n) return t;  // not admissible
-  detail::Dense A(arow.size(), n), C(crow.size(), n);
+  la::Dense A(arow.size(), n), C(crow.size(), n);
   for (std::size_t r = 0; r < arow.size(); ++r)
     for (std::size_t k = 0; k < n; ++k) A(r, k) = arow[r][k];
   for (std::size_t r = 0; r < crow.size(); ++r)
@@ -164,7 +165,7 @@ Trial fit_degree(const Problem& pr, std::size_t d) {
     for (std::size_t r = 0; r < arow.size(); ++r) b[q][r] = arhs[r][q];
     for (std::size_t r = 0; r < crow.size(); ++r) e[q][r] = crhs[r][q];
   }
-  const auto sol = detail::constrained_lsq(A, C, b, e);
+  const auto sol = la::constrained_lsq(A, C, b, e);
   if (sol.singular) return t;  // rank-deficient: rejected (max_res stays infinite)
   for (std::size_t q = 0; q < 3; ++q)
     std::copy(sol.c[q].begin(), sol.c[q].end(), t.c.begin() + static_cast<std::ptrdiff_t>(q * n));
@@ -404,19 +405,19 @@ Centerline CenterlineBuilder::build(std::span<const Vec3> points, const FitOptio
     if (w >= 2) {
       const real sc = std::max(-ts.front(), ts.back());
       const std::size_t deg = std::min<std::size_t>(3, ts.size() - 2);
-      detail::Dense A(ts.size(), deg + 1);
+      la::Dense A(ts.size(), deg + 1);
       for (std::size_t r = 0; r < ts.size(); ++r) {
         real pw = 1.0;
         for (std::size_t c = 0; c <= deg; ++c, pw *= ts[r] / sc) A(r, c) = pw;
       }
-      detail::Dense C(1, deg + 1);  // pass through the seam point exactly
+      la::Dense C(1, deg + 1);  // pass through the seam point exactly
       C(0, 0) = 1.0;
       std::vector<std::vector<real>> b(3, std::vector<real>(ts.size())), e(3, std::vector<real>(1));
       for (std::size_t q = 0; q < 3; ++q) {
         for (std::size_t r = 0; r < ts.size(); ++r) b[q][r] = ps[r][q];
         e[q][0] = P0[0][q];
       }
-      const auto sol = detail::constrained_lsq(A, C, b, e);
+      const auto sol = la::constrained_lsq(A, C, b, e);
       expects(!sol.singular, "closed loop: seam slope estimate is rank deficient");
       for (std::size_t q = 0; q < 3; ++q) d0[q] = sol.c[q][1] / sc;
     } else {
