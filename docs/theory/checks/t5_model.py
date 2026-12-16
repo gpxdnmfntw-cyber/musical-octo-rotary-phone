@@ -143,7 +143,7 @@ def slab_step(model, u, t0, dt, Nt):
 
 
 # ---------------- nonlinear (temperature-dependent k) spatial residual ----------------
-def spatial_residual(model, c, kfun, collocate=True):
+def spatial_residual(model, c, kfun, collocate=True, kc_list=None, gap_H=None):
     """K-part of the residual  R_a = sum_e int a(T) T_x T_a' dx - face terms + Robin  (without load).
     kfun: list (per layer) of callables k(T).  Faces: SIP with penalty from model.chain (built with k_ref),
     gap: H [u][v].  Symmetrization uses a evaluated from the trace of each side (consistent, nonsymmetric Jacobian)."""
@@ -159,7 +159,10 @@ def spatial_residual(model, c, kfun, collocate=True):
         x = 0.5 * (e["xa"] + e["xb"]) + h * xg
         V, D = cheb_vals(N, xg)
         kf = kfun[e["layer"]]
-        if collocate:
+        if kc_list is not None:
+            kc = kc_list[i]
+            kq = Cb.chebval(xg, kc)
+        elif collocate:
             xn = cgl(N)
             kc = Cb.chebfit(xn, kf(Cb.chebval(xn, ce)), N)
             kq = Cb.chebval(xg, kc)
@@ -175,7 +178,8 @@ def spatial_residual(model, c, kfun, collocate=True):
             xf = e["xb"] if side > 0 else e["xa"]
             T_f = v @ ce
             geo_f = 2 * xf if e["form"] == "s" else xf
-            tr[side] = (v, d / h, geo_f * kf(T_f), T_f, xf)
+            k_f = Cb.chebval(float(side), kc) if (kc_list is not None or collocate) else kf(T_f)
+            tr[side] = (v, d / h, geo_f * k_f, T_f, xf)
         traces.append(tr)
     for i, f in enumerate(ch.faces):
         sL = slice(ch.off[i], ch.off[i + 1])
@@ -184,8 +188,9 @@ def spatial_residual(model, c, kfun, collocate=True):
         vR, dR, aR, TR, _ = traces[i + 1][-1]
         jump = vL @ c[sL] - vR @ c[sR]
         if f["kind"] == "gap":
-            R[sL] += f["H"] * jump * vL
-            R[sR] -= f["H"] * jump * vR
+            Hv = gap_H[i] if gap_H is not None else (f["H"](vL @ c[sL], vR @ c[sR]) if callable(f["H"]) else f["H"])
+            R[sL] += Hv * jump * vL
+            R[sR] -= Hv * jump * vR
         else:
             PhiL = aL * (dL @ c[sL])
             PhiR = aR * (dR @ c[sR])
@@ -203,3 +208,38 @@ def spatial_residual(model, c, kfun, collocate=True):
     sl = slice(ch.off[-2], ch.off[-1])
     R[sl] += model.Rout * model.h_out * (model.gout[sl] @ c[sl]) * model.gout[sl]
     return R
+
+
+# ---------------- positivity safeguard for the interpolated conductivity (B3) ----------------
+def cheb_minmax(kc):
+    """Exact min/max of the polynomial sum_j kc_j T_j on [-1,1] (endpoints + real critical points)."""
+    pts = [-1.0, 1.0]
+    if len(kc) > 2:
+        r = Cb.chebroots(Cb.chebder(kc))
+        pts += [x.real for x in r if abs(x.imag) < 1e-10 and -1 <= x.real <= 1]
+    v = Cb.chebval(np.array(pts), kc)
+    return v.min(), v.max()
+
+
+def damp_k(kc, k_nodal_min, kappa=0.5):
+    """Positivity safeguard for the interpolated conductivity k_h = sum kc_j T_j.
+    1. If min k_h >= kappa*k_nodal_min  ->  keep k_h (s=1).
+    2. Else damp the higher modes, kc_s = [kc_0, s kc_1, ..., s kc_N], with the largest s (bisection, invariant:
+       lo admissible, hi not) such that min k_s >= kappa*k_nodal_min.  kc_0 is a positive-weight (Lobatto trapezoid)
+       average of the nodal values, so kc_0 >= k_nodal_min and s=0 is always admissible.
+    Returns (kc_s, s, k_lo, k_hi) with k_lo, k_hi the exact min / max of k_s on the element (used in mu)."""
+    lo_ok = kappa * k_nodal_min
+    m, M_ = cheb_minmax(kc)
+    if m >= lo_ok:
+        return kc.copy(), 1.0, m, M_
+    lo, hi = 0.0, 1.0
+    for _ in range(60):
+        mid = 0.5 * (lo + hi)
+        t = kc.copy(); t[1:] *= mid
+        if cheb_minmax(t)[0] >= lo_ok:
+            lo = mid
+        else:
+            hi = mid
+    out = kc.copy(); out[1:] *= lo
+    m, M_ = cheb_minmax(out)
+    return out, lo, m, M_

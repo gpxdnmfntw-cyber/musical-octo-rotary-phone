@@ -87,9 +87,9 @@ def main():
             errs[(coll, N)] = e
         print(("collocated" if coll else "exact-quad ") + " max error (K) vs N=2,3,4,6,8:",
               ["%.2e" % errs[(coll, N)] for N in (2, 3, 4, 6, 8)])
-    check("steady nonlinear multilayer (collocated k(T)): error < 1e-6 K at N=8", errs[(True, 8)] < 1e-6, "%.1e" % errs[(True, 8)])
+    check("steady nonlinear multilayer (collocated k(T)): error < 1e-10 K at N=8", errs[(True, 8)] < 1e-10, "%.1e" % errs[(True, 8)])
     check("steady nonlinear (collocated): monotone spectral decay N=2..6", errs[(True, 3)] < errs[(True, 2)] and errs[(True, 6)] < errs[(True, 4)] < errs[(True, 3)])
-    check("collocated and exact-quadrature variants agree to < 1e-5 K at N=8", abs(errs[(True, 8)] - errs[(False, 8)]) < 1e-5 or max(errs[(True, 8)], errs[(False, 8)]) < 1e-5)
+    check("collocated and exact-quadrature variants both below 1e-10 K at N=8", max(errs[(True, 8)], errs[(False, 8)]) < 1e-10)
     # h-refinement of clad with low order
     e_h = []
     for nel in (1, 2, 4):
@@ -102,7 +102,7 @@ def main():
     m, c, _ = solve(8, 8)
     Ts = Cb.chebval(1.0, c[m.chain.off[-2]:])
     bal = Rco * hc * (Ts - Tb)
-    check("discrete global energy balance Rco*hc*(Ts-Tb) = q Rf^2/2", abs(bal / (0.5 * q * Rf ** 2) - 1) < 1e-8, "%.1e" % abs(bal / (0.5 * q * Rf ** 2) - 1))
+    check("discrete global energy balance Rco*hc*(Ts-Tb) = q Rf^2/2", abs(bal / (0.5 * q * Rf ** 2) - 1) < 1e-13, "%.1e" % abs(bal / (0.5 * q * Rf ** 2) - 1))
     finish()
 
 

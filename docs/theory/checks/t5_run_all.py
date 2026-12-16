@@ -1,7 +1,7 @@
 """Run all T5 verification scripts; exit nonzero if any fails."""
 import subprocess, sys, os, time
 here = os.path.dirname(os.path.abspath(__file__))
-scripts = ["t5_lifting.py", "t5_axis.py", "t5_steady.py", "t5_transient.py", "t5_stability.py", "t5_coupling.py", "t5_source.py"]
+scripts = ["t5_lifting.py", "t5_axis.py", "t5_steady.py", "t5_transient.py", "t5_stability.py", "t5_coupling.py", "t5_source.py", "t5_kbound.py", "t5_jacobian.py"]
 bad = []
 for s in scripts:
     t = time.time()

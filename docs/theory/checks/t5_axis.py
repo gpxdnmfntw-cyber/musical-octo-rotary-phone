@@ -4,7 +4,8 @@ Compared on the Dirichlet eigenproblem  -(1/r)(r u')' = lam u, u(R)=0, lam_n=(j_
 (R=1) and on conditioning / stiffness scaling / lifting-operator growth.
 
   P-Gal : Galerkin, r-weighted, polynomials of degree N in r, natural regularity at r=0
-  P-col : pseudospectral collocation, CGL nodes in r, strong form, row at r=0: 2u''
+  P-col : pseudospectral collocation, CGL nodes in r, strong form u''+u'/r, pole condition u_r(0)=0 (generalized
+          eigenproblem; the variant with the row at r=0 replaced by 2u'' is reported separately: it has a spurious mode)
   E-Gal : Galerkin in s=r^2 (basis T_k(2s-1)=T_{2k}(r)), even polynomials of degree 2M in r
   E-col : collocation in s on CGL nodes, strong form 4(s u_s)_s, row at s=0: 4u_s
 """
@@ -42,19 +43,25 @@ def gal_eigs(kind, N):
     return w, np.linalg.cond(M), np.linalg.cond(Mc)
 
 
-def col_eigs(kind, N):
+def col_eigs(kind, N, variant="pole"):
     x, D = cheb_diff(N)
     t = 0.5 * (1 + x)  # t in [0,1], t[0]=1 (boundary), t[N]=0
     D1, D2 = 2 * D, 4 * D @ D
-    if kind == "P":  # -(u'' + u'/r)
+    if kind == "P":
         L = D2.copy()
         L[:-1] += np.diag(1 / t[:-1]) @ D1[:-1]
-        L[-1] = 2 * D2[-1]
-    else:  # s-variable, 4 (s u_s)_s = 4 (s u_ss + u_s)
+        if variant == "pole":  # u(1)=0 and u_r(0)=0 imposed as constraint rows (generalized eigenproblem)
+            A = -L.copy(); B = np.eye(N + 1)
+            A[0] = 0; A[0, 0] = 1; B[0] = 0
+            A[-1] = D1[-1]; B[-1] = 0
+            w = sl.eigvals(A, B)
+            w = w[np.isfinite(w)]
+            return np.sort_complex(w[np.abs(w) < 1e12])
+        L[-1] = 2 * D2[-1]  # row replacement 2u_rr (variant "row")
+    else:  # s-variable, 4 (s u_s)_s = 4 (s u_ss + u_s); at s=0 the equation itself is the pole condition
         L = 4 * (np.diag(t) @ D2 + D1)
     A = -L[1:, 1:]
-    w = np.sort(np.linalg.eigvals(A))
-    return w
+    return np.sort_complex(np.linalg.eigvals(A))
 
 
 def main():
@@ -64,7 +71,7 @@ def main():
     check("T_k(2x^2-1)=T_{2k}(x), k<=8 (even-parity basis == Chebyshev in s=r^2)", ok)
 
     print("\nrel. error of first 5 Dirichlet eigenvalues, vs degrees of freedom")
-    print("  dofs |   P-Gal      P-col      E-Gal      E-col")
+    print("  dofs |   P-Gal    P-col(pole)   E-Gal      E-col")
     res = {}
     for n in [6, 8, 10, 12, 14, 16]:
         # equal dof count n: P uses degree n+1 minus constraint -> n dofs; E uses degree n in s -> n dofs
@@ -129,9 +136,21 @@ def main():
     for kind in "PE":
         w = col_eigs(kind, 24)
         bad[kind] = (np.abs(w.imag).max(), w.real.min())
-    print("\ncollocation N=24: max|Im lam|, min Re lam  P:", bad["P"], " E:", bad["E"])
-    check("E-col eigenvalues real positive", bad["E"][0] < 1e-6 and bad["E"][1] > 0)
-    check("OBSERVATION: P-col (node at r=0, row 2u_rr) has unstable eigenvalue(s)", bad["P"][1] < 0, "min Re = %.3g" % bad["P"][1])
+    print("\ncollocation N=24: max|Im lam|, min Re lam  P(pole):", bad["P"], " E:", bad["E"])
+    check("E-col and P-col(pole condition) eigenvalues real positive at N=24", all(b[0] < 1e-6 and b[1] > 0 for b in bad.values()))
+    wrow = col_eigs("P", 24, "row")
+    print("variant P-col with row 2u_rr replacing the r=0 equation, N=24: min Re lam = %.3g (one spurious negative mode)" % wrow.real.min())
+    check("OBSERVATION: the 2u_rr row-replacement variant has a spurious negative eigenvalue (not representative of polar collocation)", wrow.real.min() < 0)
+    # fair comparison of the three accurate methods at equal accuracy: dofs for 1e-8
+    nP_col = None
+    for n in range(6, 40):
+        w = col_eigs("P", n)
+        w = np.sort(w.real)[:5]
+        if np.max(np.abs(w - j0[:5]) / j0[:5]) < 1e-8:
+            nP_col = n
+            break
+    print("dofs for 1e-8: P-Gal %s, P-col(pole) %s, E-Gal %s" % (dofs_tol["P"][0], nP_col, dofs_tol["E"][0]))
+    check("E-Gal dofs for 1e-8 <= P-Gal dofs (12 vs 15, i.e. 20%% fewer; E uses degree 2n in r)", dofs_tol["E"][0] < dofs_tol["P"][0])
     finish()
 
 

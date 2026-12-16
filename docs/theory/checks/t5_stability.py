@@ -30,8 +30,24 @@ def main():
             if w.min() > -1e-9 * w.max():
                 mn = sf
         thr[N] = mn
-    print("smallest tested sf keeping K PSD (sf=1 proved sufficient):", thr)
-    check("numerical PSD threshold sf_min < 1 for all N tested", all(v is not None and v <= 1.0 for v in thr.values()))
+    print("smallest tested sf keeping K PSD (grid 1,1/2,1/4,..; sf=1/2 proved sufficient with delta=1):", thr)
+    check("sf=1/2 (sigma=(mu_L+mu_R)/2, Prop. 5.1 with delta=1) gives PSD K for all N tested; sf=1/4 fails: threshold in (1/4,1/2]",
+          all(v == 0.5 for v in thr.values()))
+    # frozen-coefficient H-form: M_C^{-1} K Lambda is non-normal (observation, Prop. 6.1 does not cover it)
+    rng2 = np.random.default_rng(0)
+    worstre, maxim = 0.0, 0.0
+    for N in (4, 6, 8, 10):
+        for form in ("s", "r"):
+            M0, K0 = (elem_mats(N, 0., 1., lambda x: 0.5 + 0 * x, lambda x: 2 * x) if form == "s" else elem_mats(N, 0.5, 1., lambda x: x, lambda x: x))
+            Vn = Cb.chebvander(cgl(N), N)
+            for _ in range(300):
+                rcn = np.exp(rng2.uniform(0, np.log(rng2.choice([2, 5, 20, 100])), N + 1))
+                Lam = np.linalg.solve(Vn, (1 / rcn)[:, None] * Vn)
+                w_ = np.linalg.eigvals(np.linalg.solve(M0, K0 @ Lam))
+                worstre = min(worstre, w_.real.min() / np.abs(w_).max())
+                maxim = max(maxim, np.abs(w_.imag).max() / np.abs(w_).max())
+    print("frozen H-form M^-1 K Lambda (1200 random nodal rho c, contrast<=100): min Re/|lam|max = %.1e, max |Im|/|lam| = %.2f" % (worstre, maxim))
+    check("OBSERVATION: frozen H-form operator has complex eigenvalues (non-normal) but none with negative real part", maxim > 1e-3 and worstre > -1e-9)
 
     # (2) time-DG energy identity ---------------------------------------
     layers = [dict(r0=0.0, r1=0.5, nel=1, N=6, k=3.0, rhoc=2.0), dict(r0=0.52, r1=0.6, nel=1, N=5, k=17.0, rhoc=1.0)]
@@ -133,7 +149,7 @@ def main():
     EH = [ones @ MH @ solH.sol(t) for t in np.linspace(0, t_end, 9)]
     driftH = max(abs(np.array(EH) - EH[0])) / EH[0]
     print("total-enthalpy drift: T-form collocated %.2e ; H-form %.2e" % (driftT, driftH))
-    check("H-form conserves total enthalpy to 1e-9 (ODE tolerance)", driftH < 1e-9, "%.1e" % driftH)
+    check("H-form conserves total enthalpy to 1e-12 (ODE rtol 1e-11)", driftH < 1e-12, "%.1e" % driftH)
     check("T-form with collocated rho c(T) (aliasing): drift > 1e3 x H-form drift", driftT > 1e3 * driftH, "%.1e vs %.1e" % (driftT, driftH))
     # (4) entropy
     Sg = np.array([S_total(T_coeff(solH.sol(t)), True) for t in np.linspace(0, t_end, 40)])

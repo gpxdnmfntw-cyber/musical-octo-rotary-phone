@@ -121,7 +121,7 @@ class Chain:
             J[sL] = vL
             J[sR] = -vR
             if f["kind"] == "gap":
-                K += f["H"] * np.outer(J, J)
+                K += (f["H"](0.0, 0.0) if callable(f["H"]) else f["H"]) * np.outer(J, J)
             else:
                 Fl = np.zeros(n)  # flux functional {a u_x}
                 Fl[sL] += 0.5 * aL * dL / hL
