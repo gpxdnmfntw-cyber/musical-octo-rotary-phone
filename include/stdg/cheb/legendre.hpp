@@ -11,6 +11,18 @@
 //
 // Chebyshev -> Legendre: B = A^{-1}, obtained by back substitution of the upper
 // triangular A in long double and rounded once.
+//
+// Precision of the constexpr tables (here, lifting.hpp, matrix.hpp inverse_ld, and the
+// CGL node table in basis.hpp): they are computed in long double and rounded once to
+// double. The resulting "correctly rounded up to O(N) units of the extended format"
+// accuracy relies on long double being the x87 80-bit format (64-bit significand), as on
+// x86-64 Linux with GCC and Clang, the two supported toolchains. Where long double is the
+// 64-bit double (MSVC, AArch64 macOS) the tables are expected to stay accurate to O(N eps)
+// (a review simulation with -mlong-double-64 saw max |L_tau X - I| / (eps S) rise from 0.5
+// to 7.7 for N <= 12, inside the asserted 2(N+2)), but this is not verified on such
+// targets, and the test references in tests/cheb/cheb_test_util.hpp would then be no
+// more precise than the code under test. Where long double is binary128
+// (AArch64 Linux) the tables are at least as accurate.
 
 #include <array>
 #include <cstddef>
@@ -35,6 +47,7 @@ constexpr std::array<long double, N + 1> legendre_lambda() noexcept {
 /// Legendre -> Chebyshev matrix in long double (row-major, (N+1)^2).
 template <std::size_t N>
 constexpr std::array<long double, (N + 1) * (N + 1)> leg_to_cheb_ld() noexcept {
+  static_assert(N >= 1, "Chebyshev degree must be >= 1");
   const auto lam = legendre_lambda<N>();
   std::array<long double, (N + 1) * (N + 1)> A{};
   for (std::size_t j = 0; j <= N; ++j)
@@ -51,8 +64,9 @@ constexpr matrix<N + 1, N + 1> make_leg_to_cheb() noexcept {
   return R;
 }
 
+/// Chebyshev -> Legendre matrix B = A^{-1} in long double (row-major, (N+1)^2).
 template <std::size_t N>
-constexpr matrix<N + 1, N + 1> make_cheb_to_leg() noexcept {
+constexpr std::array<long double, (N + 1) * (N + 1)> cheb_to_leg_ld() noexcept {
   constexpr std::size_t n1 = N + 1;
   const auto A = leg_to_cheb_ld<N>();
   // Solve A X = I column by column; A is upper triangular with positive diagonal.
@@ -64,7 +78,13 @@ constexpr matrix<N + 1, N + 1> make_cheb_to_leg() noexcept {
       X[i * n1 + col] = s / A[i * n1 + i];
     }
   }
-  matrix<n1, n1> R{};
+  return X;
+}
+
+template <std::size_t N>
+constexpr matrix<N + 1, N + 1> make_cheb_to_leg() noexcept {
+  const auto X = cheb_to_leg_ld<N>();
+  matrix<N + 1, N + 1> R{};
   for (std::size_t i = 0; i < X.size(); ++i) R.a[i] = static_cast<real>(X[i]);
   return R;
 }
@@ -79,12 +99,14 @@ inline constexpr matrix<N + 1, N + 1> chebyshev_to_legendre_v = detail::make_che
 /// A with (Chebyshev coefficients) = A * (Legendre coefficients). Column j = P_j in T basis.
 template <std::size_t N>
 [[nodiscard]] constexpr const matrix<N + 1, N + 1>& legendre_to_chebyshev() noexcept {
+  static_assert(N >= 1, "Chebyshev degree must be >= 1");
   return legendre_to_chebyshev_v<N>;
 }
 
 /// B = A^{-1}: (Legendre coefficients) = B * (Chebyshev coefficients).
 template <std::size_t N>
 [[nodiscard]] constexpr const matrix<N + 1, N + 1>& chebyshev_to_legendre() noexcept {
+  static_assert(N >= 1, "Chebyshev degree must be >= 1");
   return chebyshev_to_legendre_v<N>;
 }
 
