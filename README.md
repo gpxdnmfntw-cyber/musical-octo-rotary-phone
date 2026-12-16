@@ -118,6 +118,7 @@ Some scripts import further packages (for example `iapws` in the T3 checks); ins
 - [docs/precond.md](docs/precond.md): network preconditioner (L1-E).
 - [docs/verification/L1.md](docs/verification/L1.md): L1 verification cases, norms and orders.
 - [docs/eos/benchmark-protocol.md](docs/eos/benchmark-protocol.md): EOS benchmark protocol.
+- [docs/eos/surrogate-verification.md](docs/eos/surrogate-verification.md): EOS surrogate verification suite (L2-V, `tests/eos_surrogate/`, `tools/eos_verify/`).
 - [data/decay_heat/README.md](data/decay_heat/README.md) and [tools/decay_heat/README.md](tools/decay_heat/README.md): decay-heat data and its generator.
 - [prototypes/python/RESULTS.md](prototypes/python/RESULTS.md): Python prototype results.
 
