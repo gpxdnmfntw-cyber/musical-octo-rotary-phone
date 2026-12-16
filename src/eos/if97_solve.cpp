@@ -13,8 +13,9 @@
 //      cf. Press et al., Numerical Recipes, 3rd ed., 2007, Sec. 9.4). The bracket
 //      shrinks monotonically, so the iteration always terminates; once in the basin
 //      of the simple root, convergence is quadratic.
-//   Stopping: |Newton/bisection step| <= 4 eps |x| (eps = machine epsilon), or an
-//   exact zero of the residual, or bracket width <= 4 eps |x|. At most 200 steps.
+//   Stopping: |Newton/bisection step| <= 4 eps |x| (eps = machine epsilon; 4 eps for
+//   the logarithmic unknown ln p), or an exact zero of the residual, or bracket width
+//   below the same tolerance. At most 200 steps.
 // The returned derivatives are those of the equation at the converged (p,T) or
 // (rho,T); the residual |v(p,T) rho - 1| is then at round-off level (tests check
 // <= 1e-14).
@@ -57,9 +58,11 @@ struct Root {
   int iterations = 0;
 };
 
-/// Safeguarded Newton on [a, b] with F(a) F(b) <= 0.
+/// Safeguarded Newton on [a, b] with F(a) F(b) <= 0. Step tolerance 4 eps |x|, or
+/// 4 eps if x is a logarithmic variable (relative precision of exp(x)).
 template <class Fn>
-Expected<Root, Error> refine(Fn&& fn, double a, double b, double Fa, double Fb) {
+Expected<Root, Error> refine(Fn&& fn, double a, double b, double Fa, double Fb,
+                             bool log_variable = false) {
   if (Fa == 0.0) return Root{a, 0};
   if (Fb == 0.0) return Root{b, 0};
   // Orient so that F(xl) < 0 < F(xh).
@@ -88,7 +91,8 @@ Expected<Root, Error> refine(Fn&& fn, double a, double b, double Fa, double Fb) 
       dx = 0.5 * (xh - xl);
       x = xl + dx;
     }
-    const double tol = 4.0 * eps * std::max(std::abs(x), std::numeric_limits<double>::min());
+    const double tol =
+        4.0 * eps * (log_variable ? 1.0 : std::max(std::abs(x), std::numeric_limits<double>::min()));
     if (std::abs(dx) <= tol || (hi - lo) <= tol) return Root{x, it};
   }
   return unexpected(Error::no_convergence);
@@ -247,7 +251,7 @@ Expected<std::pair<GibbsState, int>, Error> gibbs_p_from_rho(Equation eq, double
   const double zmax = logp ? std::log(1.0e10) : 1.0e10;
   auto br = bracket_from(fn, stable, z0, step, zmin, zmax);
   if (!br) return unexpected(br.error());
-  auto root = refine(fn, br->a, br->b, br->Fa, br->Fb);
+  auto root = refine(fn, br->a, br->b, br->Fa, br->Fb, logp);
   if (!root) return unexpected(root.error());
   return std::pair{gibbs(eq, to_p(root->x), T), br->evals + root->iterations};
 }
