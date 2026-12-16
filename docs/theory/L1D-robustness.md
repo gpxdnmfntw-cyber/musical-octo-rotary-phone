@@ -8,7 +8,8 @@ and it is the specification of `include/stdg/cheb/bounds.hpp`, `include/stdg/che
 `tests/dg/test_dg_subcell.cpp`, `tests/cheb/test_cheb_bounds.cpp`.
 
 Status of the base: the C++ fallback is built on L0-D (`ScalarSlab`, PR #31), which this branch contains by a
-merge; the Euler kernels of L1-A (PR #41) are not merged and are addressed by an interface sketch (§8).
+merge; the Euler kernels of L1-A (PR #41) were merged while this package was being written and are addressed
+by an interface sketch (§8), not yet by code.
 
 ## 0. Decision
 
@@ -411,7 +412,7 @@ template <RobustSystem P, std::size_t N> class SubcellSlab;   // SubcellScalarSl
 8. **Release** uses the two neighbours only, not the domain of dependence of the next slab.
 9. **Cost of re-solves:** each added flag set costs a full slab solve; a warm start from the rejected
    candidate (projected into the new encoding) is not used yet.
-10. **`detail::Dual`** duplicates `euler::dual<n>` of L1-A (unmerged); unify in `stdg::core` or `stdg::cheb`.
+10. **`detail::Dual`** duplicates `euler::dual<n>` of L1-A; unify when the system version is written.
 
 ## 10. Check scripts (`docs/theory/checks/`, `OMP_NUM_THREADS=1`)
 
