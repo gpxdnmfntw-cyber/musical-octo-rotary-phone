@@ -1,7 +1,10 @@
 // Tests for the dense LU with partial pivoting and the block-Jacobi storage.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <limits>
 #include <vector>
 
 #include "stdg/solver/block_jacobi.hpp"
@@ -148,6 +151,141 @@ STDG_TEST(block_jacobi_reports_singular_block) {
   STDG_CHECK(!P.factorize());
   STDG_CHECK(P.failed_block() == 1);
   STDG_CHECK(!P.factorized());
+}
+
+// --- conditioning safeguards (issue #28, item 3) ---
+
+STDG_TEST(checked_factor_flags_nan_in_upper_triangle) {
+  // NaN in the strictly upper triangle with an otherwise diagonal matrix: no
+  // pivot ever sees it (all multipliers are zero), so lu_factor reports success.
+  const index_t n = 3;
+  std::vector<real> a = {1, std::numeric_limits<real>::quiet_NaN(), 0, 0, 2, 0, 0, 0, 3};
+  std::vector<index_t> piv(3);
+  auto a2 = a;
+  STDG_CHECK(sv::lu_factor(a2, n, piv) == 0);  // the gap this safeguard closes
+  const auto rep = sv::lu_factor_checked(a, n, piv);
+  STDG_CHECK(rep.info == 0);
+  STDG_CHECK(!rep.finite);
+  STDG_CHECK(!rep.ok());
+  STDG_CHECK(std::isinf(rep.pivot_ratio()) || !rep.finite);
+}
+
+STDG_TEST(checked_factor_pivot_ratio_and_norm) {
+  const index_t n = 3;
+  std::vector<real> a = {4, 0, 0, 0, 2, 0, 0, 0, 1e-300};
+  std::vector<index_t> piv(3);
+  const auto rep = sv::lu_factor_checked(a, n, piv);
+  STDG_CHECK(rep.info == 0 && rep.finite);  // lu_factor accepts a 1e-300 pivot
+  STDG_CHECK_CLOSE(rep.norm1, 4.0, 0.0);
+  STDG_CHECK_CLOSE(rep.pivot_max, 4.0, 0.0);
+  STDG_CHECK(rep.pivot_min == 1e-300);
+  STDG_CHECK(rep.pivot_ratio() > 1e15);
+  std::vector<real> id = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+  const auto r2 = sv::lu_factor_checked(id, n, piv);
+  STDG_CHECK_CLOSE(r2.pivot_ratio(), 1.0, 0.0);
+  std::vector<real> sing = {1, 2, 2, 4};
+  std::vector<index_t> p2(2);
+  STDG_CHECK(std::isinf(sv::lu_factor_checked(sing, 2, p2).pivot_ratio()));
+}
+
+STDG_TEST(transpose_solve_and_condition_estimate) {
+  Lcg g{7};
+  for (const index_t n : {1, 2, 5, 20, 60}) {
+    auto a = random_matrix(n, g);
+    for (index_t i = 0; i < n; ++i) a[static_cast<std::size_t>(i * n + i)] += 2.0;
+    // A^T x = b via the transposed factors.
+    std::vector<real> at(a.size());
+    for (index_t i = 0; i < n; ++i)
+      for (index_t j = 0; j < n; ++j) at[static_cast<std::size_t>(j * n + i)] = a[static_cast<std::size_t>(i * n + j)];
+    std::vector<real> x(static_cast<std::size_t>(n));
+    for (auto& v : x) v = g.next();
+    auto b = matvec(at, n, x);
+    auto lu = a;
+    std::vector<index_t> piv(static_cast<std::size_t>(n));
+    const auto rep = sv::lu_factor_checked(lu, n, piv);
+    STDG_CHECK(rep.ok());
+    sv::lu_solve_transpose(lu, n, piv, b);
+    STDG_CHECK(max_abs_diff(b, x) < 1e-9);
+    // Exact ||A^{-1}||_1 by explicit inversion; the estimate is a lower bound
+    // that must be close.
+    real inv_norm = 0;
+    for (index_t j = 0; j < n; ++j) {
+      std::vector<real> e(static_cast<std::size_t>(n), 0.0);
+      e[static_cast<std::size_t>(j)] = 1;
+      sv::lu_solve(lu, n, piv, e);
+      real s = 0;
+      for (const real v : e) s += std::abs(v);
+      inv_norm = std::max(inv_norm, s);
+    }
+    const real exact = 1.0 / (rep.norm1 * inv_norm);
+    const real est = sv::lu_rcond_estimate(lu, n, piv, rep.norm1);
+    std::printf("    n=%ld rcond exact %.4e estimate %.4e\n", static_cast<long>(n), exact, est);
+    STDG_CHECK(est >= exact * (1 - 1e-12));  // ||A^-1|| estimate is a lower bound
+    STDG_CHECK(est <= 10.0 * exact);
+  }
+}
+
+STDG_TEST(condition_estimate_hilbert) {
+  // Hilbert matrix: cond_1(H_8) = 3.387e10 (known), the estimate must find it
+  // to within a small factor.
+  const index_t n = 8;
+  std::vector<real> h(static_cast<std::size_t>(n * n));
+  for (index_t i = 0; i < n; ++i)
+    for (index_t j = 0; j < n; ++j) h[static_cast<std::size_t>(i * n + j)] = 1.0 / static_cast<real>(i + j + 1);
+  std::vector<index_t> piv(static_cast<std::size_t>(n));
+  const auto rep = sv::lu_factor_checked(h, n, piv);
+  const real cond = 1.0 / sv::lu_rcond_estimate(h, n, piv, rep.norm1);
+  std::printf("    cond_1(H_8) estimate %.4e (reference 3.387e10)\n", cond);
+  STDG_CHECK(cond > 3.387e10 / 3 && cond < 3.387e10 * 1.01);
+  // Singular factors give rcond = 0.
+  std::vector<real> z = {0, 0, 0, 0};
+  std::vector<index_t> p2(2);
+  const auto rz = sv::lu_factor_checked(z, 2, p2);
+  STDG_CHECK(sv::lu_rcond_estimate(z, 2, p2, rz.norm1) == 0.0);
+}
+
+STDG_TEST(block_jacobi_conditioning_reports) {
+  const real nan_v = std::numeric_limits<real>::quiet_NaN();
+  sv::BlockJacobi P(std::vector<index_t>{2, 2, 2, 2});
+  P.set_zero();
+  auto set = [&](index_t e, real a, real b, real c, real d) {
+    auto B = P.block(e);
+    B[0] = a; B[1] = b; B[2] = c; B[3] = d;
+  };
+  set(0, 2, 0, 0, 3);          // healthy
+  set(1, 1, 0, 0, 1e-300);     // tiny pivot: passes lu_factor, rejected by the ratio test
+  set(2, 1, nan_v, 0, 1);      // NaN in the strictly upper triangle
+  set(3, 1, 1, 1, 1);          // exactly singular
+  STDG_CHECK(!P.factorize());
+  STDG_CHECK(P.failed_block() == 1);
+  const auto rep = P.reports();
+  STDG_CHECK(rep.size() == 4);
+  STDG_CHECK(rep[0].health == sv::BlockHealth::ok);
+  STDG_CHECK(rep[1].health == sv::BlockHealth::ill_conditioned);
+  STDG_CHECK(rep[2].health == sv::BlockHealth::nonfinite);
+  STDG_CHECK(rep[3].health == sv::BlockHealth::singular);
+  STDG_CHECK_CLOSE(rep[0].pivot_ratio, 1.5, 1e-14);
+  // Disabling the ratio test accepts the tiny pivot (block 1) again.
+  sv::BlockLuOptions off;
+  off.max_pivot_ratio = 0;
+  set(0, 2, 0, 0, 3); set(1, 1, 0, 0, 1e-300); set(2, 1, 0, 0, 1); set(3, 2, 1, 1, 2);
+  STDG_CHECK(P.factorize(off));
+  // ... but the solve then overflows, which solve_checked reports.
+  std::vector<real> v(8, 1e10);
+  STDG_CHECK(!P.solve_checked(v));
+  // rcond diagnostics and rcond-based rejection.
+  sv::BlockLuOptions est;
+  est.estimate_condition = true;
+  est.min_rcond = 1e-3;
+  set(0, 2, 0, 0, 3); set(1, 1, 0, 0, 1e-2); set(2, 1, 0, 0, 1); set(3, 2, 1, 1, 2);
+  STDG_CHECK(P.factorize(est));  // all rcond >= 1e-2
+  STDG_CHECK_CLOSE(P.min_rcond(), 1e-2, 1e-12);
+  est.min_rcond = 0.5;  // rejects everything but the well conditioned block 0 (rcond 2/3)
+  set(0, 2, 0, 0, 3); set(1, 1, 0, 0, 1e-2); set(2, 1, 0, 0, 1); set(3, 2, 1, 1, 2);
+  STDG_CHECK(!P.factorize(est));
+  STDG_CHECK(P.failed_block() == 1);
+  STDG_CHECK_CLOSE(P.reports()[0].rcond, 2.0 / 3.0, 1e-12);
+  STDG_CHECK(P.reports()[1].health == sv::BlockHealth::ill_conditioned);
 }
 
 int main() { return stdg::test::run_all(); }
