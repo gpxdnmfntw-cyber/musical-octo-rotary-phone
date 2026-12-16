@@ -30,6 +30,9 @@ ALLOW = [
      "Names the unweighted L2 projection / Legendre test space provided by stdg::cheb (projection.hpp, lifting.hpp); data stays Chebyshev."),
     ("*", re.compile(r"vandermonde.*\bT_[a-z0-9]", re.IGNORECASE),
      "Chebyshev Vandermonde (CGL values of T_n), not a monomial Vandermonde."),
+    ("*/kinetics/*", re.compile(r"bernstein", re.IGNORECASE),
+     "Bernstein coefficients as an a-posteriori positivity enclosure of a Chebyshev series "
+     "(T4 5.6, report only); the unknowns stay Chebyshev."),
 ]
 
 

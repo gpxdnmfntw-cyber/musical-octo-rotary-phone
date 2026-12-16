@@ -6,6 +6,7 @@ stdg_add_test(test_kinetics_jacobian SOURCES test_kinetics_jacobian.cpp LIBS std
 target_compile_definitions(test_kinetics_jacobian PRIVATE ${_kin_defs})
 if(TARGET stdg::solver)
   stdg_add_test(test_kinetics_pke SOURCES test_kinetics_pke.cpp LIBS stdg::kinetics stdg::solver LABELS kinetics)
+  target_compile_definitions(test_kinetics_pke PRIVATE ${_kin_defs})
   stdg_add_test(test_kinetics_poisons_dh SOURCES test_kinetics_poisons_dh.cpp LIBS stdg::kinetics stdg::solver
                 LABELS kinetics)
   target_compile_definitions(test_kinetics_poisons_dh PRIVATE ${_kin_defs})

@@ -26,6 +26,8 @@ public:
   }
   [[nodiscard]] index_t size() const override { return static_cast<index_t>(n1); }
   [[nodiscard]] std::vector<real> magnitudes() const override { return std::vector<real>(n1, a_ / b_); }
+  /// One row: K x, M x and M (p_fis + p_dh) over N+1 coefficients, plus the source terms.
+  [[nodiscard]] std::size_t operation_count() const override { return 2 * (4 * n1 + 4); }
   void set_slab(real t0, real h) override {
     t0_ = t0;
     h_ = h;

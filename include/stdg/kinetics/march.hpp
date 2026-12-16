@@ -9,14 +9,19 @@
 //     It is refreshed whenever that iterate changes, so each Krylov solve gives the exact Newton
 //     step. Standalone, it is the structured block solve of KineticsSlab::Factorization; coupled,
 //     it is a dense LU of the bordered Jacobian;
-//   - the unknown scaling and the residual scaling, both defined by the discretisation.
-//     u_scale is 1/magnitude (KineticsSlab::unknown_magnitudes): per variable the largest of
-//     |y^-|, its equilibrium at the slab's amplitude scale, and eps times its equilibrium at
-//     n = 1. The default KINSOL tolerance then acts relative to each variable's own size, so
-//     decay-heat tails and subcritical amplitudes far below full power stay resolved.
-//     f_scale is 1/(absolute row sum of the Jacobian with columns scaled by the magnitudes),
-//     evaluated at the initial guess. The scaled residual is then the residual relative to the
-//     size of its row, measured in units of the unknowns.
+//   - the unknown and residual scalings of D17 (ADR 0017), recomputed for every slab at the
+//     canonical predictor u0 (slab-start state held constant in time):
+//       u_scale = 1/U, U from KineticsSlab::unknown_magnitudes (per variable the largest of
+//         |y^-|, its equilibrium at the slab's amplitude scale, and eps times its equilibrium
+//         at n = 1) and Coupling::magnitudes;
+//       f_scale = 1/S per field (a variable's N+1 Galerkin rows), S = max(B, 100 gamma_n T / u^(1/3)),
+//         B = max |R(u0)| over the field's rows, T = max over the rows of (|J(u0)| U),
+//         gamma_n = n u/(1 - n u) with n the declared operation count of a residual row and
+//         u = SUNDIALS' unit round-off (DBL_EPSILON, the u in KINSOL's fnormtol = u^(1/3)),
+//         100 = 1/0.01, KINSOL's initial-guess factor.
+//     A transient slab is solved to u^(1/3) of its predictor residual; a slab at an exact steady
+//     state is accepted at iteration 0. The preconditioner LUs equilibrate internally with
+//     (T, U): they factor diag(1/T) J diag(U).
 // No tolerance or acceptance threshold is chosen here.
 //
 // Step guard (T4 5.3). Before each requested slab the largest real growth rate omega of the
@@ -53,8 +58,11 @@ class Coupling {
 public:
   virtual ~Coupling() = default;
   [[nodiscard]] virtual index_t size() const = 0;
-  /// Magnitudes of the unknowns (for KINSOL scaling).
+  /// Magnitudes U of the unknowns from the slab-start state (D17 u_scale = 1/U).
   [[nodiscard]] virtual std::vector<real> magnitudes() const = 0;
+  /// Declared floating-point operation count n of one residual row (D17 round-off bound
+  /// gamma_n). X is laid out as fields of N+1 Chebyshev coefficients.
+  [[nodiscard]] virtual std::size_t operation_count() const = 0;
   virtual void set_slab(real t0, real h) = 0;
   virtual void initial_guess(std::span<real> X) const = 0;
   /// Called with the converged slab solution before the march moves on.
@@ -247,7 +255,12 @@ private:
     p.prec_solve = [this](std::span<const real> u, std::span<const real>, std::span<real> v) {
       if (!ensure_jacobian(u)) return solver::CallbackStatus::unrecoverable;
       if (cpl_) {
+        const bool eq = !eq_r_.empty();
+        if (eq)
+          for (std::size_t i = 0; i < v.size(); ++i) v[i] *= eq_r_[i];
         solver::lu_solve(dense_lu_, static_cast<index_t>(nx_ + nk_), dense_piv_, v);
+        if (eq)
+          for (std::size_t i = 0; i < v.size(); ++i) v[i] *= eq_c_[i];
       } else {
         facj_.solve_in_place(v);
       }
@@ -345,6 +358,11 @@ private:
     if (cpl_) {
       assemble_dense(u, jv_dense_);
       dense_lu_ = jv_dense_;
+      if (!eq_r_.empty()) {
+        const std::size_t n = nx_ + nk_;
+        for (std::size_t r = 0; r < n; ++r)
+          for (std::size_t c = 0; c < n; ++c) dense_lu_[r * n + c] *= eq_r_[r] * eq_c_[c];
+      }
       dense_piv_.assign(nx_ + nk_, 0);
       jac_info_ = solver::lu_factor(dense_lu_, static_cast<index_t>(nx_ + nk_), dense_piv_);
     } else {
@@ -355,30 +373,62 @@ private:
   }
 
   void scaling(std::span<const real> u0, std::span<real> us, std::span<real> fs) {
-    std::vector<real> mag(nx_ + nk_);
+    const std::size_t n = nx_ + nk_;
+    std::vector<real> mag(n);
     if (cpl_) {
       const auto mx = cpl_->magnitudes();
       std::copy(mx.begin(), mx.end(), mag.begin());
     }
     const auto mk = slab_.unknown_magnitudes();
     std::copy(mk.begin(), mk.end(), mag.begin() + static_cast<std::ptrdiff_t>(nx_));
-    for (std::size_t i = 0; i < mag.size(); ++i) us[i] = 1.0 / mag[i];
-    std::vector<real> rs(nx_ + nk_);
+    for (std::size_t i = 0; i < n; ++i) us[i] = 1.0 / mag[i];
+    // T = |J(u0)| U per row (Jacobian assembled without equilibration)
+    eq_r_.clear();
+    eq_c_.clear();
+    facj_.set_equilibration({}, {});
+    std::vector<real> T(n);
     if (cpl_) {
       std::vector<real> J;
       assemble_dense(u0, J);
-      const std::size_t n = nx_ + nk_;
       for (std::size_t i = 0; i < n; ++i) {
         real s = 0;
         for (std::size_t j = 0; j < n; ++j) s += std::abs(J[i * n + j]) * mag[j];
-        rs[i] = s;
+        T[i] = s;
       }
     } else {
       jac_ok_ = false;
       (void)ensure_jacobian(u0);  // a singular block shows up in prec_setup
-      facj_.scaled_row_norms(mag, rs);
+      facj_.scaled_row_norms(mag, T);
     }
-    for (std::size_t i = 0; i < rs.size(); ++i) fs[i] = rs[i] > 0 ? 1.0 / rs[i] : 1.0;
+    // B = |R(u0)| per row, u0 being the canonical predictor
+    std::vector<real> B(n);
+    eval_residual(u0, B);
+    constexpr real ur = std::numeric_limits<real>::epsilon();  // SUN_UNIT_ROUNDOFF
+    const real cbrt_u = std::cbrt(ur);
+    auto field = [&](std::size_t r0, std::size_t len, std::size_t ops) {
+      const real nu = static_cast<real>(ops) * ur;
+      const real gamma = nu / (1 - nu);
+      real b = 0, t = 0;
+      for (std::size_t i = r0; i < r0 + len; ++i) {
+        b = std::max(b, std::abs(B[i]));
+        t = std::max(t, T[i]);
+      }
+      const real S = std::max(b, 100 * gamma * t / cbrt_u);
+      for (std::size_t i = r0; i < r0 + len; ++i) fs[i] = (S > 0 && std::isfinite(S)) ? 1.0 / S : 1.0;
+    };
+    if (cpl_) {
+      const std::size_t len = nx_ % n1 == 0 ? n1 : 1;
+      for (std::size_t r = 0; r < nx_; r += len) field(r, len, cpl_->operation_count());
+    }
+    const std::size_t ops = slab_.residual_operation_count();
+    for (std::size_t r = nx_; r < n; r += n1) field(r, n1, ops);
+    // the preconditioner equilibrates internally with (T, U) for the rest of the slab
+    eq_r_.resize(n);
+    eq_c_ = mag;
+    for (std::size_t i = 0; i < n; ++i) eq_r_[i] = T[i] > 0 && std::isfinite(T[i]) ? 1.0 / T[i] : 1.0;
+    if (!cpl_)
+      facj_.set_equilibration(std::span<const real>(eq_r_).subspan(nx_), std::span<const real>(eq_c_).subspan(nx_));
+    jac_ok_ = false;
   }
 
   solver::Context* ctx_;
@@ -391,7 +441,7 @@ private:
   index_t jac_info_ = 0;
   std::size_t nk_ = 0, nx_ = 0, nz_ = 0;
   std::unique_ptr<solver::KinsolSolver> kin_;
-  std::vector<real> dense_lu_, jv_dense_;
+  std::vector<real> dense_lu_, jv_dense_, eq_r_, eq_c_;
   std::vector<index_t> dense_piv_;
   std::vector<real> y_;
   real t_ = 0;

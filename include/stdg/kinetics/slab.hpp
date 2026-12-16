@@ -279,12 +279,23 @@ public:
   public:
     explicit Factorization(const KineticsSlab& s) : s_(&s) {}
 
+    /// Internal equilibration (D17): the LUs factor diag(row) J diag(col) and the solve maps
+    /// back, so the pivots and the solve error are measured in the solver's scaled units.
+    /// Empty spans: none. Takes effect at the next assemble().
+    void set_equilibration(std::span<const real> row, std::span<const real> col) {
+      er_.assign(row.begin(), row.end());
+      ec_.assign(col.begin(), col.end());
+    }
+
     void assemble(std::span<const real> Y, std::span<const real> z) {
       const KineticsSlab& s = *s_;
       nc_ = static_cast<std::size_t>(s.lay_.core()) * n1;
       core_.assign(nc_ * nc_, 0.0);
       s.core_jacobian(Y, z, core_);
       core_lu_ = core_;
+      if (!er_.empty())
+        for (std::size_t r = 0; r < nc_; ++r)
+          for (std::size_t c = 0; c < nc_; ++c) core_lu_[r * nc_ + c] *= er_[r] * ec_[c];
       piv_.assign(nc_, 0);
       info_ = solver::lu_factor(core_lu_, static_cast<index_t>(nc_), piv_);
       blocks_.clear();
@@ -296,6 +307,9 @@ public:
         b.a_n = a_n;
         b.a.assign(blk, blk + bsz * bsz);
         b.lu = b.a;
+        if (!er_.empty())
+          for (std::size_t r = 0; r < bsz; ++r)
+            for (std::size_t c = 0; c < bsz; ++c) b.lu[r * bsz + c] *= er_[row0 + r] * ec_[row0 + c];
         b.piv.assign(bsz, 0);
         const index_t inf = solver::lu_factor(b.lu, static_cast<index_t>(bsz), b.piv);
         if (inf != 0 && info_ == 0) info_ = static_cast<index_t>(row0) + inf;
@@ -307,7 +321,12 @@ public:
 
     /// v <- J^{-1} v (exact block forward substitution).
     void solve_in_place(std::span<real> v) const {
+      const bool eq = !er_.empty();
+      if (eq)
+        for (std::size_t r = 0; r < nc_; ++r) v[r] *= er_[r];
       solver::lu_solve(core_lu_, static_cast<index_t>(nc_), piv_, v.subspan(0, nc_));
+      if (eq)
+        for (std::size_t r = 0; r < nc_; ++r) v[r] *= ec_[r];
       const real hh = 0.5 * s_->h_;
       for (const Block& b : blocks_) {
         auto x = v.subspan(b.row0, b.size);
@@ -316,7 +335,11 @@ public:
           for (std::size_t k = 0; k < n1; ++k) s += s_->ops().m(i, k) * v[k];
           x[i] += hh * b.a_n * s;
         }
+        if (eq)
+          for (std::size_t i = 0; i < b.size; ++i) x[i] *= er_[b.row0 + i];
         solver::lu_solve(b.lu, static_cast<index_t>(b.size), b.piv, x);
+        if (eq)
+          for (std::size_t i = 0; i < b.size; ++i) x[i] *= ec_[b.row0 + i];
       }
     }
     /// out <- J v.
@@ -369,8 +392,14 @@ public:
     std::vector<real> core_, core_lu_;
     std::vector<index_t> piv_;
     std::vector<Block> blocks_;
+    std::vector<real> er_, ec_;
     index_t info_ = 0;
   };
+
+  /// Declared operation count of one residual row (D17): K u over N+1 coefficients, the upwind
+  /// term, and at most every variable's padded-node products (2N+1 nodes, N+1 coefficients),
+  /// each a multiply and an add.
+  [[nodiscard]] std::size_t residual_operation_count() const noexcept { return 2 * (n1 + 2 + m_ * n1 * np); }
 
   /// Unknown magnitude per entry. For each variable the largest of
   ///   - |y^-|, its upwind value (the slab's own size: quantities that decay over many decades

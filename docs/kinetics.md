@@ -79,32 +79,46 @@ observables.
 - `lumped_fuel.hpp`: `LumpedFuel<N>`, with θ' = a(P/P0 − 1) − bθ. It is a toy coupling for
   verification only, not a plant model.
 
-## Solver (D16)
+## Solver (D16, D17)
 
-KINSOL uses its default tolerances; no tolerance is set anywhere in this block. The block
-supplies four things:
+KINSOL uses its default tolerances; no tolerance is set anywhere in this block (D16). The block
+supplies:
 
 - **Jv:** the exact Jacobian-vector product.
 - **Preconditioner:** an exact right preconditioner, refreshed whenever the iterate changes,
   so every Krylov solve gives the exact Newton step.
   - Standalone, it is the structured block solve.
   - Coupled, it is a dense LU of the bordered Jacobian.
-- **u_scale:** 1/magnitude per variable. The magnitude is the largest of three values:
-  - |y⁻|, the upwind value;
-  - the variable's equilibrium at the slab's amplitude scale (|n⁻|, or max |n| when n is
-    prescribed);
-  - ε times its equilibrium at n = 1.
+  - Both LUs equilibrate internally with (T, U) (D17), i.e. they factor diag(1/T) J diag(U).
+- **Scaling (D17, ADR 0017)**, recomputed for every slab at the canonical predictor u0 (the
+  slab-start state held constant in time, which is also the initial guess):
+  - `u_scale = 1/U`. U is per variable the largest of
+    - |y⁻|, the variable's own slab-start magnitude;
+    - its equilibrium at the slab's amplitude scale (|n⁻|, or max |n| over the padded nodes
+      when n is prescribed);
+    - ε times its equilibrium at n = 1.
 
-  This makes the default stopping test relative to each variable's own size. Decay-heat tails
-  9 decades below full power and n after a scram (around 1e-108) stay resolved. With a fixed
-  equilibrium scaling, KINSOL accepted the unchanged initial guess for decayed groups.
-- **f_scale:** 1/(absolute row sum of J·magnitudes).
+    For the coupled side, U comes from `Coupling::magnitudes`.
+  - `f_scale = 1/S` per field (one variable's N+1 Galerkin rows):
+    S = max(B, 100 γ_n T / u^(1/3)).
+    - B = max |R(u0)| over the field's rows.
+    - T = max over the rows of |J(u0)|·U.
+    - γ_n = n u/(1 − n u). n is the declared operation count of a residual row
+      (`KineticsSlab::residual_operation_count`, `Coupling::operation_count`), and u is
+      SUNDIALS' unit round-off (DBL_EPSILON, the u of fnormtol = u^(1/3)).
+    - 100 = 1/0.01 is KINSOL's initial-guess factor.
 
-**Consequence of D16.** In nonlinear (coupled) slabs, the Newton iterate is accepted at the
-default `fnormtol = uround^(1/3)`. In the Doppler test this adds a solution error of about
-1e-5 relative after 64 slabs. It is visible only once the discretisation error has dropped
-below that level (`doppler_feedback_bordered_order` prints both). Linear problems are solved
-exactly in one Newton step.
+**Consequences:**
+
+- A transient slab is solved to u^(1/3) of its predictor residual. In the Doppler test the
+  KINSOL solution equals the discrete DG solution to plotting accuracy at every level;
+  before D17 a solver floor of about 1e-5 showed after 64 slabs.
+- A slab at an exact steady state (full model, critical ρ_ext) is accepted at iteration 0
+  (`d17_steady_slab_accepted_at_initial_guess`).
+- Decay-heat tails 9 decades below full power and n after a scram (around 1e-108) stay
+  resolved.
+- The equilibration is needed when n is prescribed as zero. Without it, the core LU's round-off
+  in n exceeded the tight n-row scale and the line search stalled.
 
 **Not implemented:**
 
@@ -144,10 +158,11 @@ The driver starts from the steady state at n = 1 and prints the slab-end values 
 | Prompt-jump limit: error O(Λ) | 4.65e-4, 4.67e-5, 4.68e-6 |
 | Xe-135 after shutdown (n = 0) against the closed form: slab-end order | 2.95 (N=1), 4.9 (N=2) |
 | Xe peak: t* = 9.30 h for φ = 5e13 with ENDF constants (high-flux limit 11.13 h); DG N = 2 peak at 9.27 h. DOE-HDBK-1019/2-93 gives about 10 h after shutdown from full power. | pass |
-| Scram −10β with poisons, 40 h, against Gauss IRK | χ 4.8e-10, σ 5.7e-12 |
+| Scram −10β with poisons, 40 h, against Gauss IRK | χ 1.2e-10, σ 1.9e-12 |
 | Decay heat after a 1 ms burst against the ENDF/B-VIII.0 summation table, 100 s to 8.6e8 s (24 points) | worst error 0.90 × the fit allowance |
 | Decay heat after 1e5 s irradiation (Pu-239) against the closed form | order 2.9 (N=1), 4.9 (N=2) |
-| Doppler √(1+θ) feedback through the border, against Gauss IRK: bordered Jacobian against central differences 1e-10; discrete-solution order | 2.89, 2.96 (N=1); 4.88, 4.89 (N=2) |
+| Doppler √(1+θ) feedback through the border, against Gauss IRK: bordered Jacobian against central differences 1e-10; discrete-solution order (KINSOL solution identical) | 2.89, 2.96 (N=1); 4.88, 4.89 (N=2) |
+| D17: steady slab accepted at iteration 0; slab with δρ = 1e-6 iterated | 0 / 5 Newton iterations over 5 slabs |
 
 **Erratum for T4 §5.3.** z*_5 = 5.0234, not 5.03 (z*_3 = 3.2415 rounds to 3.24). An independent
 NumPy DG check in the monomial basis confirms 3.241533 and 5.023405.

@@ -2,8 +2,10 @@
 // independent references, slab-end order 2N+1, prompt jump, positivity, step guard
 // (T4 sections 5.2-5.6, 7). WP L2b-PK (#57).
 #include <cstdio>
+#include <string>
 
 #include "pke_common.hpp"
+#include "stdg/kinetics/poison_data.hpp"
 #include "test_util.hpp"
 
 using namespace pke;
@@ -203,6 +205,36 @@ STDG_TEST(prompt_jump_limit) {
   STDG_CHECK(d[1] < d[0] / 5 && d[2] < d[1] / 5);
   // quasi-static level: n ~ beta/(beta - rho) = 2 right after the jump (slow growth on top)
   STDG_CHECK(ya[0] > 2.0 && ya[0] < 2.1);
+}
+
+// D17 scaling with default KINSOL tolerances (WB-1 analogue): a slab at an exact steady state
+// (full model: poisons and decay heat at equilibrium, critical rho_ext) is accepted at
+// iteration 0, while a slab with a small reactivity step (1e-6) is iterated.
+STDG_TEST(d17_steady_slab_accepted_at_initial_guess) {
+  const DecayHeatData d = load_decay_heat(std::string(STDG_SOURCE_DIR) + "/data/decay_heat/endfb80_U235_thermal.txt");
+  KineticsModel m;
+  m.dn = keepin(2e-5);
+  m.poisons = PoisonData::endfb80_u235(5e13, endfb80::sigma_c_2200_Xe135, endfb80::sigma_c_2200_Sm149);
+  DecayHeatOptions o;
+  o.P0 = 1e9;
+  o.fission_fractions = {{"U235", 1.0}};
+  m.decay_heat = make_decay_heat_model(d, o);
+  const auto y0 = m.steady_state(1.0);
+  const real rc = m.critical_rho_ext(y0);
+  for (const real drho : {0.0, 1e-6}) {
+    std::vector<SlabRecord> rec;
+    const auto y = march_uniform<2>(m, [rc, drho](real) { return rc + drho; }, y0, 10.0, 5, true, &rec);
+    STDG_CHECK(!y.empty());
+    long it = 0;
+    for (const auto& r : rec) it += static_cast<long>(r.newton);
+    std::printf("  drho = %.0e: Newton iterations over 5 slabs: %ld, n(10 s) - 1 = %.3e\n", static_cast<double>(drho), it,
+                static_cast<double>(y[0] - 1));
+    if (drho == 0) {
+      STDG_CHECK(it == 0);
+    } else {
+      for (const auto& r : rec) STDG_CHECK(r.newton >= 1);
+    }
+  }
 }
 
 int main() { return stdg::test::run_all(); }
