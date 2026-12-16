@@ -66,6 +66,23 @@ for N in range(0, 7):
     report(f"DG({N}) slab-end error O(z^{2*N+2})", all(x == 0 for x in low) and nxt != 0,
            f"(leading coeff {nxt})")
 
+# error constant and stiff limit
+for N in range(0, 7):
+    R, _ = dg_amplification(N)
+    Cn = sp.factorial(N) * sp.factorial(N + 1) / (sp.factorial(2 * N + 1) * sp.factorial(2 * N + 2)) * (-1) ** N
+    ser = sp.series(R - sp.exp(z), z, 0, 2 * N + 3).removeO()
+    report(f"N={N}: R-exp = (-1)^N N!(N+1)!/((2N+1)!(2N+2)!) z^(2N+2)+...", sp.simplify(ser.coeff(z, 2 * N + 2) - Cn) == 0)
+    lim = sp.limit(z * R, z, sp.oo)
+    report(f"N={N}: lim z R(z) = (-1)^(N+1) (N+1)", sp.simplify(lim - (-1) ** (N + 1) * (N + 1)) == 0, f"(= {lim})")
+
+# real zeros of the denominator Q_{N+1}: slab matrix singular when h*omega equals a real pole (growing modes)
+print("\nReal positive poles of R_{N,N+1} (growth rate times step size to avoid):")
+for N in range(0, 8):
+    _, Q = pade_sub(N)
+    rr = sorted(float(sp.re(r)) for r in sp.Poly(Q, z).nroots(n=30) if abs(sp.im(r)) < 1e-12)
+    print(f"  N={N}: real poles {['%.4f' % x for x in rr]}")
+    report(f"N={N}: all real poles of R are positive", all(x > 0 for x in rr))
+
 # (c) L-stability and A-stability via E-polynomial
 for N in range(0, 11):
     P, Q = pade_sub(N)

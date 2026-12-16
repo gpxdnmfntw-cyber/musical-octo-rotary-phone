@@ -7,7 +7,8 @@
   (4) prompt-jump limit Lam -> 0: DG solution of the stiff ODE converges to the DG solution of the
       index-1 DAE (n-row multiplied by Lam) at rate O(Lam); jump value n0*beta/(beta-rho);
   (5) nonlinear feedback (adiabatic fuel temperature): order of three quadrature variants
-      ('radau', 'gauss' with M = N+1, 'cgl' = interpolate-at-CGL-then-integrate).
+      ('radau', 'gauss' with M = N+1, 'cgl' = interpolate-at-CGL-then-integrate);
+  (6) stiff regime Lam << h*beta: order of the slaved (prompt) variable n for the three variants.
 Illustrative six-group data (Keepin-type U-235 thermal set) -- test data only.
 """
 import sys, os
@@ -174,9 +175,47 @@ for var in ("radau", "gauss"):
     for N in (1, 2, 3):
         p = orders[(var, N)]
         report(f"feedback, {var}, N={N}: order ~ {2*N+1}", p is not None and p > 2 * N + 1 - 0.8, f"(observed {p:.2f})")
-for N in (2, 3):
+for N in (4, 5):
+    hs, er = [], []
+    for k in range(1, 9):
+        tg = np.linspace(0, T, 2 ** k + 1)
+        ends, _ = SlabDG(N, "cgl").march(fnl, u0n, tg)
+        hs.append(T / 2 ** k)
+        er.append(abs(ends[-1][0] - ref[0]) / ref[0])
+    orders[("cgl", N)] = order_from_window(hs, er, lo=3e-12, hi=1e-5)
+    print(f"   feedback test  variant=cgl   N={N}: observed slab-end order {orders[('cgl', N)]}")
+for N in (1, 2, 3, 4, 5):
     p = orders[("cgl", N)]
-    report(f"feedback, cgl-interpolated, N={N}: order strictly below {2*N+1} (superconvergence lost)",
-           p is not None and p < 2 * N + 1 - 0.8, f"(observed {p:.2f})")
+    pred = 2 * (N // 2) + 2
+    report(f"feedback, cgl-interpolated, N={N}: observed order {pred} = 2*floor(N/2)+2 (< 2N+1 for N>=2)",
+           p is not None and abs(p - pred) < 0.35, f"(observed {p:.2f})")
+
+# ---------------------------------------------------------------- (6) stiff regime (Lam << h*beta): algebraic variable n
+Lam_s = 1e-9
+rho_r = 0.004
+T = 0.8
+fs_ = lambda t, u: np.concatenate([[(rho_r * t - BETA) * u[0] + np.sum(LAM_I * u[1:])], BETA_I * u[0] - LAM_I * u[1:]])
+E_s = np.concatenate([[Lam_s], np.ones(6)])
+fr_ = pke_rhs_factory(Lam_s, lambda t, u: rho_r * t)
+sol = solve_ivp(lambda t, u: fr_(t, u).real, [0, T], pke_equilibrium(), method="Radau", rtol=1e-13, atol=1e-20)
+ref = sol.y[:, -1]
+stiff = {}
+for var in ("radau", "gauss", "cgl"):
+    for N in (1, 2, 3):
+        hs, er = [], []
+        for k in range(1, 10):
+            tg = np.linspace(0, T, 2 ** k + 1)
+            sv = SlabDG(N, var, M=N + 1)
+            ends, _ = sv.march(fs_, pke_equilibrium(), tg, E=E_s)
+            hs.append(T / 2 ** k)
+            er.append(abs(ends[-1][0] - ref[0]) / ref[0])
+        stiff[(var, N)] = order_from_window(hs, er, lo=3e-12, hi=1e-3)
+        print(f"   stiff regime (Lam=1e-9) ramp, variant={var:5s} N={N}: order of n at slab end {stiff[(var, N)]}")
+for N, thr in ((1, 2.2), (2, 4.2), (3, 5.5)):
+    report(f"stiff regime, right-Radau (== Radau IIA), N={N}: n converges at order ~ 2N+1", stiff[("radau", N)] > thr,
+           f"(observed {stiff[('radau', N)]:.2f})")
+for N in (1, 2, 3):
+    report(f"stiff regime, Galerkin/Gauss-point enforcement, N={N}: algebraic variable only order N+1",
+           abs(stiff[("gauss", N)] - (N + 1)) < 0.35, f"(observed {stiff[('gauss', N)]:.2f})")
 
 sys.exit(0 if ok_all else 1)
