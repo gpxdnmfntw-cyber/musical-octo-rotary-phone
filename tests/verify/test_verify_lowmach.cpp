@@ -172,7 +172,7 @@ struct RampReport {
   index_t converged = 0;
   long initial_guess_returns = 0;
   long min_newton = std::numeric_limits<long>::max();
-  long newton = 0, krylov = 0, converged_step = 0;
+  long newton = 0, krylov = 0, step_tolerance = 0;
   Errors worst;
   real mass = 0;
 };
@@ -189,7 +189,7 @@ RampReport ramp(sv::Context& ctx, FvNozzle& m, std::vector<real> q, real u0, rea
     const auto r = S.solve(guess);
     ++rep.slabs;
     if (r.converged()) ++rep.converged;
-    if (r.status == sv::SolveStatus::converged_step) ++rep.converged_step;
+    if (r.status == sv::SolveStatus::step_tolerance) ++rep.step_tolerance;
     rep.initial_guess_returns += r.stats.initial_guess_returns;
     rep.min_newton = std::min(rep.min_newton, r.stats.nonlinear_iterations);
     rep.newton += r.stats.nonlinear_iterations;
@@ -205,11 +205,11 @@ RampReport ramp(sv::Context& ctx, FvNozzle& m, std::vector<real> q, real u0, rea
 }
 
 void print(const char* name, const RampReport& r) {
-  std::printf("  %-9s slabs %3lld converged %3lld (step %ld) | IG returns %3ld | Newton %5.2f/slab "
+  std::printf("  %-9s slabs %3lld converged %3lld (step_tolerance %ld) | IG returns %3ld | Newton %5.2f/slab "
               "(min %ld) Krylov %5.2f/Newton | max dp/(rho u^2) %.2e, du/u %.2e | mass defect "
               "%.1e\n",
               name, static_cast<long long>(r.slabs), static_cast<long long>(r.converged),
-              r.converged_step, r.initial_guess_returns,
+              r.step_tolerance, r.initial_guess_returns,
               static_cast<real>(r.newton) / static_cast<real>(r.slabs), r.min_newton,
               r.newton > 0 ? static_cast<real>(r.krylov) / static_cast<real>(r.newton) : 0.0,
               r.worst.dp, r.worst.du, r.mass);
