@@ -1,15 +1,21 @@
 #!/usr/bin/env python3
-"""Tests of the APR1400 acceptance checker and of its target data (WP-ACC, issue #84).
+"""Tests of the APR1400 acceptance checker and of its target data (WP-ACC, issue #84; D21, D28).
 
 Run: python3 tests/acc/test_acceptance.py    (standard library only)
 
 1. The target file against steady-state.md: every ID, printed value, SI value, second unit
    system and class of the markdown tables is in targets.json, and the unit conversions
-   round-trip to the printed numbers within their printed precision.
+   round-trip to the printed numbers within their printed precision. Every quantity has its
+   class from a row of section 4.3 (no default class, D28), every class P, C, G quantity has
+   a scale, and the calibrated-parameter registry carries equation_on, admissible interval,
+   magnitude and expected sign (D28, T8 R7).
 2. The rule of decision D21 on synthetic numbers.
-3. Synthetic results files: the reference passes; one that fails in each class of
-   section 4.1 fails and names what failed; class I and R cannot fail.
+3. Synthetic results files with the evidence of section 4.4 (D28): the reference passes;
+   one that fails in each class of section 4.1 fails and names what failed; class I and R
+   cannot fail; a class C miss, an inadmissible parameter, a drift above one tenth of a
+   tolerance, a short null transient and missing evidence fail.
 """
+import copy
 import contextlib
 import io
 import json
@@ -27,8 +33,17 @@ sys.path.insert(0, str(VALIDATION))
 import acceptance as acc  # noqa: E402
 
 MD = (VALIDATION / "steady-state.md").read_text(encoding="utf-8")
-TARGETS = acc.Targets.load()
+TARGETS_FILE = acc.Targets.load()
 JSON_TEXT = json.loads((VALIDATION / "targets.json").read_text(encoding="utf-8"))
+
+# The level interval of LEVEL_DOWNCOMER is supplied by WP-DATA and is not in targets.json yet
+# (D28: no invented values). The synthetic results below need an M2 gate that can pass, so
+# they use a copy of the file with TEST-ONLY bounds. These numbers are not data.
+_TEST_DATA = copy.deepcopy(JSON_TEXT)
+for _p in _TEST_DATA["calibrated_parameters"]:
+    if _p["id"] == "LEVEL_DOWNCOMER":
+        _p["admissible"].update(lower=0.0, upper=100.0)  # test only
+TARGETS = acc.Targets(_TEST_DATA)
 
 
 def squash(s):
@@ -61,6 +76,8 @@ def base_id(qid):
 
 # IDs of the target file that steady-state.md does not give an ID row to.
 NO_MD_ROW = {"GC1", "GC2", "GC3", "GC4", "GS1", "GS2", "GS3", "GS4", "GS5", "FT1", "FT2", "FT3", "FT4", "A2-A1", "B4-B3"}
+# Pressures of the reactor coolant system: the only quantities with the 110 psi scale (D28 decision 4).
+RCS_PRESSURES = {"A3", "B1.p", "B2.p", "B3.p", "B4.p", "B5.p", "B6.p", "B7.p", "E1", "B4-B3"}
 # Values that steady-state.md prints in a note, not in the table row of the ID.
 MD_IN_NOTE = {"B6.Q"}
 
@@ -70,7 +87,7 @@ class TargetFile(unittest.TestCase):
         ids = {base_id(q.id) for q in TARGETS.quantities}
         missing = sorted(set(MD_ROWS) - ids)
         self.assertEqual(missing, [], "IDs of steady-state.md missing from targets.json")
-        self.assertEqual(len(MD_ROWS), 20 + 7 + 5 + 6 + 7 + 13 + 8)  # A1-A20, B1-B7, C1-C5, D1-D6, E1-E7, F1-F13, G1-G8
+        self.assertEqual(len(MD_ROWS), 20 + 7 + 5 + 7 + 7 + 13 + 8)  # A1-A20, B1-B7, C1-C5, D1-D7, E1-E7, F1-F13, G1-G8
 
     def test_target_ids_that_are_not_md_rows_are_the_documented_ones(self):
         extra = {q.id for q in TARGETS.quantities if base_id(q.id) not in MD_ROWS}
@@ -88,7 +105,7 @@ class TargetFile(unittest.TestCase):
                 self.assertEqual(s["accession"], JSON_TEXT["chapters"][s["chapter"]]["accession"])
                 self.assertTrue(s["table"].startswith(("Table ", "Figure ")))
                 self.assertIn("page", s)
-            self.assertIn(q["scale"], ["self"] + list(JSON_TEXT["scales"]))
+            self.assertIn(q["scale"], ["self", "none"] + list(JSON_TEXT["scales"]))
         self.assertEqual(JSON_TEXT["document"]["id"], "APR1400-K-X-FS-14002-NP")
         self.assertEqual({c["accession"] for c in JSON_TEXT["chapters"].values()},
                          {"ML18228A651", "ML18228A652", "ML18228A657", "ML18228A662"})
@@ -96,7 +113,7 @@ class TargetFile(unittest.TestCase):
     def test_pages_named_in_md_are_in_the_file(self):
         """Every 'p. x.y-z' of steady-state.md that sits in the row or heading of a table is a page of some source."""
         pages = {s["page"] for q in JSON_TEXT["quantities"] for s in q["source"] if s["page"]}
-        for needle in ("4.4-30", "15.6-64", "5.1-6", "10.1-7", "5.1-7", "15.6-70", "4.4-33", "5.4-91", "4.4-34", "5.4-90",
+        for needle in ("4.4-30", "4.4-41", "15.6-64", "5.1-6", "10.1-7", "5.1-7", "15.6-70", "4.4-33", "5.4-91", "4.4-34", "5.4-90",
                        "5.4-109", "5.4-136", "15.0-40", "5.1-8", "4.4-31"):
             self.assertIn(needle, pages)
             self.assertIn(needle, MD)
@@ -178,6 +195,33 @@ class TargetFile(unittest.TestCase):
         self.assertTrue(math.isclose(v["A9"], 4 * v["A15"], rel_tol=1e-9))
         self.assertTrue(math.isclose(sum(v[f"C{i}"] for i in range(1, 5)), v["C5"], abs_tol=1e-9))
 
+    def test_every_class_p_c_g_quantity_has_a_scale(self):
+        """D28 decision 4: scale 'none' only for class I and R; the checker refuses a file that breaks it."""
+        none = sorted(q["id"] for q in JSON_TEXT["quantities"] if q["scale"] == "none")
+        self.assertEqual(none, ["F11.p", "F4"])
+        for q in JSON_TEXT["quantities"]:
+            for g in acc.GATES:
+                if q["class"][g] in ("P", "C", "G"):
+                    self.assertNotEqual(q["scale"], "none", f"{q['id']} is class {q['class'][g]} at {g} without a scale")
+        bad = copy.deepcopy(JSON_TEXT)
+        next(q for q in bad["quantities"] if q["id"] == "A5")["scale"] = "none"
+        with self.assertRaises(acc.FormatError):
+            acc.Targets(bad)
+
+    def test_pump_pressure_scale_only_for_reactor_coolant_system_pressures(self):
+        pdp = {q["id"] for q in JSON_TEXT["quantities"] if q["scale"] == "pump_dp"}
+        self.assertEqual(pdp, RCS_PRESSURES)
+        self.assertIn("reactor-coolant-system", JSON_TEXT["scales"]["pump_dp"]["description"])
+
+    def test_scale_none_prints_the_difference_without_percent(self):
+        data = reference_results("M2")
+        data["quantities"]["F11.p"] += 0.01  # MPa
+        out = acc.render(evaluate(data, "M2"))
+        line = next(l for l in out.splitlines() if l.startswith("F11.p"))
+        self.assertIn("no scale", line)
+        self.assertIn("psia", line)
+        self.assertNotIn("%", line)
+
     def test_tolerances_of_section_4_2(self):
         """'temperatures 0.6 F (0.33 K); process-point pressures 5 psi (34.5 kPa); mass flows 1 %'."""
         by = TARGETS.by_id
@@ -194,14 +238,81 @@ class TargetFile(unittest.TestCase):
         self.assertAlmostEqual(by["A5"].rounding, 0.5 * 5.0 / 9.0, places=12)
 
 
+# D28 decision 3 and T8 section 8.4
+REGISTRY = {
+    # id: (equation_on, lower, lower_closed, upper, expected sign)
+    "K_SG_PRIMARY": ("A9", 0.0, True, None, -1),
+    "K_BYPASS": ("A11", 0.0, True, None, -1),
+    "K_VESSEL_C1": ("C1", 0.0, True, None, 1),
+    "K_VESSEL_C2": ("C2", 0.0, True, None, 1),
+    "K_VESSEL_C3": ("C3", 0.0, True, None, 1),
+    "K_VESSEL_C4": ("C4", 0.0, True, None, 1),
+    "H_SECONDARY": ("A4", 0.0, False, None, -1),
+    "R_FOULING": ("A4", 0.0, True, None, 1),
+    "LEVEL_DOWNCOMER": ("F7", "WP-DATA", True, "WP-DATA", 1),
+}
+
+
+class ParameterRegistry(unittest.TestCase):
+    def test_identifiers_and_fields(self):
+        params = {p["id"]: p for p in JSON_TEXT["calibrated_parameters"]}
+        self.assertEqual(set(params), set(REGISTRY))
+        for pid, (eq, lo, lo_closed, hi, sign) in REGISTRY.items():
+            p = params[pid]
+            self.assertEqual(p["equation_on"], eq, pid)
+            self.assertIn(eq, p["calibrates"], pid)
+            adm = p["admissible"]
+            self.assertEqual(adm["lower"], lo, pid)
+            self.assertIs(adm["lower_closed"], lo_closed, pid)
+            self.assertEqual(adm["upper"], hi, pid)
+            self.assertIsInstance(adm["upper_closed"], bool, pid)
+            self.assertTrue(adm["reason"].strip(), pid)
+            self.assertIn("D28", adm["reason"], pid)
+            self.assertEqual(p["expected_sign"], sign, pid)
+            self.assertTrue(isinstance(p["magnitude"], float) and math.isfinite(p["magnitude"]) and p["magnitude"] > 0, pid)
+            self.assertTrue(p["magnitude_basis"].strip(), pid)
+
+    def test_admissible_bounds_are_numbers_or_unbounded(self):
+        """A bound is a number or null (unbounded). LEVEL_DOWNCOMER fails until WP-DATA supplies its bounds."""
+        for p in JSON_TEXT["calibrated_parameters"]:
+            if p["id"] == "LEVEL_DOWNCOMER":
+                continue
+            for k in ("lower", "upper"):
+                v = p["admissible"][k]
+                self.assertTrue(v is None or (isinstance(v, float) and math.isfinite(v)), f"{p['id']}.{k}")
+
+    @unittest.expectedFailure
+    def test_level_interval_supplied_by_wp_data(self):
+        """Known gap (D28): the bottom and top elevation of the model downcomer come from WP-DATA.
+
+        This test fails, and is marked as an expected failure, until they are in targets.json.
+        Once they are, it passes, unittest reports an unexpected success, and the marker must go."""
+        adm = next(p for p in JSON_TEXT["calibrated_parameters"] if p["id"] == "LEVEL_DOWNCOMER")["admissible"]
+        for k in ("lower", "upper"):
+            self.assertIsInstance(adm[k], float, k)
+        self.assertLess(adm["lower"], adm["upper"])
+
+    def test_m2_cannot_pass_with_the_level_interval_not_supplied(self):
+        rep = acc.Report(TARGETS_FILE, acc.Results(reference_results("M2"), TARGETS_FILE), "M2")
+        self.assertFalse(rep.passed)
+        self.assertEqual(rep.failed_parameters, ["LEVEL_DOWNCOMER"])
+        self.assertEqual(rep.failed_quantities, [])
+        self.assertIn("INTERVAL NOT SUPPLIED", acc.render(rep))
+
+
 def expand_md_ids(cell, qty):
     """IDs of a row of the section 4.3 table as target IDs. None for rows not about IDs."""
     qty = qty.lower()
     field = "p" if "pressure" in qty else ("Q" if "volumetric" in qty else "T")
+    fields = ["T", "p"] if ("pressure" in qty and "temperature" in qty) else [field]
     q_map = {"pressure": "p", "temperature": "T", "outlet": "out", "inlet": "in"}
     cell = re.sub(r" = .*$", "", cell.replace("−", "-").replace("–", "-"))
-    if cell.strip() == "§2.8" or cell.strip() == "§2.8":
+    if cell.strip() == "§2.8":
         return ["FT1", "FT2", "FT3", "FT4"]
+    if cell.strip() in ("—", "-"):
+        if qty.startswith("geometry given with"):  # D28: the geometry of sections 2.1 and 2.6
+            return ["GC1", "GC2", "GC3", "GC4", "GS1", "GS2", "GS3", "GS4", "GS5"]
+        return []  # a row without a DCD value (reported only); checked in the test
     out = []
     for item in [i.strip() for i in cell.split(",")]:
         if re.fullmatch(r"B4 - B3", item):
@@ -214,7 +325,7 @@ def expand_md_ids(cell, qty):
         if m:
             for k in range(int(m.group(2)), int(m.group(3)) + 1):
                 i = f"{m.group(1)}{k}"
-                out.append(f"{i}.{field}" if m.group(1) == "B" else i)
+                out += [f"{i}.{f}" for f in fields] if m.group(1) == "B" else [i]
             continue
         m = re.fullmatch(r"B3/B4 \((\w+)\)", item)
         if m:
@@ -225,10 +336,14 @@ def expand_md_ids(cell, qty):
         i, qual = m.groups()
         if qual in q_map:
             out.append(f"{i}.{q_map[qual]}")
-        elif qual:  # 'A11 (3.0 %)': the design maximum, not the best estimate
+        elif qual == "3.0 %":  # 'A11 (3.0 %)': the design maximum
             out.append(i)
+        elif qual == "2.4 %":  # 'A11 (2.4 %)': the best estimate
+            out.append(f"{i}.be")
+        elif qual:
+            raise AssertionError(f"unknown qualifier in section 4.3: {item}")
         elif i[0] == "B":
-            out.append(f"{i}.{field}")
+            out += [f"{i}.{f}" for f in fields]
         elif i not in TARGETS.by_id:  # F10, F11, F12, F13: one row of 4.3 covers all parts
             out += [t for t in TARGETS.by_id if t.startswith(i + ".")]
         else:
@@ -257,33 +372,50 @@ def cls_letter(cell):
 
 class Classification(unittest.TestCase):
     def test_classes_equal_section_4_3(self):
+        """D28 decision 2: every quantity has exactly one class, from a row of section 4.3. No default class.
+
+        The only quantities without a row of their own repeat the printed value of another one
+        (same_as in targets.json); they take its class."""
         rows = md_classification()
         self.assertGreater(len(rows), 30)
-        covered = set()
+        covered = {}
+        no_ids = []
         for qty, ids, m1, m2 in rows:
             targets = expand_md_ids(ids, qty)
-            self.assertTrue(targets, qty)
+            if not targets:
+                no_ids.append(qty)
+                self.assertEqual((cls_letter(m1), cls_letter(m2)), ("R", "R"), qty)  # no DCD value: reported only
+                continue
             for t in targets:
-                self.assertIn(t, TARGETS.by_id, f"{qty}: {t}")
-                q = TARGETS.by_id[t]
+                self.assertIn(t, TARGETS_FILE.by_id, f"{qty}: {t}")
+                self.assertNotIn(t, covered, f"{t} has two rows in section 4.3 ({covered.get(t)}, {qty})")
+                q = TARGETS_FILE.by_id[t]
                 self.assertEqual(q.klass("M1"), cls_letter(m1), f"{t} at M1 ({qty})")
                 self.assertEqual(q.klass("M2"), cls_letter(m2), f"{t} at M2 ({qty})")
-                covered.add(t)
-        # Quantities that section 4.3 does not mention by ID. Each is documented in the file.
-        uncovered = {q.id for q in TARGETS.quantities} - covered
-        self.assertEqual(uncovered, {
-            "A2", "A11.be", "B1.T", "B2.w", "B3.w", "B4.w", "B5.w", "B6.w", "B7.w", "D1", "D2", "D5", "D6", "E3", "E7.lo", "E7.hi",  # carried as R, or identical to a listed value
-            "GC1", "GC2", "GC3", "GC4", "GS1", "GS2", "GS3", "GS4", "GS5",  # model inputs named under 2.1 and 2.6
-        })
-        for t in ("A2", "A11.be", "D1", "D2", "D5", "D6", "E3", "E7.lo", "E7.hi"):
-            self.assertEqual(set(TARGETS.by_id[t].classes.values()), {"R"}, t)
-        for t in ("GC1", "GC2", "GC3", "GC4", "GS1", "GS2", "GS3", "GS4", "GS5"):
-            self.assertEqual(set(TARGETS.by_id[t].classes.values()), {"I"}, t)
-        self.assertEqual(TARGETS.by_id["B1.T"].classes, TARGETS.by_id["E2"].classes)
-        self.assertEqual(TARGETS.by_id["B5.w"].classes, TARGETS.by_id["A9"].classes)
-        for b, a in (("B2.w", "A14"), ("B6.w", "A14"), ("B7.w", "A14"), ("B3.w", "A15"), ("B4.w", "A15")):  # the same printed flow
-            self.assertEqual(TARGETS.by_id[b].classes, TARGETS.by_id[a].classes, b)
-            self.assertEqual(TARGETS.by_id[b].raw["dcd_value"], TARGETS.by_id[a].raw["dcd_value"], b)
+                covered[t] = qty
+        self.assertEqual(len(no_ids), 1, no_ids)  # 'Steam generator form loss against a handbook estimate; ...'
+        aliases = {q["id"]: q["same_as"] for q in JSON_TEXT["quantities"] if "same_as" in q}
+        uncovered = {q.id for q in TARGETS_FILE.quantities} - set(covered)
+        self.assertEqual(uncovered, set(aliases), "quantities of section 2 without a class in section 4.3")
+        self.assertEqual(set(aliases), {"B1.T", "B2.w", "B3.w", "B4.w", "B5.w", "B6.w", "B7.w"})
+        for b, a in aliases.items():
+            self.assertIn(a, covered, b)
+            self.assertEqual(TARGETS_FILE.by_id[b].classes, TARGETS_FILE.by_id[a].classes, b)
+            self.assertEqual(TARGETS_FILE.by_id[b].raw["dcd_value"], TARGETS_FILE.by_id[a].raw["dcd_value"], b)
+
+    def test_no_default_class_notes_remain(self):
+        for q in JSON_TEXT["quantities"]:
+            self.assertNotIn("carried as class R", q.get("note", ""), q["id"])
+            self.assertNotIn("Not classified", q.get("note", ""), q["id"])
+
+    def test_classes_of_ruling_d28(self):
+        expect = {"A2": ("R", "R"), "A11.be": ("R", "R"), "D1": ("I", "I"), "D2": ("I", "I"), "D5": ("I", "I"),
+                  "D6": ("I", "I"), "E3": ("n/a", "R"), "E7.lo": ("n/a", "R"), "E7.hi": ("n/a", "R")}
+        expect.update({f"GC{i}": ("I", "I") for i in range(1, 5)})
+        expect.update({f"GS{i}": ("I", "I") for i in range(1, 6)})
+        expect.update({f"FT{i}": ("R", "R") for i in range(1, 5)})
+        for qid, (m1, m2) in expect.items():
+            self.assertEqual(TARGETS_FILE.by_id[qid].classes, {"M1": m1, "M2": m2}, qid)
 
     def test_one_calibrated_parameter_per_calibrated_target(self):
         """Section 4.1: the number of calibrated parameters equals the number of class C targets."""
@@ -318,19 +450,31 @@ class Rule(unittest.TestCase):
         self.assertFalse(acc.passes(math.inf, ref, s, r))
 
 
+def reference_evidence(gate):
+    """Section 4.4 evidence as the driver writes it (D28 decision 5); passes at the gate."""
+    times = {"loop_transit": 15.0, "fuel_rod": 6.0}
+    if gate == "M2":
+        times["sg_secondary_residence"] = 87.0
+    return {"certificate": {"status": "certified", "repeated_solves": 1, "max_scaled_residual": 0.25},
+            "null_transient": {"duration": 10.0 * max(times.values()), "reference_times": times,
+                               "slab_size": 0.012, "time_degree": 1, "max_visible_growth_rate": 6.0 / 0.012,
+                               "slabs": 72500, "initial_guess_returns": 72500,
+                               "drift": {q.id: 0.0 for q in TARGETS.active(gate) if q.klass(gate) in ("P", "C")}}}
+
+
 def reference_results(gate):
     return {"gate": gate,
             "quantities": {q.id: q.ref for q in TARGETS.active(gate) if not q.derived_from},
             "calibrated": {p["id"]: {"value": 1.0, "admissible": True} for p in TARGETS.parameters_at(gate)},
-            "steady_state": {"residual_root": True, "null_transient": True}}
+            "steady_state": reference_evidence(gate)}
 
 
-def evaluate(data, gate):
-    return acc.Report(TARGETS, acc.Results(json.loads(json.dumps(data)), TARGETS), gate)
+def evaluate(data, gate, **kw):
+    return acc.Report(TARGETS, acc.Results(json.loads(json.dumps(data)), TARGETS), gate, **kw)
 
 
 def tolerance_of(q):
-    return max(acc.RULE_FRACTION * q.scale, q.rounding)
+    return acc.tolerance(q)
 
 
 class SyntheticResults(unittest.TestCase):
@@ -340,8 +484,10 @@ class SyntheticResults(unittest.TestCase):
             self.assertTrue(rep.passed, gate)
             self.assertEqual(rep.failed_quantities, [])
             gated = [r for r in rep.rows if r.cls in acc.GATED]
-            self.assertGreater(len(gated), 40)
-            self.assertTrue(all(r.status == "PASS" and r.err < 1e-12 for r in gated))  # round-off of the difference B4-B3 only
+            self.assertGreater(len(gated), 30)
+            self.assertTrue(all(r.status == "PASS" and r.err < 1e-12 for r in gated))
+            self.assertTrue(all(r.status == "calib. met" for r in rep.rows if r.cls == "C"))
+            self.assertEqual(rep.steady_failures, [])
 
     def test_class_p_off_fails_and_names_the_quantity_at_both_gates(self):
         n = 0
@@ -378,13 +524,17 @@ class SyntheticResults(unittest.TestCase):
         self.assertRegex(acc.render(rep), r"A5 +P .*FAIL")
 
     def test_pump_pressure_rise_is_formed_from_the_two_pressures(self):
+        """B4 - B3 is formed by the checker; it is class R by D23, so it is reported and never decides."""
         data = reference_results("M2")
         data["quantities"]["B4.p"] += 0.9 * TARGETS.by_id["B4.p"].rounding  # inside each pressure's rounding
         self.assertTrue(evaluate(data, "M2").passed)
-        data["quantities"]["B4.p"] = TARGETS.by_id["B4.p"].ref + 1.5 * TARGETS.by_id["B4-B3"].rounding
+        dp, b4 = TARGETS.by_id["B4-B3"], TARGETS.by_id["B4.p"]
+        data["quantities"]["B4.p"] = b4.ref + acc.convert_step(1.5 * dp.rounding, dp.si_unit, b4.si_unit)
         rep = evaluate(data, "M2")
-        self.assertIn("B4-B3", rep.failed_quantities)
-        self.assertIn("B4.p", rep.failed_quantities)
+        self.assertEqual(rep.failed_quantities, ["B4.p"])
+        row = next(r for r in rep.rows if r.q.id == "B4-B3")
+        self.assertEqual(row.status, "reported")
+        self.assertAlmostEqual(row.diff, 1.5 * TARGETS.by_id["B4-B3"].rounding, places=9)
 
     def test_class_g_off_fails(self):
         for gate in acc.GATES:
@@ -409,22 +559,46 @@ class SyntheticResults(unittest.TestCase):
         for gate in acc.GATES:
             for p in TARGETS.parameters_at(gate):
                 data = reference_results(gate)
-                data["calibrated"][p["id"]] = {"value": -0.1, "admissible": True}  # negative loss coefficient
+                data["calibrated"][p["id"]] = {"value": -0.1, "admissible": True}  # below every lower bound
                 rep = evaluate(data, gate)
                 self.assertFalse(rep.passed)
                 self.assertEqual(rep.failed_parameters, [p["id"]])
                 data["calibrated"][p["id"]] = {"value": 2.0, "admissible": False}  # flagged by the driver
                 self.assertEqual(evaluate(data, gate).failed_parameters, [p["id"]])
-                data["calibrated"][p["id"]] = 3.0  # a bare number is admissible
+                data["calibrated"][p["id"]] = 3.0  # a bare number inside the interval is admissible
                 self.assertTrue(evaluate(data, gate).passed)
-                data["calibrated"][p["id"]] = float("nan")
-                self.assertEqual(evaluate(data, gate).failed_parameters, [p["id"]])
+                for bad in (float("nan"), float("inf")):
+                    data["calibrated"][p["id"]] = bad
+                    self.assertEqual(evaluate(data, gate).failed_parameters, [p["id"]])
                 del data["calibrated"][p["id"]]
                 self.assertEqual(evaluate(data, gate).failed_parameters, [p["id"]])
-        # a zero is not negative
+        # a zero loss coefficient or fouling resistance is inside its closed interval
         data = reference_results("M1")
         data["calibrated"]["K_BYPASS"] = 0.0
         self.assertTrue(evaluate(data, "M1").passed)
+        data = reference_results("M2")
+        data["calibrated"]["R_FOULING"] = 0.0
+        self.assertTrue(evaluate(data, "M2").passed)
+
+    def test_zero_secondary_heat_transfer_coefficient_is_outside_its_interval(self):
+        """D28 decision 3: h > 0. 'Finite and not negative' would accept h = 0; the interval does not."""
+        data = reference_results("M1")
+        data["calibrated"]["H_SECONDARY"] = {"value": 0.0, "admissible": True}  # the driver's true does not override
+        rep = evaluate(data, "M1")
+        self.assertFalse(rep.passed)
+        self.assertEqual(rep.failed_parameters, ["H_SECONDARY"])
+        self.assertIn("INADMISSIBLE", acc.render(rep))
+        data["calibrated"]["H_SECONDARY"] = 5e-324  # the smallest positive double is inside (0, inf)
+        self.assertTrue(evaluate(data, "M1").passed)
+
+    def test_level_outside_its_interval_fails(self):
+        for v in (-1.0, 100.5):  # outside the TEST-ONLY interval [0, 100]
+            data = reference_results("M2")
+            data["calibrated"]["LEVEL_DOWNCOMER"] = v
+            self.assertEqual(evaluate(data, "M2").failed_parameters, ["LEVEL_DOWNCOMER"], v)
+        for v in (0.0, 100.0):  # closed ends
+            data["calibrated"]["LEVEL_DOWNCOMER"] = v
+            self.assertTrue(evaluate(data, "M2").passed, v)
 
     def test_parameters_of_the_other_gate_are_not_required(self):
         data = reference_results("M1")
@@ -434,12 +608,28 @@ class SyntheticResults(unittest.TestCase):
         self.assertNotIn("H_SECONDARY", data["calibrated"])
         self.assertTrue(evaluate(data, "M2").passed)
 
-    def test_class_c_quantity_is_printed_and_does_not_decide(self):
-        data = reference_results("M2")
-        data["quantities"]["A9"] *= 1.2
-        rep = evaluate(data, "M2")
-        self.assertTrue(rep.passed)  # section 4.5 gates P, G and the parameters
-        self.assertEqual([r.status for r in rep.rows if r.q.id == "A9"], ["calib. off"])
+    def test_class_c_miss_fails_the_gate(self):
+        """D28 decision 1: a class C target is an equation of the solved system; a miss fails."""
+        n = 0
+        for gate in acc.GATES:
+            for q in TARGETS.active(gate):
+                if q.klass(gate) != "C":
+                    continue
+                n += 1
+                data = reference_results(gate)
+                data["quantities"][q.id] = q.ref + 1.5 * tolerance_of(q)
+                rep = evaluate(data, gate)
+                self.assertFalse(rep.passed, f"{gate} {q.id}")
+                self.assertEqual(rep.failed_quantities, [q.id])
+                self.assertEqual([r.status for r in rep.rows if r.q.id == q.id], ["calib. off"])
+                self.assertIn("GATE %s FAIL" % gate, acc.render(rep))
+                data["quantities"][q.id] = q.ref + 0.9 * tolerance_of(q)
+                self.assertTrue(evaluate(data, gate).passed, f"{gate} {q.id} inside")
+                del data["quantities"][q.id]
+                rep = evaluate(data, gate)
+                self.assertEqual(rep.failed_quantities, [q.id])
+                self.assertEqual([r.status for r in rep.rows if r.q.id == q.id], ["MISSING"])
+        self.assertGreaterEqual(n, 2 * 11)
 
     def test_class_i_and_r_never_affect_the_verdict(self):
         for gate in acc.GATES:
@@ -468,16 +658,83 @@ class SyntheticResults(unittest.TestCase):
         self.assertEqual(TARGETS.by_id["F5"].klass("M1"), "R")
         self.assertEqual(TARGETS.by_id["F5"].klass("M2"), "P")
 
-    def test_steadiness(self):
+    def test_missing_steady_state_fails_the_gate(self):
+        """D28 decision 5: a gate verdict needs section 4.4; without the evidence it is a fail."""
+        for gate in acc.GATES:
+            data = reference_results(gate)
+            del data["steady_state"]
+            rep = evaluate(data, gate)
+            self.assertFalse(rep.passed)
+            self.assertEqual((rep.failed_quantities, rep.failed_parameters), ([], []))
+            self.assertIn("fail: section 4.4 not shown", acc.render(rep))
+            for part in ("certificate", "null_transient"):
+                data = reference_results(gate)
+                del data["steady_state"][part]
+                rep = evaluate(data, gate)
+                self.assertFalse(rep.passed, part)
+                self.assertIn("not shown", acc.render(rep), part)
+
+    def test_certificate_status_decides_item_1(self):
+        for status in ("not_certified", "stalled"):
+            data = reference_results("M2")
+            data["steady_state"]["certificate"]["status"] = status
+            rep = evaluate(data, "M2")
+            self.assertFalse(rep.passed, status)
+            self.assertEqual(rep.steady_failures, [f"4.4 item 1: certificate status {status}"])
+
+    def test_drift_above_one_tenth_of_a_tolerance_fails(self):
+        for gate, qid in (("M1", "A5"), ("M2", "F1"), ("M2", "A9")):  # class P and class C quantities
+            q = TARGETS.by_id[qid]
+            for sign in (1.0, -1.0):
+                data = reference_results(gate)
+                data["steady_state"]["null_transient"]["drift"][qid] = sign * 1.01 * 0.1 * tolerance_of(q)
+                rep = evaluate(data, gate)
+                self.assertFalse(rep.passed, qid)
+                self.assertEqual(len(rep.steady_failures), 1)
+                self.assertIn(f"drift of {qid}", rep.steady_failures[0])
+            data["steady_state"]["null_transient"]["drift"][qid] = 0.1 * tolerance_of(q)  # exactly one tenth passes
+            self.assertTrue(evaluate(data, gate).passed, qid)
+            del data["steady_state"]["null_transient"]["drift"][qid]
+            rep = evaluate(data, gate)
+            self.assertEqual(rep.steady_failures, [f"4.4 item 2: drift of {qid} not shown"])
+
+    def test_short_null_transient_fails(self):
+        for gate, longest in (("M1", "loop_transit"), ("M2", "sg_secondary_residence")):
+            data = reference_results(gate)
+            n = data["steady_state"]["null_transient"]
+            n["duration"] = 10.0 * n["reference_times"][longest] * (1 - 1e-12)
+            rep = evaluate(data, gate)
+            self.assertFalse(rep.passed, gate)
+            self.assertEqual(len(rep.steady_failures), 1)
+            self.assertIn("duration", rep.steady_failures[0])
+            n["reference_times"]["fuel_rod"] = 200.0  # the longest time decides
+            n["duration"] = 1999.0
+            self.assertFalse(evaluate(data, gate).passed)
+            n["duration"] = 2000.0
+            self.assertTrue(evaluate(data, gate).passed)
+        data = reference_results("M2")
+        del data["steady_state"]["null_transient"]["reference_times"]["sg_secondary_residence"]
+        rep = evaluate(data, "M2")
+        self.assertIn("4.4 item 2: reference time 'sg_secondary_residence' not shown", rep.steady_failures)
+
+    def test_evidence_is_printed(self):
+        out = acc.render(evaluate(reference_results("M2"), "M2"))
+        for s in ("certificate certified", "repeated solves 1", "slab size", "N_t 1", "largest visible growth rate",
+                  "initial-guess returns", "required 870 s", "not tested by the null transient"):
+            self.assertIn(s, out)
+
+    def test_quantities_only_is_not_a_gate_verdict(self):
         data = reference_results("M2")
         del data["steady_state"]
-        rep = evaluate(data, "M2")
-        self.assertTrue(rep.passed)
-        self.assertIn("not evaluated by this checker", acc.render(rep))
-        data["steady_state"] = {"residual_root": True, "null_transient": False}
-        rep = evaluate(data, "M2")
+        rep = evaluate(data, "M2", quantities_only=True)
         self.assertFalse(rep.passed)
-        self.assertIn("steadiness", acc.render(rep))
+        self.assertEqual(rep.exit_status(), acc.EXIT_QUANTITIES_ONLY)
+        self.assertNotEqual(rep.exit_status(), 0)
+        out = acc.render(rep)
+        self.assertIn("NOT A GATE VERDICT", out)
+        self.assertNotIn("PASS", out.splitlines()[-1])
+        data["quantities"]["A5"] += 1.0
+        self.assertEqual(evaluate(data, "M2", quantities_only=True).exit_status(), 1)
 
     def test_m1_verdict_is_worded_as_primary_side(self):
         self.assertIn("primary side, with the secondary side imposed", acc.render(evaluate(reference_results("M1"), "M1")))
@@ -487,7 +744,23 @@ class SyntheticResults(unittest.TestCase):
         bad = [{}, {"quantities": {"Z9": 1.0}}, {"quantities": {"A5": "hot"}}, {"quantities": {"A5": True}},
                {"quantities": {"B4-B3": 1.0}}, {"quantities": {}, "calibrated": {"K_NOPE": 1.0}},
                {"quantities": {}, "calibrated": {"K_BYPASS": {"value": 1.0, "admissible": "yes"}}},
-               {"quantities": {}, "steady_state": {"residual_root": True}}]
+               {"quantities": {}, "steady_state": {"residual_root": True}},
+               {"quantities": {}, "steady_state": {"residual_root": True, "null_transient": True}},  # booleans are not evidence
+               {"quantities": {}, "steady_state": {"null_transient": True}},
+               {"quantities": {}, "steady_state": []}]
+        ev = reference_evidence("M2")
+        for mutate in (lambda e: e["certificate"].update(status="ok"),
+                       lambda e: e["certificate"].pop("repeated_solves"),
+                       lambda e: e["certificate"].update(repeated_solves=1.5),
+                       lambda e: e["null_transient"].update(duration="long"),
+                       lambda e: e["null_transient"].update(time_degree=-1),
+                       lambda e: e["null_transient"].pop("slab_size"),
+                       lambda e: e["null_transient"]["drift"].update(Z9=0.0),
+                       lambda e: e["null_transient"].update(reference_times=[15.0]),
+                       lambda e: e.update(extra=1)):
+            e = copy.deepcopy(ev)
+            mutate(e)
+            bad.append({"quantities": {}, "steady_state": e})
         for d in bad:
             with self.assertRaises(acc.FormatError, msg=str(d)):
                 acc.Results(d, TARGETS)
@@ -495,9 +768,14 @@ class SyntheticResults(unittest.TestCase):
 
 class CommandLine(unittest.TestCase):
     def run_cli(self, data, *extra, raw=None):
+        """Runs the checker; with the TEST-ONLY level interval unless --targets is given."""
         with tempfile.TemporaryDirectory() as d:
             f = pathlib.Path(d) / "results.json"
             f.write_text(raw if raw is not None else json.dumps(data), encoding="utf-8")
+            if "--targets" not in extra:
+                t = pathlib.Path(d) / "targets-test.json"
+                t.write_text(json.dumps(_TEST_DATA), encoding="utf-8")
+                extra = (*extra, "--targets", str(t))
             return subprocess.run([sys.executable, "-I", str(VALIDATION / "acceptance.py"), str(f), *extra],
                                   capture_output=True, text=True)
 
@@ -518,6 +796,35 @@ class CommandLine(unittest.TestCase):
         r = self.run_cli(data)
         self.assertEqual(r.returncode, 1)
         self.assertIn("failed parameters: K_BYPASS", r.stdout)
+
+    def test_targets_file_m2_fails_on_the_level_interval(self):
+        """With the real targets.json, M2 fails until WP-DATA supplies the level interval (D28)."""
+        r = self.run_cli(reference_results("M2"), "--targets", str(VALIDATION / "targets.json"))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("failed parameters: LEVEL_DOWNCOMER", r.stdout)
+        self.assertIn("INTERVAL NOT SUPPLIED", r.stdout)
+
+    def test_missing_evidence_is_exit_1(self):
+        data = reference_results("M1")
+        del data["steady_state"]
+        r = self.run_cli(data, "--gate", "M1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("fail: section 4.4 not shown", r.stdout)
+        self.assertIn("GATE M1 FAIL", r.stdout)
+        data["steady_state"] = {"residual_root": True, "null_transient": True}
+        r = self.run_cli(data, "--gate", "M1")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("booleans are not evidence", r.stderr)
+
+    def test_quantities_only_never_returns_a_passed_gate(self):
+        data = reference_results("M1")
+        del data["steady_state"]
+        r = self.run_cli(data, "--gate", "M1", "--quantities-only")
+        self.assertEqual(r.returncode, acc.EXIT_QUANTITIES_ONLY, r.stdout + r.stderr)
+        self.assertIn("NOT A GATE VERDICT", r.stdout)
+        self.assertNotIn("GATE M1 PASS", r.stdout)
+        data["quantities"]["A5"] += 1.0
+        self.assertEqual(self.run_cli(data, "--gate", "M1", "--quantities-only").returncode, 1)
 
     def test_gate_selection(self):
         data = reference_results("M1")

@@ -1,18 +1,24 @@
 #!/usr/bin/env python3
-"""Acceptance checker for the APR1400 DCD steady state (WP-ACC, decision D21).
+"""Acceptance checker for the APR1400 DCD steady state (WP-ACC, decisions D21 and D28).
 
 Reads a results file of model values keyed by target ID, applies the metric of
-steady-state.md section 4 to the targets in targets.json, prints one line per quantity
-and the gate verdict (M1 or M2, section 4.5), and exits nonzero if the gate fails.
+steady-state.md section 4 to the targets in targets.json, judges the evidence of section
+4.4 that the driver writes, prints one line per quantity and the gate verdict (M1 or M2,
+section 4.5), and exits nonzero unless the gate passes.
 
-The only tolerance is the D21 rule. A class P or G quantity passes if
+The only tolerance is the D21 rule. A class P, G or C quantity passes if
     |x - x_ref| / s < 0.01     or     |x - x_ref| <= r,
 with s the scale of the quantity (section 4.2) and r half the last printed digit of the
-reference value in the reference unit. No other threshold exists in this file.
+reference value in the reference unit. Section 4.4 is judged with the same tolerances:
+duration >= 10 x the longest reference time, every class P and C drift <= one tenth of the
+tolerance. A calibrated parameter is admissible iff it is finite and inside the interval
+declared in targets.json (D28). No other threshold exists in this file.
 
 Usage:
-    python3 acceptance.py RESULTS.json --gate M1|M2 [--targets targets.json] [--quiet]
-Exit status: 0 gate passes, 1 gate fails, 2 unreadable or malformed input.
+    python3 acceptance.py RESULTS.json [--gate M1|M2] [--targets targets.json] [--quiet]
+    python3 acceptance.py RESULTS.json --quantities-only [--gate M1|M2]
+Exit status: 0 gate passes, 1 gate fails, 2 unreadable or malformed input,
+3 --quantities-only with no failed quantity or parameter (not a gate verdict).
 Standard library only. The file formats are described in acceptance.md.
 """
 import argparse
@@ -26,7 +32,14 @@ DEFAULT_TARGETS = HERE / "targets.json"
 GATES = ("M1", "M2")
 CLASSES = ("I", "C", "P", "G", "R")
 GATED = ("P", "G")  # the classes the 1 % claim is about (steady-state.md section 4.5)
+DECIDING = ("P", "G", "C")  # classes whose comparison decides the gate (D28: a class C miss fails)
+SCALED = DECIDING  # classes that must have a D21 scale (D28 decision 4)
 RULE_FRACTION = 0.01  # D21: error below 1 % of the scale
+DRIFT_FRACTION = 0.1  # D21 section 4.4: drift within one tenth of the tolerance
+DURATION_FACTOR = 10.0  # D21 section 4.4: ten times the longest reference time
+CERT_STATUSES = ("certified", "not_certified", "stalled")  # D24 section 6
+REFERENCE_TIMES = {"M1": ("loop_transit", "fuel_rod"), "M2": ("loop_transit", "fuel_rod", "sg_secondary_residence")}
+EXIT_QUANTITIES_ONLY = 3  # --quantities-only never returns the status of a passed gate
 
 # --------------------------------------------------------------------------------------
 # Units. Exact definitions only: international pound, foot, inch, standard gravity,
@@ -151,8 +164,11 @@ class Quantity:
         self.derived_from = raw.get("difference_of")
         # r: half the last printed digit of the reference value, in SI.
         self.rounding = 0.5 * convert_step(raw["print_step"], raw["dcd_unit"], self.si_unit)
+        self.dcd_unit = raw["dcd_unit"]
         kind = raw["scale"]
-        if kind == "self":
+        if kind == "none":  # D28: no D21 scale (secondary pressures); difference printed, no percent error
+            self.scale = None
+        elif kind == "self":
             self.scale = abs(self.ref)
         else:
             s = scales[kind]
@@ -177,6 +193,10 @@ class Targets:
                 except KeyError as e:
                     raise FormatError(f"{q.id}: unknown operand {e}") from None
         self.parameters = {p["id"]: p for p in data["calibrated_parameters"]}
+        for q in self.quantities:
+            for g in GATES:
+                if q.klass(g) in SCALED and q.scale is None:
+                    raise FormatError(f"{q.id}: class {q.klass(g)} at {g} needs a scale (D28)")
 
     @classmethod
     def load(cls, path=DEFAULT_TARGETS):
@@ -228,13 +248,7 @@ class Results:
                 self.parameters[k] = (_number(v.get("value"), f"calibrated.{k}.value"), flag)
             else:
                 self.parameters[k] = (_number(v, f"calibrated.{k}"), None)
-        steady = data.get("steady_state")
-        self.steady = None
-        if steady is not None:
-            keys = ("residual_root", "null_transient")
-            if not isinstance(steady, dict) or any(not isinstance(steady.get(k), bool) for k in keys):
-                raise FormatError("steady_state must hold boolean residual_root and null_transient")
-            self.steady = {k: steady[k] for k in keys}
+        self.steady = parse_steady_state(data.get("steady_state"), targets)
 
     @classmethod
     def load(cls, path, targets):
@@ -255,6 +269,74 @@ class Results:
         return self.quantities.get(q.id)
 
 
+def _count(v, where):
+    if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+        raise FormatError(f"{where}: expected a non-negative integer, got {v!r}")
+    return v
+
+
+def _member(obj, key, where):
+    if key not in obj:
+        raise FormatError(f"{where}: missing '{key}'")
+    return obj[key]
+
+
+def parse_steady_state(steady, targets):
+    """The evidence of section 4.4 (D28 decision 5). None if absent; members absent stay None.
+
+    certificate:    status (D24 section 6), repeated_solves, max_scaled_residual = max |F_i|/(gamma_n T_i)
+    null_transient: duration, reference_times {loop_transit, fuel_rod[, sg_secondary_residence]},
+                    slab_size, time_degree, max_visible_growth_rate (D26), slabs,
+                    initial_guess_returns, drift {ID: largest absolute drift, SI unit of the ID}
+    Booleans are not evidence: the version 1 members residual_root / null_transient = true are rejected."""
+    if steady is None:
+        return None
+    if not isinstance(steady, dict):
+        raise FormatError("steady_state must be an object")
+    if "residual_root" in steady or isinstance(steady.get("null_transient"), bool):
+        raise FormatError("steady_state: booleans are not evidence (D28); write 'certificate' and 'null_transient'")
+    unknown = set(steady) - {"certificate", "null_transient"}
+    if unknown:
+        raise FormatError(f"steady_state: unknown members {sorted(unknown)}")
+    out = {"certificate": None, "null_transient": None}
+    c = steady.get("certificate")
+    if c is not None:
+        w = "steady_state.certificate"
+        if not isinstance(c, dict):
+            raise FormatError(f"{w} must be an object")
+        status = _member(c, "status", w)
+        if status not in CERT_STATUSES:
+            raise FormatError(f"{w}.status must be one of {', '.join(CERT_STATUSES)}, got {status!r}")
+        out["certificate"] = {"status": status,
+                              "repeated_solves": _count(_member(c, "repeated_solves", w), f"{w}.repeated_solves"),
+                              "max_scaled_residual": _number(_member(c, "max_scaled_residual", w), f"{w}.max_scaled_residual")}
+    n = steady.get("null_transient")
+    if n is not None:
+        w = "steady_state.null_transient"
+        if not isinstance(n, dict):
+            raise FormatError(f"{w} must be an object")
+        rt = _member(n, "reference_times", w)
+        if not isinstance(rt, dict):
+            raise FormatError(f"{w}.reference_times must be an object")
+        drift = _member(n, "drift", w)
+        if not isinstance(drift, dict):
+            raise FormatError(f"{w}.drift must be an object")
+        for k in drift:
+            if k not in targets.by_id:
+                raise FormatError(f"{w}.drift: unknown ID '{k}'")
+        out["null_transient"] = {
+            "duration": _number(_member(n, "duration", w), f"{w}.duration"),
+            "reference_times": {k: _number(v, f"{w}.reference_times.{k}") for k, v in rt.items()},
+            "slab_size": _number(_member(n, "slab_size", w), f"{w}.slab_size"),
+            "time_degree": _count(_member(n, "time_degree", w), f"{w}.time_degree"),
+            "max_visible_growth_rate": _number(_member(n, "max_visible_growth_rate", w), f"{w}.max_visible_growth_rate"),
+            "slabs": _count(_member(n, "slabs", w), f"{w}.slabs"),
+            "initial_guess_returns": _count(_member(n, "initial_guess_returns", w), f"{w}.initial_guess_returns"),
+            "drift": {k: _number(v, f"{w}.drift.{k}") for k, v in drift.items()},
+        }
+    return out
+
+
 # --------------------------------------------------------------------------------------
 # The rule
 # --------------------------------------------------------------------------------------
@@ -264,38 +346,102 @@ def passes(x, ref, scale, rounding):
     return d / scale < RULE_FRACTION or d <= rounding
 
 
+def tolerance(q):
+    """The D21 tolerance of a quantity with a scale: max(1 % of the scale, rounding)."""
+    return max(RULE_FRACTION * q.scale, q.rounding)
+
+
 class Row:
     def __init__(self, q, cls, x):
         self.q, self.cls, self.x = q, cls, x
         self.ref, self.scale, self.rounding = q.ref, q.scale, q.rounding
         self.diff = None if x is None else x - q.ref
-        self.err = None if x is None else abs(x - q.ref) / q.scale
-        self.tol = max(RULE_FRACTION * q.scale, q.rounding)
-        self.within = None if x is None else passes(x, q.ref, q.scale, q.rounding)
+        self.diff_dcd = None if x is None else convert_step(self.diff, q.si_unit, q.dcd_unit)
+        if q.scale is None:  # scale 'none' (D28): only class I and R, no percent error
+            self.err, self.tol, self.within = None, None, None
+        else:
+            self.err = None if x is None else abs(x - q.ref) / q.scale
+            self.tol = tolerance(q)
+            self.within = None if x is None else passes(x, q.ref, q.scale, q.rounding)
         if cls in GATED:
             self.status = "MISSING" if x is None else ("PASS" if self.within else "FAIL")
-        elif cls == "C":
-            self.status = "-" if x is None else ("calib. met" if self.within else "calib. off")
+        elif cls == "C":  # D28 decision 1: an equation of the solved system; a miss fails the gate
+            self.status = "MISSING" if x is None else ("calib. met" if self.within else "calib. off")
         elif cls == "I":
             self.status = "input"
         else:
             self.status = "reported"
-        self.fails = cls in GATED and self.status != "PASS"
+        self.fails = cls in DECIDING and not self.within
+
+
+def interval_text(adm):
+    lo, hi = adm.get("lower"), adm.get("upper")
+    left = "(-inf" if lo is None else ("[" if adm.get("lower_closed") else "(") + (lo if isinstance(lo, str) else f"{lo:g}")
+    right = "inf)" if hi is None else (hi if isinstance(hi, str) else f"{hi:g}") + ("]" if adm.get("upper_closed") else ")")
+    return f"{left}, {right}"
 
 
 def parameter_state(p, entry):
-    """'ok', 'MISSING' or 'INADMISSIBLE'. Not negative and finite (D21), or flagged by the driver."""
+    """'ok', 'MISSING', 'INADMISSIBLE' or 'INTERVAL NOT SUPPLIED' (D28 decision 3).
+
+    Admissible iff finite and inside the declared interval, compared exactly. The driver's own
+    'admissible: false' also fails; its 'true' does not override the interval."""
     if entry is None:
         return "MISSING"
     value, flag = entry
-    if flag is False or not math.isfinite(value) or value < 0.0:
+    adm = p["admissible"]
+    lo, hi = adm.get("lower"), adm.get("upper")
+    if isinstance(lo, str) or isinstance(hi, str):
+        return "INTERVAL NOT SUPPLIED"
+    if flag is False or not math.isfinite(value):
+        return "INADMISSIBLE"
+    if lo is not None and not (value >= lo if adm.get("lower_closed") else value > lo):
+        return "INADMISSIBLE"
+    if hi is not None and not (value <= hi if adm.get("upper_closed") else value < hi):
         return "INADMISSIBLE"
     return "ok"
 
 
+def judge_steady_state(steady, targets, gate):
+    """Section 4.4 from the evidence (D28 decision 5). Returns (shown, failures, notes)."""
+    if steady is None or steady["certificate"] is None or steady["null_transient"] is None:
+        missing = "steady_state" if steady is None else " and ".join(
+            k for k in ("certificate", "null_transient") if steady[k] is None)
+        return False, [f"section 4.4 not shown ({missing} absent)"], []
+    fails, notes = [], []
+    c = steady["certificate"]
+    if c["status"] != "certified":
+        fails.append(f"4.4 item 1: certificate status {c['status']}")
+    n = steady["null_transient"]
+    times = {}
+    for k in REFERENCE_TIMES[gate]:
+        if k not in n["reference_times"]:
+            fails.append(f"4.4 item 2: reference time '{k}' not shown")
+        else:
+            times[k] = n["reference_times"][k]
+    if times:
+        longest = max(times.values())
+        need = DURATION_FACTOR * longest
+        if not (n["duration"] >= need):
+            fails.append(f"4.4 item 2: duration {n['duration']:.6g} s < {DURATION_FACTOR:g} x {longest:.6g} s")
+        notes.append(f"duration {n['duration']:.6g} s, required {need:.6g} s (10 x {max(times, key=times.get)})")
+    for q in targets.active(gate):
+        if q.klass(gate) not in ("P", "C"):
+            continue
+        if q.id not in n["drift"]:
+            fails.append(f"4.4 item 2: drift of {q.id} not shown")
+            continue
+        d = n["drift"][q.id]
+        limit = DRIFT_FRACTION * tolerance(q)
+        if not (abs(d) <= limit):
+            fails.append(f"4.4 item 2: drift of {q.id} {abs(d):.6g} {q.si_unit} > one tenth of the tolerance, {limit:.6g}")
+    return True, fails, notes
+
+
 class Report:
-    def __init__(self, targets, results, gate):
+    def __init__(self, targets, results, gate, quantities_only=False):
         self.gate = gate
+        self.quantities_only = quantities_only
         self.rows = [Row(q, q.klass(gate), results.value(q)) for q in targets.active(gate)]
         self.skipped = [q.id for q in targets.quantities if q.klass(gate) not in CLASSES]
         self.params = [(p, results.parameters.get(p["id"]), parameter_state(p, results.parameters.get(p["id"])))
@@ -303,8 +449,17 @@ class Report:
         self.steady = results.steady
         self.failed_quantities = [r.q.id for r in self.rows if r.fails]
         self.failed_parameters = [p["id"] for p, _, s in self.params if s != "ok"]
-        self.steady_failed = self.steady is not None and not all(self.steady.values())
-        self.passed = not (self.failed_quantities or self.failed_parameters or self.steady_failed)
+        if quantities_only:
+            self.steady_shown, self.steady_failures, self.steady_notes = False, [], []
+        else:
+            self.steady_shown, self.steady_failures, self.steady_notes = judge_steady_state(results.steady, targets, gate)
+        self.steady_failed = bool(self.steady_failures)
+        self.passed = (not quantities_only) and not (self.failed_quantities or self.failed_parameters or self.steady_failed)
+
+    def exit_status(self):
+        if self.quantities_only:
+            return 1 if (self.failed_quantities or self.failed_parameters) else EXIT_QUANTITIES_ONLY
+        return 0 if self.passed else 1
 
 
 # --------------------------------------------------------------------------------------
@@ -319,44 +474,63 @@ def render(report, quiet=False):
     hdr = ("ID", "cls", "quantity", "unit", "value", "reference", "error", "err/scale", "tol", "status")
     table = [hdr]
     for r in report.rows:
-        if quiet and r.status in ("PASS", "input", "reported", "-", "calib. met"):
+        if quiet and r.status in ("PASS", "input", "reported", "calib. met"):
             continue
+        if r.scale is None:  # scale 'none': the difference in SI and in the DCD unit, no percent error
+            diff = "-" if r.diff is None else f"{r.diff:.6g} ({r.diff_dcd:.6g} {r.q.dcd_unit})"
+            errc = "no scale"
+        else:
+            diff = _fmt(r.diff)
+            errc = "-" if r.err is None else f"{100 * r.err:.3f} %"
         table.append((r.q.id, r.cls, r.q.name[:44], r.q.si_unit, _fmt(r.x), _fmt(r.ref),
-                      _fmt(r.diff), "-" if r.err is None else f"{100 * r.err:.3f} %",
-                      _fmt(r.tol) if r.cls in GATED or r.cls == "C" else "-", r.status))
+                      diff, errc, _fmt(r.tol) if r.cls in DECIDING else "-", r.status))
     widths = [max(len(row[i]) for row in table) for i in range(len(hdr))]
     for k, row in enumerate(table):
         lines.append("  ".join(c.ljust(w) for c, w in zip(row, widths)).rstrip())
         if k == 0:
             lines.append("  ".join("-" * w for w in widths))
     lines.append("")
-    lines.append(f"Calibrated parameters at {report.gate} (admissible: finite and not negative)")
+    lines.append(f"Calibrated parameters at {report.gate} (admissible: finite and inside the declared interval, D28)")
     idw = max(len(p["id"]) for p, _, _ in report.params)
     namew = max(len(p["name"]) for p, _, _ in report.params)
     for p, entry, state in report.params:
         v = "-" if entry is None else _fmt(entry[0])
-        lines.append(f"  {p['id']:<{idw}} {p['name']:<{namew}} {v:>10} {p['unit']:<8} {state}")
+        lines.append(f"  {p['id']:<{idw}} {p['name']:<{namew}} {v:>10} {p['unit']:<8} "
+                     f"{interval_text(p['admissible']):<22} {state}")
     lines.append("")
-    if report.steady is None:
-        lines.append("Steadiness (section 4.4): not reported in the results file; not evaluated by this checker.")
+    if report.quantities_only:
+        lines.append("Steadiness (section 4.4): not evaluated (--quantities-only).")
+    elif not report.steady_shown:
+        lines.append("Steadiness (section 4.4): fail: section 4.4 not shown (no evidence in the results file, D28).")
     else:
-        lines.append("Steadiness (section 4.4): residual root %s, null transient %s." % (
-            "yes" if report.steady["residual_root"] else "NO", "yes" if report.steady["null_transient"] else "NO"))
+        c, n = report.steady["certificate"], report.steady["null_transient"]
+        lines.append(f"Steadiness (section 4.4): certificate {c['status']}, repeated solves {c['repeated_solves']}, "
+                     f"max |F_i|/(gamma_n T_i) {c['max_scaled_residual']:.3g}; null transient: "
+                     f"slab size {n['slab_size']:.6g} s, N_t {n['time_degree']}, largest visible growth rate "
+                     f"{n['max_visible_growth_rate']:.6g} 1/s, {n['slabs']} slabs, {n['initial_guess_returns']} initial-guess returns.")
+        for note in report.steady_notes:
+            lines.append(f"  {note}")
+        lines.append("  Growth rates above the largest visible one are not tested by the null transient (D26).")
     if report.skipped:
         lines.append(f"Not applicable at {report.gate}: {len(report.skipped)} quantities ({', '.join(report.skipped)}).")
     scope = " (primary side, with the secondary side imposed)" if report.gate == "M1" else ""
     npred = sum(1 for r in report.rows if r.cls in GATED)
+    ncal = sum(1 for r in report.rows if r.cls == "C")
     lines.append("")
-    if report.passed:
-        lines.append(f"GATE {report.gate} PASS{scope}: {npred} class P and G quantities within the D21 rule, "
-                     "every calibrated parameter admissible.")
+    if report.failed_quantities:
+        lines.append("failed quantities: " + ", ".join(report.failed_quantities))
+    if report.failed_parameters:
+        lines.append("failed parameters: " + ", ".join(report.failed_parameters))
+    for f in report.steady_failures:
+        lines.append("failed: " + f)
+    if report.quantities_only:
+        lines.append(f"QUANTITIES ONLY at {report.gate}: NOT A GATE VERDICT (section 4.4 not evaluated).")
+    elif report.passed:
+        lines.append(f"GATE {report.gate} PASS{scope}: {npred} class P and G quantities and {ncal} class C targets "
+                     "within the D21 rule, every calibrated parameter admissible, section 4.4 shown and met.")
     else:
-        if report.failed_quantities:
-            lines.append("failed quantities: " + ", ".join(report.failed_quantities))
-        if report.failed_parameters:
-            lines.append("failed parameters: " + ", ".join(report.failed_parameters))
-        if report.steady_failed:
-            lines.append("failed: steadiness (section 4.4)")
+        if not report.steady_shown:
+            lines.append("fail: section 4.4 not shown")
         lines.append(f"GATE {report.gate} FAIL{scope}")
     return "\n".join(lines)
 
@@ -367,6 +541,8 @@ def main(argv=None):
     ap.add_argument("--gate", choices=GATES, help="gate to evaluate; default: the 'gate' member of the file")
     ap.add_argument("--targets", default=str(DEFAULT_TARGETS), help="target file (default: targets.json beside this script)")
     ap.add_argument("--quiet", action="store_true", help="print only rows that are not passing or informational")
+    ap.add_argument("--quantities-only", action="store_true",
+                    help="compare quantities and parameters only; not a gate verdict, never exit status 0")
     args = ap.parse_args(argv)
     try:
         targets = Targets.load(args.targets)
@@ -376,12 +552,12 @@ def main(argv=None):
             raise FormatError("no gate given: use --gate M1|M2 or a 'gate' member in the results file")
         if args.gate and results.gate not in (None, args.gate):
             raise FormatError(f"results file is for gate {results.gate}, --gate says {args.gate}")
-        report = Report(targets, results, gate)
+        report = Report(targets, results, gate, quantities_only=args.quantities_only)
     except FormatError as e:
         print(f"acceptance.py: {e}", file=sys.stderr)
         return 2
     print(render(report, args.quiet))
-    return 0 if report.passed else 1
+    return report.exit_status()
 
 
 if __name__ == "__main__":
