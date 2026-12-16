@@ -1,0 +1,49 @@
+-- predicate and selected level, Euler roe, N = 4: cells = failing elements / level / AUTO / TDL / LINE
+   M=0.8 phi=0 |  0/ TDL/    1/    1/    1 |  0/ TDL/    1/    1/    1 |  0/ TDL/    1/    1/    1 |  0/ TDL/    1/    1/    1
+   M=0.8 phi=0.02 |  0/ TDL/    6/    6/    1 |  0/ TDL/    6/    6/    1 |  0/ TDL/    6/    6/    1 |  0/ TDL/    6/    6/    1
+   M=0.8 phi=0.05 |  0/ TDL/    6/    6/    1 |  0/ TDL/    7/    7/    1 |  0/ TDL/    7/    7/    1 |  0/ TDL/    7/    7/    1
+   M=0.8 phi=0.25 |  0/ TDL/   10/   10/    1 |  0/ TDL/   15/   15/    1 |  0/ TDL/   14/   14/    1 |  0/ TDL/   13/   13/    1
+   M=1 phi=0 |  0/ TDL/    1/    1/    1 |  0/ TDL/    1/    1/    1 |  0/ TDL/    1/    1/    1 |  0/ TDL/    1/    1/    1
+   M=1 phi=0.02 |  3/LINE/    1/    6/    1 |  3/LINE/    1/    7/    1 |  3/LINE/    1/   11/    1 |  3/LINE/    1/   16/    1
+   M=1 phi=0.05 |  5/LINE/    1/    7/    1 |  5/LINE/    1/   11/    1 |  5/LINE/    1/   22/    1 |  5/LINE/    1/   51/    1
+   M=1 phi=0.25 | 18/LINE/    1/   13/    1 | 18/LINE/    1/   33/    1 | 18/LINE/    1/  920/    1 | 18/LINE/    1/   NR/    1
+   M=1.3 phi=0 |  0/ TDL/    1/    1/    1 |  0/ TDL/    1/    1/    1 |  0/ TDL/    1/    1/    1 |  0/ TDL/    1/    1/    1
+   M=1.3 phi=0.02 |  0/ TDL/    6/    6/    1 |  0/ TDL/    6/    6/    1 |  0/ TDL/    6/    6/    1 |  0/ TDL/    6/    6/    1
+   M=1.3 phi=0.05 |  0/ TDL/    7/    7/    1 |  0/ TDL/    7/    7/    1 |  0/ TDL/    7/    7/    1 |  0/ TDL/    7/    7/    1
+   M=1.3 phi=0.25 |  0/ TDL/   12/   12/    1 |  0/ TDL/   18/   18/    1 |  0/ TDL/   17/   17/    1 |  0/ TDL/   16/   16/    1
+   M=2 phi=0 |  0/ TDL/    1/    1/    1 |  0/ TDL/    1/    1/    1 |  0/ TDL/    1/    1/    1 |  0/ TDL/    1/    1/    1
+   M=2 phi=0.02 |  0/ TDL/    5/    5/    1 |  0/ TDL/    5/    5/    1 |  0/ TDL/    5/    5/    1 |  0/ TDL/    5/    5/    1
+   M=2 phi=0.05 |  0/ TDL/    6/    6/    1 |  0/ TDL/    7/    7/    1 |  0/ TDL/    7/    7/    1 |  0/ TDL/    6/    6/    1
+   M=2 phi=0.25 |  0/ TDL/   10/   10/    1 |  0/ TDL/   11/   11/    1 |  0/ TDL/   10/   10/    1 |  0/ TDL/   11/   11/    1
+[PASS] phi = 0: every element passes (coefficients constant in tau), level TDL
+[PASS] Mach 0.8, 1.3, 2.0: every element passes for every phi and CFL
+[PASS] Mach 1, phi > 0: some element fails, level LINE, 1 Krylov iteration at every CFL
+[PASS] where the predicate passes, AUTO is TDL (same count)
+
+-- silent degradation of TDL without the predicate (diagnostic only): Mach 1, phi = 0.25, N = 4
+   CFL   16: TDL    33 in 4 Newton steps, Krylov per step [4, 3, 5, 21]; selected LINE:     1
+   CFL   64: TDL   920 in 7 Newton steps, Krylov per step [67, 51, 82, 180, 180, 180, 180]; selected LINE:     1
+   CFL  256: TDL    NR in 3 Newton steps, Krylov per step [180, 180, 180]; selected LINE:     1
+
+-- Mach 1, phi = 0.25, CFL 64 and 256 (the B1 cases): cells = failing elements / level / AUTO / TDL
+   roe     N=2 | 21/LINE/    1/   62 | 21/LINE/    1/  566
+   roe     N=4 | 18/LINE/    1/  920 | 18/LINE/    1/   NR
+   roe     N=8 | 18/LINE/    1/  n/r | 18/LINE/    1/  n/r
+   rusanov N=2 | 21/LINE/    1/   36 | 21/LINE/    1/  405
+   rusanov N=4 | 18/LINE/    1/  487 | 18/LINE/    1/   NR
+   rusanov N=8 | 18/LINE/    1/  n/r | 18/LINE/    1/  n/r
+[PASS] Mach 1, CFL 64 and 256, N = 2, 4, 8, both fluxes: predicate selects LINE, 1 Krylov iteration
+
+-- cases of the Section 7.2/7.3 tables with Mach <= 0.5 (phi = 0.25): failing elements
+   72 slabs, failing elements: max 0
+[PASS] Mach <= 0.5: every element passes in every case of the Section 7 tables (TDL rows unchanged)
+
+-- node set (diagnostic): padded grid M = 2N+1 vs the N+1 CGL nodes, and face mean states, N = 4
+   M=1 phi=0.02: failing elements padded 3, unpadded 3, elements added by face mean states 0; line level padded/unpadded: LINE/LINE
+   M=1 phi=0.05: failing elements padded 5, unpadded 5, elements added by face mean states 0; line level padded/unpadded: LINE/LINE
+   M=1 phi=0.25: failing elements padded 18, unpadded 18, elements added by face mean states 0; line level padded/unpadded: LINE/LINE
+   M=0.8 phi=0.25: failing elements padded 0, unpadded 0, elements added by face mean states 0; line level padded/unpadded: TDL/TDL
+   M=1.3 phi=0.25: failing elements padded 0, unpadded 0, elements added by face mean states 0; line level padded/unpadded: TDL/TDL
+[PASS] line level is the same for padded and unpadded node sets and with face mean states
+
+7/7 checks passed
