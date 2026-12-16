@@ -294,7 +294,7 @@ def sg_state(model, alphas, rhos, us, ps, A=1):
     """Primitive W from (alpha_2..n, rho_k, u_k, p_k, A) for an SG model."""
     W = [mp.mpf(a) for a in alphas]
     for k in range(model.n):
-        g, pinf, cv, qq = SG_PARAMS[model.sgnames[k]]
+        g, pinf, cv, qq = [mp.mpf(str(v)) for v in SG_PARAMS[model.sgnames[k]]]
         e = (mp.mpf(ps[k]) + g * pinf) / ((g - 1) * mp.mpf(rhos[k])) + qq
         W += [mp.mpf(rhos[k]), mp.mpf(us[k]), e]
     W.append(mp.mpf(A))
