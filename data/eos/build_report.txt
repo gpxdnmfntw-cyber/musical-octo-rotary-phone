@@ -1,0 +1,50 @@
+# tools/eos_fit/build_tables.py report (generated; MIT)
+blend weights (exact arithmetic, Chebyshev series = classical smoothstep, end values, flatness): {'quintic': True, 'septic': True}
+== candidate A (s(rho,e)) ==
+  [A] L1a: N = 12, du = 0.25, nodes {'nodes': 169, 'validity': {'extrapolated': 28, 'metastable': 27, 'stable': 114}}
+  [A] L1b: N = 16, du = 0.25, nodes {'nodes': 289, 'validity': {'extrapolated': 69, 'metastable': 22, 'stable': 198}}
+  [A] R3L: N = 16, du = 0.25, nodes {'nodes': 289, 'validity': {'extrapolated': 88, 'metastable': 2, 'stable': 98, 'unstable': 101}}
+  [A] V2a: N = 32, du = 0.25, nodes {'nodes': 1089, 'validity': {'extrapolated': 28, 'metastable': 114, 'stable': 947}}
+  [A] V2b: N = 24, du = 0.25, nodes {'nodes': 625, 'validity': {'extrapolated': 74, 'metastable': 78, 'stable': 473}}
+  [A] R3V: N = 12, du = 0.25, nodes {'nodes': 169, 'validity': {'extrapolated': 59, 'metastable': 6, 'stable': 27, 'unstable': 77}}
+  liquid  L1a: N=12 npts=3000 psi=8.87e-06 T=4.59e-05 p_rel=3.83e-08 c2_rel=3.16e-06 cv_rel=5.95e-05 g=0.0927 g_tol=0.0798 d3=0.000288 tail_X=3.16e-16 tail_u=1.48e-07 meets=1 w_min=0.00598
+  liquid  L1b: N=16 npts=3000 psi=1.46e-07 T=1.59e-05 p_rel=7.28e-08 c2_rel=1.79e-05 cv_rel=8.03e-06 g=0.0202 g_tol=0.0605 d3=0.00673 tail_X=6.76e-15 tail_u=7.79e-10 meets=1 w_min=0.00629
+  liquid  R3L: N=16 npts=667 psi=2.24e-06 T=8.64e-05 p_rel=3.48e-07 c2_rel=3.09e-05 cv_rel=1.15e-05 g=0.232 g_tol=0.927 d3=0.00284 tail_X=2.9e-12 tail_u=2.19e-09 meets=1 w_min=8.17e+04
+  vapour  V2a: N=32 npts=3000 psi=4.92e-07 T=9.93e-06 p_rel=2.42e-08 c2_rel=5.89e-06 cv_rel=3.61e-05 g=0.0873 g_tol=0.208 d3=0.00586 tail_X=3.62e-11 tail_u=4.93e-16 meets=1 w_min=1.96e+05
+  vapour  V2b: N=24 npts=3000 psi=9.14e-07 T=1.62e-05 p_rel=5.46e-08 c2_rel=1.47e-06 cv_rel=5.29e-06 g=0.0864 g_tol=0.173 d3=0.000799 tail_X=8.97e-12 tail_u=9.39e-11 meets=1 w_min=1.09e+05
+  vapour  R3V: N=12 npts=1538 psi=5.8e-06 T=4.91e-05 p_rel=4.27e-07 c2_rel=1.5e-05 cv_rel=9.33e-06 g=0.222 g_tol=0.884 d3=0.00306 tail_X=8.7e-10 tail_u=6.44e-08 meets=1 w_min=7.99e+04
+  extension L1a: C3 join of stored pieces (reference coords) 5.9e-14; relative jump of the physical 3-jet over a 2e-7 step across edges/corners 1.06e-04, 480 extended states finite, 40 beyond d_max invalid, bounded by l1 of pieces: True
+  extension L1b: C3 join of stored pieces (reference coords) 1.4e-13; relative jump of the physical 3-jet over a 2e-7 step across edges/corners 3.26e-06, 480 extended states finite, 40 beyond d_max invalid, bounded by l1 of pieces: True
+  extension R3L: C3 join of stored pieces (reference coords) 3.1e-13; relative jump of the physical 3-jet over a 2e-7 step across edges/corners 3.90e-05, 480 extended states finite, 40 beyond d_max invalid, bounded by l1 of pieces: True
+  extension V2a: C3 join of stored pieces (reference coords) 9.8e-13; relative jump of the physical 3-jet over a 2e-7 step across edges/corners 1.78e-04, 480 extended states finite, 40 beyond d_max invalid, bounded by l1 of pieces: True
+  extension V2b: C3 join of stored pieces (reference coords) 3.2e-13; relative jump of the physical 3-jet over a 2e-7 step across edges/corners 6.58e-06, 480 extended states finite, 40 beyond d_max invalid, bounded by l1 of pieces: True
+  extension R3V: C3 join of stored pieces (reference coords) 8.8e-14; relative jump of the physical 3-jet over a 2e-7 step across edges/corners 1.88e-05, 480 extended states finite, 40 beyond d_max invalid, bounded by l1 of pieces: True
+  blend liquid band 0 [663307, 794895]: npts=500 T=3.06e-05 p_rel=1.96e-08 c2_rel=7.4e-06 cv_rel=5.86e-06 stable=500 invalid=0
+  blend liquid band 1 [1.53154e+06, 1.58389e+06]: npts=500 T=0.123 p_rel=0.000188 c2_rel=0.0295 cv_rel=0.0268 stable=500 invalid=0 if97_mismatch_T=0.139 if97_mismatch_c2_rel=0.0295 if97_mismatch_cv_rel=0.0143
+  blend vapour band 0 [1.09861, 1.79176]: npts=500 T=1.69e-06 p_rel=3.08e-09 c2_rel=1.19e-07 cv_rel=9.08e-07 stable=500 invalid=0
+  blend vapour band 1 [4.60517, 4.82831]: npts=500 T=0.566 p_rel=0.0013 c2_rel=0.0186 cv_rel=0.0909 stable=500 invalid=0 if97_mismatch_T=0.566 if97_mismatch_c2_rel=0.0212 if97_mismatch_cv_rel=0.091
+  wrote if97_surrogate_A.txt: sha256 2294962f5404b93da52d6457248394a40eae18a80740dba6b0cc5dcb4a8b0395, 148308 bytes, 100 check vectors, round-trip max relative deviation 0.0e+00
+== candidate B (f(rho,T)) ==
+  [B] L1a: N = 12, du = 0.25, nodes {'nodes': 169, 'validity': {'extrapolated': 28, 'metastable': 27, 'stable': 114}}
+  [B] L1b: N = 20, du = 0.25, nodes {'nodes': 441, 'validity': {'extrapolated': 121, 'metastable': 29, 'stable': 291}}
+  [B] R3L: N = 12, du = 0.25, nodes {'nodes': 169, 'validity': {'extrapolated': 48, 'metastable': 3, 'stable': 62, 'unstable': 56}}
+  [B] V2a: N = 28, du = 0.25, nodes {'nodes': 841, 'validity': {'extrapolated': 23, 'metastable': 83, 'stable': 735}}
+  [B] V2b: N = 20, du = 0.25, nodes {'nodes': 441, 'validity': {'extrapolated': 45, 'metastable': 51, 'stable': 345}}
+  [B] R3V: N = 8, du = 0.25, nodes {'nodes': 81, 'validity': {'extrapolated': 26, 'metastable': 2, 'stable': 17, 'unstable': 36}}
+  liquid  L1a: N=12 npts=3000 psi=0.0367 T=4.28e-05 p_rel=3.36e-08 c2_rel=1.1e-06 cv_rel=5.47e-05 g=0.0713 g_tol=0.0571 d3=0.00018 tail_X=1.35e-15 tail_u=3.92e-07 meets=1 w_min=0.00626
+  liquid  L1b: N=20 npts=3000 psi=0.0978 T=2.82e-05 p_rel=1.28e-07 c2_rel=5.31e-05 cv_rel=2.53e-05 g=0.0456 g_tol=0.141 d3=0.0265 tail_X=5.16e-15 tail_u=9.48e-10 meets=1 w_min=0.00528
+  liquid  R3L: N=12 npts=667 psi=2.85e-06 T=7.73e-10 p_rel=2.28e-12 c2_rel=4.1e-10 cv_rel=5e-10 g=1.9e-06 g_tol=7.56e-06 d3=1.93e-07 tail_X=5.75e-11 tail_u=1.45e-07 meets=1 w_min=28
+  vapour  V2a: N=28 npts=3000 psi=0.0937 T=1.02e-05 p_rel=2.48e-08 c2_rel=5.3e-06 cv_rel=3.25e-05 g=0.0897 g_tol=0.118 d3=0.00174 tail_X=2.27e-10 tail_u=1.15e-14 meets=1 w_min=103
+  vapour  V2b: N=20 npts=3000 psi=0.4 T=7.06e-05 p_rel=2.73e-07 c2_rel=8.35e-06 cv_rel=1.68e-05 g=0.363 g_tol=0.878 d3=0.00264 tail_X=3.46e-10 tail_u=2.47e-09 meets=1 w_min=33.3
+  vapour  R3V: N=8 npts=1538 psi=0.275 T=5.23e-05 p_rel=8.13e-07 c2_rel=1.93e-05 cv_rel=1e-05 g=0.232 g_tol=0.927 d3=0.01 tail_X=1.67e-06 tail_u=9.72e-06 meets=1 w_min=28
+  extension L1a: C3 join of stored pieces (reference coords) 1.4e-13; relative jump of the physical 3-jet over a 2e-7 step across edges/corners 1.43e-04, 480 extended states finite, 40 beyond d_max invalid, bounded by l1 of pieces: True
+  extension L1b: C3 join of stored pieces (reference coords) 1.2e-13; relative jump of the physical 3-jet over a 2e-7 step across edges/corners 5.65e-05, 480 extended states finite, 40 beyond d_max invalid, bounded by l1 of pieces: True
+  extension R3L: C3 join of stored pieces (reference coords) 1.9e-14; relative jump of the physical 3-jet over a 2e-7 step across edges/corners 3.15e-06, 480 extended states finite, 40 beyond d_max invalid, bounded by l1 of pieces: True
+  extension V2a: C3 join of stored pieces (reference coords) 4.8e-12; relative jump of the physical 3-jet over a 2e-7 step across edges/corners 9.28e-05, 480 extended states finite, 40 beyond d_max invalid, bounded by l1 of pieces: True
+  extension V2b: C3 join of stored pieces (reference coords) 2.7e-13; relative jump of the physical 3-jet over a 2e-7 step across edges/corners 1.58e-04, 480 extended states finite, 40 beyond d_max invalid, bounded by l1 of pieces: True
+  extension R3V: C3 join of stored pieces (reference coords) 2.9e-14; relative jump of the physical 3-jet over a 2e-7 step across edges/corners 6.04e-06, 480 extended states finite, 40 beyond d_max invalid, bounded by l1 of pieces: True
+  blend liquid band 0 [430, 460]: npts=500 T=1.9e-05 p_rel=2.12e-08 c2_rel=1.22e-05 cv_rel=5e-06 stable=500 invalid=0
+  blend liquid band 1 [605, 623.15]: npts=500 T=0.107 p_rel=0.000308 c2_rel=0.032 cv_rel=0.0224 stable=500 invalid=0 if97_mismatch_T=0.139 if97_mismatch_c2_rel=0.0295 if97_mismatch_cv_rel=0.0143
+  blend vapour band 0 [1.09861, 1.79176]: npts=500 T=1.7e-05 p_rel=4.61e-08 c2_rel=1.36e-06 cv_rel=3.29e-06 stable=500 invalid=0
+  blend vapour band 1 [4.60517, 4.82831]: npts=500 T=0.566 p_rel=0.0013 c2_rel=0.0182 cv_rel=0.0909 stable=500 invalid=0 if97_mismatch_T=0.566 if97_mismatch_c2_rel=0.0212 if97_mismatch_cv_rel=0.091
+  wrote if97_surrogate_B.txt: sha256 127c55cea6c3c82fbf2ddef90dc089287f3a5190f0a350c23d0b4a2847e620be, 124695 bytes, 100 check vectors, round-trip max relative deviation 0.0e+00
