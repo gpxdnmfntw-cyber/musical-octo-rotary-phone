@@ -108,6 +108,7 @@ Some scripts import further packages (for example `iapws` in the T3 checks); ins
   - [T5 radial conduction](docs/theory/T5-radial-conduction.md)
 - [docs/dg.md](docs/dg.md): implicit space-time DG slab for scalar conservation laws (L0-D).
 - [docs/solver.md](docs/solver.md): KINSOL backend and Newton–Krylov wrapper (L0-C).
+- [docs/kinsol-best-practices.md](docs/kinsol-best-practices.md): KINSOL 7.9.0 best practices (globalization, scaling, stopping, forcing terms, preconditioner reuse, PTC) with source-line citations, and the audit of the stdg wrapper and call sites.
 - [docs/euler.md](docs/euler.md): quasi-1D Euler kernels (L1-A).
 - [docs/net-format.md](docs/net-format.md): network input format `stdg-net 1` (L1-C); examples in [docs/examples/net/](docs/examples/net/).
 - [docs/precond.md](docs/precond.md): network preconditioner (L1-E).
