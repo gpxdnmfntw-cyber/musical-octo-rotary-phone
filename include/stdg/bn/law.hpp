@@ -75,6 +75,13 @@ public:
   static constexpr std::size_t n_aux = 2;  ///< (A, phi)
   static constexpr bool ncp_uses_dq = n >= 2;
   static constexpr bool has_source = n >= 2;
+  /// Declared operation count of one pointwise kernel entry for the round-off bound gamma_n
+  /// of PLAN.md D17: a count by inspection of the longest chain (conservative -> primitive
+  /// with one EOS evaluation: 48 per phase; flux, interface, wall and gravity terms: 32;
+  /// relaxation: 24 per phase pair; Dalton force with the closed-form face integral: 96 per
+  /// gas pair). An upper bound of the model, not a measurement.
+  static constexpr std::size_t operation_count =
+      32 + 48 * n + 24 * (n * (n - 1) / 2) + 96 * (n >= 3 ? (n - 1) * (n - 2) / 2 : 0);
 
   using vec = std::array<real, m>;
   using mat = std::array<std::array<real, m>, m>;
