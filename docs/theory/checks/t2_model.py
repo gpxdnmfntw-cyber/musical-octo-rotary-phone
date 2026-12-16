@@ -96,15 +96,17 @@ class NPhaseBN:
     """Symbolic n-phase quasi-1D BN model.
 
     closure: 'C1' (u_I = u_1), 'C2' (u_I = mixture velocity), 'Cgas' (u_I = mass-weighted
-             velocity of phases 2..n), or one of the negative controls:
+             velocity of phases 2..n), 'Ck<c>' (fixed carrier c: u_I = u_c), 'Cblend' (C1 blended
+             with C2 by chi = a*/(alpha_1 + a*)), or one of the negative controls:
              'BAD_pliq' (u_I = u_1 but gas force p_1 d alpha_k),
              'BAD_SA'   (u_I = mixture velocity, all forces P_I d alpha_k, P_I = sum alpha_l p_l).
     wall:    'alpha' (alpha_k p_k A', correct) or 'pI' (alpha_k * P_w A' with P_w = sum alpha p)
              or 'liquid' (whole wall force on the liquid: p_1 A' on phase 1 only).
     """
 
-    def __init__(self, n, closure="C1", eos="generic", sgnames=None, wall="alpha"):
+    def __init__(self, n, closure="C1", eos="generic", sgnames=None, wall="alpha", blend_astar=sp.Rational(1, 100)):
         self.n, self.closure, self.eos, self.wall = n, closure, eos, wall
+        self.blend_astar = blend_astar
         if sgnames is None:
             sgnames = ["water", "steam", "n2", "gas4"][:n]
         self.sgnames = sgnames
@@ -150,12 +152,23 @@ class NPhaseBN:
         elif c == "Cgas":
             Mg = sum(m[1:])
             beta = [0] + [mk / Mg for mk in m[1:]]
+        elif c.startswith("Ck"):
+            # fixed carrier c (1-based): u_I = u_c, theta = e_c (polynomial, EOS-free)
+            cc = int(c[2:])
+            beta = [1 if k + 1 == cc else 0 for k in range(n)]
+        elif c == "Cblend":
+            # C1 blended with C2 by a smooth weight chi(alpha_1) (B1 option analysed in T2 Sec. 2.7)
+            chi = self.blend_astar / (self.alpha[0] + self.blend_astar)
+            M = sum(m)
+            beta = [(1 - chi) * (1 if k == 0 else 0) + chi * m[k] / M for k in range(n)]
         else:
             raise ValueError(c)
         self.beta = beta
         self.uI = sum(b * uk for b, uk in zip(beta, u))
         if c == "C1":
             theta = [1] + [0] * (n - 1)
+        elif c.startswith("Ck"):
+            theta = list(beta)
         else:
             den = sum(b * Tk for b, Tk in zip(beta, T))
             theta = [b * Tk / den for b, Tk in zip(beta, T)]
@@ -321,3 +334,114 @@ def sg_state(model, alphas, rhos, us, ps, A=1):
         W += [mp.mpf(rhos[k]), mp.mpf(us[k]), e]
     W.append(mp.mpf(A))
     return W
+
+
+# ---------------------------------------------------------------- numerics (numpy, primitive w = (alpha, rho, u, p, A))
+
+class PrimNumpy:
+    """float64 evaluation in the primitive variables of Sec. 9.9, w = [alpha_2..n | (rho_k,u_k,p_k)_k | A].
+
+    Provides q(w), f(w), B(w) (the q-space nonconservative matrix), Q_w = dq/dw, f_w = df/dw, the primitive
+    matrix Jw(w) = Q_w^{-1}(f_w + B Q_w), and the inverse map w(q).  For 'sg', 'nasg', 'mgp' (e linear in e).
+    extra_rows: optional dict name -> list of N sympy row expressions (in W) of additional nonconservative
+    matrices G (W-space, i.e. contribution G(W) W_s to q_t + ...), added to f_w + B Q_w.
+    """
+
+    def __init__(self, model, extra_G=None):
+        import numpy as np
+        self.np = np
+        M = self.M = model
+        n = model.n
+        self.n, self.N = n, model.N
+        self.pk = list(sp.symbols(f"pp1:{n + 1}", real=True))
+        e_of = {}
+        for k in range(n):
+            sol = sp.solve(sp.Eq(model.p[k], self.pk[k]), model.e[k])
+            assert len(sol) == 1
+            e_of[model.e[k]] = sol[0]
+        self.e_of = e_of
+        w = list(model.a_ind)
+        for k in range(n):
+            w += [model.rho[k], model.u[k], self.pk[k]]
+        w.append(model.A)
+        self.w = w
+        sub = lambda ex: ex.xreplace(e_of)
+        q = model.q.applyfunc(sub)
+        f = model.f.applyfunc(sub)
+        B = model.B.applyfunc(sub)
+        wv = sp.Matrix(w)
+        Qw = q.jacobian(wv)
+        fw = f.jacobian(wv)
+        G = sp.zeros(self.N, self.N)
+        if extra_G is not None:
+            # extra_G is a W-space matrix (rows in q-equations, columns d/ds W); convert columns to w
+            Wv = sp.Matrix(model.W)
+            dWdw = Wv.applyfunc(sub).jacobian(wv)
+            G = (extra_G.applyfunc(sub)) * dWdw
+        self._q = sp.lambdify(w, q, "numpy")
+        self._f = sp.lambdify(w, f, "numpy")
+        self._B = sp.lambdify(w, B, "numpy")
+        self._Qw = sp.lambdify(w, Qw, "numpy")
+        self._fw = sp.lambdify(w, fw, "numpy")
+        self._G = sp.lambdify(w, G, "numpy")
+        self._uI = sp.lambdify(w, sub(model.uI), "numpy")
+        self._T = [sp.lambdify(w, sub(model.T[k]), "numpy") for k in range(n)]
+        self._c = [sp.lambdify(w, sub(sp.sqrt(sp.diff(model.p[k], model.rho[k])
+                                               + model.p[k] / model.rho[k]**2 * sp.diff(model.p[k], model.e[k]))),
+                                "numpy") for k in range(n)]
+        self._p_re = [sp.lambdify([model.rho[k], model.e[k]], model.p[k], "numpy") for k in range(n)]
+
+    def arr(self, fn, w):
+        return self.np.array(fn(*w), dtype=float)
+
+    def q(self, w):
+        return self.arr(self._q, w).reshape(-1)
+
+    def f(self, w):
+        return self.arr(self._f, w).reshape(-1)
+
+    def B(self, w):
+        return self.arr(self._B, w)
+
+    def Qw(self, w):
+        return self.arr(self._Qw, w)
+
+    def Jw(self, w):
+        np = self.np
+        Qw = self.Qw(w)
+        return np.linalg.solve(Qw, self.arr(self._fw, w) + self.B(w) @ Qw + self.arr(self._G, w))
+
+    def uI(self, w):
+        return float(self._uI(*w))
+
+    def T(self, k, w):
+        return float(self._T[k](*w))
+
+    def c(self, k, w):
+        return float(self._c[k](*w))
+
+    def w_of_q(self, q):
+        n, np = self.n, self.np
+        A = q[-1]
+        al = list(q[:n - 1])
+        alpha = [1 - sum(al)] + al
+        w = list(al)
+        for k in range(n):
+            U0, U1, U2 = q[n - 1 + 3 * k: n + 2 + 3 * k]
+            rho = U0 / (A * alpha[k])
+            u = U1 / U0
+            e = U2 / U0 - 0.5 * u * u
+            w += [rho, u, float(self._p_re[k](rho, e))]
+        w.append(A)
+        return np.array(w, dtype=float)
+
+    def state(self, alphas, rhos, us, ps, A=1.0):
+        w = list(alphas)
+        for k in range(self.n):
+            w += [rhos[k], us[k], ps[k]]
+        return self.np.array(w + [A], dtype=float)
+
+    def rho_from_pT(self, k, p, T):
+        """density from (p, T) for SG (T = (p + pinf)/((g-1) rho cv))."""
+        g, pinf, cv, _ = SG_PARAMS[self.M.sgnames[k]]
+        return (p + pinf) / ((g - 1) * cv * T)
