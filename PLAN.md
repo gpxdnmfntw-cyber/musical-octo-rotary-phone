@@ -1,84 +1,66 @@
-# Space-time Chebyshev DG for the Baer–Nunziato equations — Project Plan
+# Space-time Chebyshev DG system code for area-averaged n-phase Baer–Nunziato flow
 
-Status: Phase 1 in progress. Owner of this document: lead (integration/architecture).
+Status: **planning agreed, L0 not started.** This document is owned by the lead and is binding for all subagents.
 
-## 0. Fixed design decisions (v1)
+## 1. Agreed decisions
 
-| Item | Decision | Rationale |
+| # | Topic | Decision |
 |---|---|---|
-| Dimension | 1D, tensor-product-ready data layout | Verify the method before paying for multi-D |
-| Basis | Chebyshev $T_n$ on CGL nodes $\xi_k=\cos(\pi k/N)$, compile-time degree `N` | Exact coefficient algebra, DCT transforms |
-| Weak form | Unweighted $L^2$ Galerkin, strong form, Legendre-test lifting | Keeps local conservation; no mass matrix |
-| Nonlinear terms | Collocation at CGL nodes + DCT (Atkins–Shu quadrature-free) | Fluxes are rational in $q$ |
-| Time coupling | ADER-type local space-time predictor (Picard) + explicit path-conservative corrector | Element-local, matrix-free; JFNK implicit slabs = v2 |
-| Non-conservative products | Path-conservative (DLM), linear segment path, Rusanov fluctuations first, Osher-type (Dumbser–Toro 2011) later | |
-| Model | 7-eq. BN, phase 1 = "solid", phase 2 = "gas", $u_I=u_1$, $p_I=p_2$, stiffened gas per phase | Standard closure; NCPs live on LD $u_I$-field |
-| Relaxation | Finite-rate source terms, default off ($\mu=\lambda=0$) | Added after hyperbolic part is verified |
-| Shock capturing | a posteriori subcell FV fallback (MOOD-type) | No SBP structure available with Chebyshev |
-| Language/build | C++23 (GCC 13 / Clang 18), CMake ≥ 3.25, std library only, own test harness | |
+| D1 | Model | Area-averaged (quasi-1D along a centerline) **n-phase Baer–Nunziato**: phase 1 = liquid water, phase 2 = steam, phases 3..n = non-condensable gases, **each a separate BN phase** ($\alpha_k,\rho_k,u_k,p_k,E_k$). |
+| D2 | Time coupling | **Implicit space-time DG slabs** for fast and slow transients; nonlinear backend **SUNDIALS KINSOL** (Jacobian-free Newton–Krylov, SPGMR/SPFGMR, element-block preconditioner via `KINSetPreconditioner`; Anderson fixed point as fallback). Low-Mach-corrected fluctuations. |
+| D3 | Basis | Chebyshev $T_n$ in space and time, CGL nodes, Legendre-test lifting (mass-matrix-free strong form), nonlinear terms by CGL collocation + DCT. Dealiasing by padding: benchmark item. |
+| D4 | Water/steam EOS | **IAPWS-IF97 represented by Chebyshev surrogates**, phase-wise, extended into metastable states. Two candidates behind one interface, decided by benchmark: (A) $s(\rho,e)$; (B) $f(\rho,T)$ with inner Newton for $T$. All Jacobian entries from exact coefficient derivatives. NCG: ideal gas (per-species $c_v$ fits). |
+| D5 | Interphase exchange | Entropy-consistent **finite-rate relaxation** (pressure, velocity, temperature, Gibbs) for all phase pairs; rate coefficients from a pluggable closure (constants for verification, correlations for applications); gas–gas pairs near-instantaneous; no NCG–water mass transfer. Non-condensable degradation of condensation via the rate closure. |
+| D6 | Vanishing phases | Residual $\alpha_{\min}$ + $\alpha$-scaled relaxation (trace phase slaved); positivity-preserving entropy-satisfying low-order path-conservative scheme as subcell fallback and preconditioner basis; positivity in Newton by KINSOL constraints or variable transform (benchmark). Complementarity/semismooth formulation: later research branch. |
+| D7 | Geometry | Pipes defined by **3D point sets → Chebyshev centerline curves**; arc length, tangent (gravity), curvature from exact derivatives; $A(s)$, $D_h(s)$ per pipe. **Networks** of pipes with junctions/0D volumes from the start of L6. |
+| D8 | Heat structures | **1D axisymmetric radial conduction** per centerline station; $r_i=0$ solid cylinder (rod), $r_i>0$ pipe wall; fluid inside pipe, around rod, or in annulus (all three). Chebyshev in $r$ with parity regularity at $r=0$; same space-time slabs; monolithic KINSOL coupling. No axial wall conduction in v1. |
+| D9 | Reactor kinetics | **Chebyshev-native point kinetics** in the same slabs and residual: 6 delayed groups; decay heat ANS-5.1-2014 (best estimate, uncertainty multipliers) + DCD-matching option; I/Xe and Pm/Sm poisoning; feedback (Doppler, moderator density/temperature, boron) with exact Jacobians. |
+| D10 | Target | Reproduce **APR1400 DCD** analyses, layer by layer (§3). DCD comparison is code-to-code; internal verification and separate-effect validation gates remain mandatory. Redacted DCD inputs documented as assumptions. |
+| D11 | Parallelism | **Serial v1**, contiguous element-blocked layout. |
+| D12 | Language/build | C++23 (GCC 13, Clang 18), CMake ≥ 3.25; SUNDIALS (latest release, pinned at first build) is the only third-party dependency; own minimal test harness + CTest. |
+| D13 | Process | Subagents work in **separate git worktrees/branches**; lead reviews, tests, merges to `claude/serene-cray-nyaihk`; **user approves each layer's gate report** before dependent layers start. Independent review agent per layer. |
 
-## 1. Notation and conventions (binding for all components)
+## 2. Governing equations (reference form)
 
-State vector (conservative), `stdg::bn::State = std::array<double,7>`:
+For $k=1..n$, with $A(s)$ the flow area along arc length $s$ and $\sum_k\alpha_k=1$:
 
-| idx | name | quantity |
-|---|---|---|
-| 0 | `a1`   | $\alpha_1$ ($\alpha_2 = 1-\alpha_1$) |
-| 1 | `ar1`  | $\alpha_1\rho_1$ |
-| 2 | `aru1` | $\alpha_1\rho_1u_1$ |
-| 3 | `are1` | $\alpha_1\rho_1E_1$ |
-| 4 | `ar2`  | $\alpha_2\rho_2$ |
-| 5 | `aru2` | $\alpha_2\rho_2u_2$ |
-| 6 | `are2` | $\alpha_2\rho_2E_2$ |
-
-System: $\partial_t q + \partial_x f(q) + B(q)\partial_x q = S(q)$ with
-
-- $f = (0,\ \alpha_1\rho_1u_1,\ \alpha_1(\rho_1u_1^2+p_1),\ \alpha_1u_1(\rho_1E_1+p_1),\ \text{same for phase 2})$
-- $B(q)\,\delta q$ depends only on $\delta\alpha_1$: $(u_I,\ 0,\ -p_I,\ -p_Iu_I,\ 0,\ +p_I,\ +p_Iu_I)\,\delta\alpha_1$
-- Stiffened gas: $p = (\gamma-1)\rho e - \gamma\pi$, $c^2 = \gamma(p+\pi)/\rho$.
-- Relaxation: $S_{a1} = \mu(p_1-p_2)$; momentum $\pm\lambda(u_2-u_1)$; energy $\pm\lambda u_I(u_2-u_1) - \mu p_I(p_1-p_2)$ (signs: phase 1 gets $+$ drag, $-\,p_I\,\mu(p_1-p_2)$ work).
-
-Reference element: $x = x_i + \tfrac{\Delta x}{2}\xi$, $t = t^n + \tfrac{\Delta t}{2}(1+\tau)$, $\xi,\tau\in[-1,1]$.
-
-Space-time coefficient layout: `c[j*(N+1) + i]` multiplies $T_i(\xi)T_j(\tau)$ (space index fastest). Each coefficient is a `State`.
-
-### 1.1 Strong-form semi-discrete DG with fluctuations
-
-Fluctuations at an interface with left/right traces $q_L,q_R$ satisfy
-$D^-(q_L,q_R) + D^+(q_L,q_R) = \int_0^1 A(\psi(s))\,\psi'(s)\,ds$, $\;D^\pm(q,q)=0$,
-with $A = \partial f/\partial q + B$ and $\psi(s)=q_L+s(q_R-q_L)$. For conservative systems $D^- = G - f(q_L)$, $D^+ = f(q_R) - G$.
-Path-conservative Rusanov: $D^\pm = \tfrac12\big[f(q_R)-f(q_L) + \tilde B\,\Delta q\big] \pm \tfrac12 s_{\max}\Delta q$, $\tilde B\Delta q = \int_0^1 B(\psi)\,ds\,\Delta q$.
-
-Element update ($\ell^\pm$ = Chebyshev coefficients of the degree-$N$ $L^2(-1,1)$ Riesz representer of evaluation at $\xi=\pm1$, i.e. $\sum_j \tfrac{2j+1}{2}(\pm1)^jP_j$):
 $$
-\partial_t\hat q_i = -\frac{2}{\Delta x}\Big[\widehat{\partial_\xi \mathcal I_N f} + \widehat{\mathcal I_N(B\,\partial_\xi q_h)} + \ell^{+}D^-_{i+1/2} + \ell^{-}D^+_{i-1/2}\Big] + \widehat{\mathcal I_N S}.
+\begin{aligned}
+&\partial_t\alpha_k + u_I\partial_s\alpha_k = \mathcal R^{\alpha}_k,\\
+&\partial_t(A\alpha_k\rho_k) + \partial_s(A\alpha_k\rho_ku_k) = A\,\Gamma_k,\\
+&\partial_t(A\alpha_k\rho_ku_k) + \partial_s\big(A\alpha_k(\rho_ku_k^2+p_k)\big) - A\textstyle\sum_l P_{kl}\partial_s\alpha_l - \alpha_kp_k\partial_sA = A(\mathcal M_k + \alpha_k\rho_k\,\mathbf g\cdot\mathbf t + \tau^{w}_k),\\
+&\partial_t(A\alpha_k\rho_kE_k) + \partial_s\big(A\alpha_ku_k(\rho_kE_k+p_k)\big) - A\textstyle\sum_l P_{kl}V_{kl}\partial_s\alpha_l = A(\mathcal E_k + \alpha_k\rho_ku_k\,\mathbf g\cdot\mathbf t + q^{w}_k),\\
+&\partial_tA = 0.
+\end{aligned}
 $$
 
-### 1.2 ADER predictor (element-local)
+N-phase interface closures $P_{kl},V_{kl}$ (Hérard 2007; Müller–Hantke–Richter 2016): candidates benchmarked in L4 against the entropy inequality.
 
-Find $p_h\in Q_N$ on $\hat K$ with, for each $\xi$-mode, $\partial_\tau p + \ell^-_\tau\,(p(\cdot,-1) - q_h^n) = \tfrac{\Delta t}{2}\,\Pi_N R(p)$,
-$R(p) = -\tfrac{2}{\Delta x}(\partial_\xi\mathcal I_N f + \mathcal I_N(B\partial_\xi p)) + \mathcal I_N S$, solved by Picard iteration using the precomputed inverse of the $(N+1)^2$ temporal operator $L_\tau = \partial_\tau + \ell^-_\tau\,\mathrm{ev}_{-1}$.
+Discrete form: strong-form path-conservative DG on space-time elements, fluctuations $D^\pm$ with $D^-+D^+=\int_0^1A(\psi)\psi'ds$, element update
+$-\tfrac{2}{\Delta s}[\widehat{\partial_\xi\mathcal I_Nf}+\widehat{\mathcal I_N(B\partial_\xi q)}+\ell^+D^-+\ell^-D^+]$, upwind time-face lifting, all slabs/heat structures/kinetics assembled into one KINSOL residual.
 
-### 1.3 Corrector
+## 3. Layered roadmap
 
-$\hat q_i^{n+1} = \hat q_i^n + \tfrac{\Delta t}{2}\int_{-1}^{1}\big[\text{RHS of 1.1 evaluated on } p_h(\cdot,\tau)\big]d\tau$, with face fluctuations evaluated at CGL time nodes, DCT'd in $\tau$, integrated exactly.
+| Layer | Content | Gate | Parallel with |
+|---|---|---|---|
+| L0 | Chebyshev algebra (1D/2D/3D tensor), centerline curves from 3D points, SUNDIALS/KINSOL build + `N_Vector` wrapper, implicit space-time DG for Burgers | Spectral accuracy; order $N+1$; JFNK convergence with block preconditioner | — |
+| L1 | Single-phase quasi-1D Euler on curved pipe: $A(s)$, gravity, path-conservative $\partial_sA$, low-Mach fluctuations, positivity-preserving FV fallback | MMS; well-balanced nozzle; shock tube; Mach $10^{-3}$ | L2, L2b |
+| L2 | IF97 Chebyshev surrogates (A) $s(\rho,e)$ and (B) $f(\rho,T)$, liquid/vapour incl. metastable | Error vs reference IF97; consistency; benchmark → choose | L1, L2b |
+| L2b | Point kinetics + decay heat + poisoning (prescribed reactivity) | Analytic/reference PKE solutions (step/ramp reactivity), ANS-5.1 tables, Xe transients; order $2N+1$ at slab ends | L1, L2 |
+| L3 | Two-phase water/steam BN with full relaxation, residual $\alpha$, positivity | BN Riemann problems; Edwards–O'Brien blowdown | L5a |
+| L4 | n-phase BN with NCG phases, N-phase closures, gas–gas relaxation | Entropy production; 3-phase Riemann; N₂ injection | L5b |
+| L5a | Radial heat structures (rod/pipe/annulus), wall coupling, kinetics feedback hookup | Analytic conduction; heated pipe; coupled kinetics–rod test | L3 |
+| L5b | Wall friction/heat transfer: single-phase → boiling, CHF, post-CHF | Correlation reproduction; heated channel | L4 |
+| L6 | Networks: junctions, 0D volumes, BCs, valves, breaks/critical flow | Junction conservation; natural-circulation loop; break blowdown | — |
+| L7 | Pumps (homologous), pressurizer, two-sided SG, SITs with N₂, trips/control | Component tests | partly |
+| L8 | APR1400 DCD: Ch.15 non-LOCA (15.1–15.3) → SGTR (15.6.3) → SBLOCA → LBLOCA (15.6.5) → Ch.6 containment | Trends/timings vs DCD with documented discrepancies | — |
 
-## 2. Work breakdown and ownership
+Every layer: unit tests, verification report (`docs/gates/Lx.md`), independent review agent, user approval.
 
-Subagents edit **only** the files they own; the lead owns `CMakeLists.txt`, `include/stdg/core.hpp`, `tests/test_util.hpp`, this plan, and all git commits.
+## 4. Open benchmark items (decided by data, not upfront)
 
-| Phase | Work package | Owner | Files | Depends on |
-|---|---|---|---|---|
-| 1 | WP-A Chebyshev coefficient algebra | agent A | `include/stdg/cheb/*`, `tests/cheb/*` | — |
-| 1 | WP-B BN physics (EOS, flux, NCP, waves, relaxation) | agent B | `include/stdg/bn/*`, `tests/bn/*` | — |
-| 2 | WP-C Fluctuations + 1st-order path-conservative FV reference solver | agent C | `include/stdg/bn/fluctuations.hpp`, `include/stdg/fv/*`, `tests/fv/*`, `apps/fv_*` | B |
-| 2 | WP-D DG element operator, ADER predictor, corrector | agent D | `include/stdg/dg/*`, `include/stdg/time/*`, `tests/dg/*` | A, B (C's fluctuation interface) |
-| 3 | WP-E a posteriori subcell limiter, Riemann problem driver | agent E | `include/stdg/limit/*`, `apps/riemann*` | C, D |
-| 3 | WP-F Verification: MMS convergence, Riemann benchmarks vs FV reference | agent F | `tests/verification/*`, `docs/verification.md` | D, E |
-| 4 | WP-R Independent code/maths review (not anchored on author's reasoning) | agent R | report only | all |
+EOS surrogate (A) vs (B); dealiasing (none vs padded); positivity (constraints vs transform); N-phase closures; preconditioner variants; polynomial degree range (expected $N=2$–$6$).
 
-Acceptance gates (lead checks before commit): clean build with `-Wall -Wextra -Wpedantic -Werror` on GCC and Clang, all CTest tests pass, documented convergence orders.
+## 5. Deferred
 
-## 3. Deferred (v2)
-
-Implicit space-time slabs (JFNK, block-Jacobi preconditioning), stiff/instantaneous relaxation, Osher-type fluctuations, multi-D tensor elements, dealiasing by padding.
+MPI/GPU, axial wall conduction, complementarity formulation for phase disappearance, multi-D components.
