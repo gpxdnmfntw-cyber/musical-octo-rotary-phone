@@ -85,7 +85,9 @@ class Patch:
         NaN beyond the declared interval."""
         u = np.asarray(u, float)
         side = np.where(u > 1, 1, np.where(u < -1, -1, 0))
-        ok = np.isfinite(u) & (np.abs(u) <= 1 + self.du)
+        # interval guard by construction (format section 3): d = |u| - 1 <= du, tau clamped to [-1, 1]
+        with np.errstate(invalid="ignore"):
+            ok = np.isfinite(u) & (np.abs(u) - 1 <= self.du)
         A = [np.full(u.shape, np.nan) for _ in range(4)]
         W = [np.full(u.shape, np.nan) for _ in range(4)]
         m = (side == 0) & ok
@@ -96,7 +98,7 @@ class Patch:
             m = (side == s) & ok
             if not m.any():
                 continue
-            tau = 2 * s * (u[m] - s) / self.du - 1
+            tau = np.clip(2 * (np.abs(u[m]) - 1) / self.du - 1, -1.0, 1.0)
             sc = 2 * s / self.du
             for k in range(4):
                 A[k][m] = cheb.val1(self.a_ext[s], tau, k) * sc ** k
@@ -107,7 +109,7 @@ class Patch:
         """D[(i, j)] = d^i_X d^j_u S, i + j <= 3, with the extension; and the geometric status."""
         side_X = np.where(X > 1, 1, np.where(X < -1, -1, 0))
         with np.errstate(invalid="ignore"):
-            ok = ok & np.isfinite(X) & (np.abs(X) <= 1 + self.dX)
+            ok = ok & np.isfinite(X) & (np.abs(X) - 1 <= self.dX)
         status = np.where(ok, np.where((side_X == 0) & (side_u == 0), IN_TABLE, EXTENDED), INVALID)
         D = {(i, j): np.full(X.shape, np.nan) for i in range(4) for j in range(4 - i)}
         for sx in (-1, 0, 1):
@@ -115,8 +117,9 @@ class Patch:
                 m = (side_X == sx) & (side_u == su) & ok
                 if not m.any():
                     continue
-                lx, fx = (X[m], 1.0) if sx == 0 else (2 * sx * (X[m] - sx) / self.dX - 1, 2 * sx / self.dX)
-                lu, fu = (u[m], 1.0) if su == 0 else (2 * su * (u[m] - su) / self.du - 1, 2 * su / self.du)
+                clip = lambda d, dm: np.clip(2 * d / dm - 1, -1.0, 1.0)  # noqa: E731
+                lx, fx = (X[m], 1.0) if sx == 0 else (clip(np.abs(X[m]) - 1, self.dX), 2 * sx / self.dX)
+                lu, fu = (u[m], 1.0) if su == 0 else (clip(np.abs(u[m]) - 1, self.du), 2 * su / self.du)
                 G = self.pieces[sx, su]
                 for (i, j) in D:
                     D[i, j][m] = cheb.val2(cheb.der2(G, i, j), lx, lu) * fx ** i * fu ** j

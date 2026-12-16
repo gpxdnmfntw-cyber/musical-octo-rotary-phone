@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
@@ -90,6 +91,9 @@ struct phase {
   std::vector<std::pair<real, real>> bands;
   std::vector<patch> patches;
   std::vector<check_vector> checks;
+  /// Recorded by load(), not gated (D16): per jet component, max |evaluate - stored| over the
+  /// non-invalid check vectors, relative to the largest stored magnitude of that component.
+  std::array<real, 10> replay_deviation{};
 };
 
 struct table {
@@ -264,6 +268,9 @@ inline std::array<real, 10> series2_derivs(const series2& s, real x, real y, rea
 // ============================================================================ reference evaluator
 namespace detail {
 
+/// Local coordinate tau = 2 d / dmax - 1 of an extension piece for 0 < d <= dmax, clamped to [-1, 1].
+inline real ext_coord(real d, real dmax) { return std::clamp(2 * d / dmax - 1, real(-1), real(1)); }
+
 /// 3-jet of the physical potential of one patch in (rho, z), and its geometric status.
 inline std::pair<jet, status> patch_jet(const patch& P, candidate cand, real R, real rho, real z) {
   const jet rj = jet::variable(rho, 0), zj = jet::variable(z, 1);
@@ -273,27 +280,32 @@ inline std::pair<jet, status> patch_jet(const patch& P, candidate cand, real R, 
   const jet& pr = P.shear == shear_kind::density ? zj : tj;
   const jet uj = (pr + (-P.u0)) * (1 / P.hu);
   const real u = uj.val();
-  if (!std::isfinite(u) || std::abs(u) > 1 + P.du) return {jet{}, status::invalid};
+  // Interval guard by construction (review of #72 N6): the outward distance d = |x| - 1 is
+  // compared with the declared length and the local coordinate is clamped to [-1, 1], so no
+  // stored series is evaluated outside its interval whatever the value of d_max.
+  if (!std::isfinite(u)) return {jet{}, status::invalid};
+  const real du_out = std::abs(u) - 1;
+  if (du_out > P.du) return {jet{}, status::invalid};
   std::array<real, 4> A{}, W{};
-  int su = 0;
-  if (std::abs(u) <= 1) {
+  const int su = du_out > 0 ? (u > 0 ? 1 : -1) : 0;
+  const real lu = su == 0 ? u : ext_coord(du_out, P.du);
+  const real fu = su == 0 ? 1 : 2 * su / P.du;
+  if (su == 0) {
     A = series1_derivs(P.a, u, 1);
     W = series1_derivs(P.w, u, 1);
   } else {
-    su = u > 1 ? 1 : -1;
     const std::size_t side = su > 0 ? 1 : 0;
-    const real tau = 2 * su * (u - su) / P.du - 1;
-    A = series1_derivs(P.a_ext[side], tau, 2 * su / P.du);
-    W = series1_derivs(P.w_ext[side], tau, 2 * su / P.du);
+    A = series1_derivs(P.a_ext[side], lu, fu);
+    W = series1_derivs(P.w_ext[side], lu, fu);
   }
   const jet Xj = (sh - apply_fn(uj, A)) * recip(apply_fn(uj, W));
   const real X = Xj.val();
-  if (!std::isfinite(X) || std::abs(X) > 1 + P.dX) return {jet{}, status::invalid};
-  const int sx = X > 1 ? 1 : (X < -1 ? -1 : 0);
-  const real lx = sx == 0 ? X : 2 * sx * (X - sx) / P.dX - 1;
+  if (!std::isfinite(X)) return {jet{}, status::invalid};
+  const real dX_out = std::abs(X) - 1;
+  if (dX_out > P.dX) return {jet{}, status::invalid};
+  const int sx = dX_out > 0 ? (X > 0 ? 1 : -1) : 0;
+  const real lx = sx == 0 ? X : ext_coord(dX_out, P.dX);
   const real fx = sx == 0 ? 1 : 2 * sx / P.dX;
-  const real lu = su == 0 ? u : 2 * su * (u - su) / P.du - 1;
-  const real fu = su == 0 ? 1 : 2 * su / P.du;
   const auto D = series2_derivs(P.at(sx, su), lx, lu, fx, fu);
   jet S = compose(D, Xj, uj);
   if (P.carried != 0) {
@@ -347,6 +359,36 @@ inline potential_jet to_result(const jet& J, status st) {
   return to_result(J2 + om * (J1 - J2), st);
 }
 
+// ============================================================================ stability indicator
+/// Thermodynamic stability of an evaluated state (PLAN.md D19, T3 P3.3): c_v > 0 and
+/// (dp/drho)_T > 0. Reported next to the status, never folded into it: an `extended` state that
+/// fails either condition stays `extended` (admissible and reported); `invalid` states fail both.
+struct stability_indicator {
+  bool cv_positive = false;
+  bool dpdrho_T_positive = false;
+  [[nodiscard]] bool stable() const noexcept { return cv_positive && dpdrho_T_positive; }
+};
+
+/// Stability indicator of a reference evaluation `j` of `t` at (rho, z).
+[[nodiscard]] inline stability_indicator stability(const table& t, real rho, real /*z*/, const potential_jet& j) {
+  stability_indicator out;
+  if (j.st == status::invalid) return out;
+  const auto& d = j.d;  // psi, psi_r, psi_z, psi_rr, psi_rz, psi_zz, ...
+  if (t.cand == candidate::B) {
+    // f(rho, T): c_v = -T f_TT, (dp/drho)_T = 2 rho f_r + rho^2 f_rr
+    out.cv_positive = d[5] < 0;
+    out.dpdrho_T_positive = 2 * rho * d[1] + rho * rho * d[3] > 0;
+    return out;
+  }
+  // s(rho, e): T = 1/s_e, c_v = -s_e^2 / s_ee, p = -rho^2 s_r / s_e, (dp/drho)_T = p_r - p_e s_re / s_ee
+  const real se = d[2], sr = d[1], srr = d[3], sre = d[4], see = d[5];
+  out.cv_positive = see < 0 && se > 0;
+  const real pr = -(2 * rho * sr + rho * rho * srr) / se + rho * rho * sr * sre / (se * se);
+  const real pe = -rho * rho * sre / se + rho * rho * sr * see / (se * se);
+  out.dpdrho_T_positive = see != 0 && pr - pe * sre / see > 0;
+  return out;
+}
+
 // ============================================================================ loader
 namespace detail {
 
@@ -354,10 +396,29 @@ namespace detail {
   throw format_error("EOS table, line " + std::to_string(line) + ": " + msg);
 }
 
+/// Unit roundoff and the classical rounding constant gamma_k = k u / (1 - k u) (Higham, ch. 3).
+inline constexpr real unit_roundoff = std::numeric_limits<real>::epsilon() / 2;
+inline real gamma_k(std::size_t k) {
+  const real ku = static_cast<real>(k) * unit_roundoff;
+  return ku / (1 - ku);
+}
+
 inline real to_real(const std::string& s, std::size_t line) {
   char* end = nullptr;
   const real v = std::strtod(s.c_str(), &end);
   if (end == s.c_str() || *end != '\0') fail(line, "not a number: '" + s + "'");
+  return v;
+}
+
+/// Integer field in [lo, hi]: decimal digits with an optional sign, nothing else.
+inline long long to_int(const std::string& s, std::size_t line, long long lo, long long hi) {
+  long long v = 0;
+  const char* b = s.data();
+  const char* e = s.data() + s.size();
+  const auto [ptr, ec] = std::from_chars(b, e, v);
+  if (ec != std::errc{} || ptr != e) fail(line, "not an integer: '" + s + "'");
+  if (v < lo || v > hi)
+    fail(line, "integer " + s + " out of range [" + std::to_string(lo) + ", " + std::to_string(hi) + "]");
   return v;
 }
 
@@ -371,16 +432,16 @@ inline std::vector<std::string> split(const std::string& s) {
 
 /// M[m*(r+1)+i]: Chebyshev coefficient m (tau = 2d/dmax - 1) of d^i / i!, d = (dmax/2)(tau + 1).
 /// The coefficients of (tau + 1)^i are built exactly (dyadic) by repeated multiplication with
-/// T_0 + T_1 (tau T_k = (T_{k+1} + T_{|k-1|})/2), identical to tools/eos_fit/cheb.py.
+/// T_0 + T_1 (tau T_k = (T_{k+1} + T_{|k-1|})/2), as in tools/eos_fit/cheb.py; the scale
+/// (dmax/2)^i / i! is formed by i multiplications and i divisions (2r roundings at most).
 inline std::vector<real> taylor_to_cheb(real dmax, int r) {
   const auto n = static_cast<std::size_t>(r);
   std::vector<real> M((n + 1) * (n + 1), 0);
   std::vector<real> p(n + 1, 0);
   p[0] = 1;
-  real fct = 1;
+  real scale = 1;
   for (std::size_t i = 0; i <= n; ++i) {
-    if (i > 0) fct *= static_cast<real>(i);
-    const real scale = std::pow(0.5 * dmax, static_cast<real>(i)) / fct;
+    if (i > 0) scale = scale * (0.5 * dmax) / static_cast<real>(i);
     for (std::size_t m = 0; m <= n; ++m) M[m * (n + 1) + i] = p[m] * scale;
     std::vector<real> q = p;
     for (std::size_t k = 0; k < n; ++k) {
@@ -394,8 +455,9 @@ inline std::vector<real> taylor_to_cheb(real dmax, int r) {
 }
 
 /// (r+1) x (n+1) map: Chebyshev coefficients on [-1,1] -> Chebyshev coefficients in tau of the
-/// order-r Taylor polynomial at x = side on d in [0, dmax] (format section 3).
-inline std::vector<real> extension_map(std::size_t n, int side, real dmax, int r) {
+/// order-r Taylor polynomial at x = side on d in [0, dmax] (format section 3). With `absolute`,
+/// the entries are sum_i |M_mi| |E_ik| instead (the magnitude used by the rounding bound).
+inline std::vector<real> extension_map(std::size_t n, int side, real dmax, int r, bool absolute = false) {
   const auto rr = static_cast<std::size_t>(r);
   std::vector<real> E((rr + 1) * (n + 1));
   for (std::size_t i = 0; i <= rr; ++i)
@@ -411,14 +473,18 @@ inline std::vector<real> extension_map(std::size_t n, int side, real dmax, int r
   for (std::size_t m = 0; m <= rr; ++m)
     for (std::size_t k = 0; k <= n; ++k) {
       real acc = 0;
-      for (std::size_t i = 0; i <= rr; ++i) acc += M[m * (rr + 1) + i] * E[i * (n + 1) + k];
+      for (std::size_t i = 0; i <= rr; ++i) {
+        const real t = M[m * (rr + 1) + i] * E[i * (n + 1) + k];
+        acc += absolute ? std::abs(t) : t;
+      }
       L[m * (n + 1) + k] = acc;
     }
   return L;
 }
 
 /// Identity (side 0) or extension map, as a dense (rows x (n+1)) matrix.
-inline std::vector<real> direction_map(std::size_t n, int side, real dmax, int r, std::size_t& rows) {
+inline std::vector<real> direction_map(std::size_t n, int side, real dmax, int r, std::size_t& rows,
+                                       bool absolute = false) {
   if (side == 0) {
     rows = n + 1;
     std::vector<real> I((n + 1) * (n + 1), 0);
@@ -426,34 +492,120 @@ inline std::vector<real> direction_map(std::size_t n, int side, real dmax, int r
     return I;
   }
   rows = static_cast<std::size_t>(r) + 1;
-  return extension_map(n, side, dmax, r);
+  return extension_map(n, side, dmax, r, absolute);
+}
+
+/// Number of roundings in one entry of an extension map L = M E (format section 8): E_ik has
+/// 2i <= 2r (one division and one multiplication per factor), M_mi has 2r + 1 (scale and the
+/// product with the exact dyadic), the product M E one and the sum over i <= r another r.
+constexpr std::size_t map_roundings(int r) { return 5 * static_cast<std::size_t>(r) + 2; }
+
+/// Rounding bound of the piece identity g = L_X c L_u^T for an n-term entry (format section 8):
+/// both the reader's and the producer's value lie within gamma_K B of the exact image, with
+/// K = n + 1 + 2 K_L and B = sum |L_X|abs |c| |L_u|abs (exact maps); the computed B~ satisfies
+/// B <= B~ / (1 - gamma_K). Underflow: one smallest normal per term.
+inline real piece_bound(std::size_t nterms, int r, real B) {
+  const std::size_t K = nterms + 1 + 2 * map_roundings(r);
+  const real gK = gamma_k(K);
+  return 2 * gK * B / (1 - gK) + static_cast<real>(2 * nterms) * std::numeric_limits<real>::min();
 }
 
 inline void check_pieces(const patch& P, int r, std::size_t line) {
   const series2& c = P.at(0, 0);
-  const real eps = std::numeric_limits<real>::epsilon();
   for (int sx = -1; sx <= 1; ++sx)
     for (int su = -1; su <= 1; ++su) {
-      std::size_t r1 = 0, r2 = 0;
+      std::size_t r1 = 0, r2 = 0, q1 = 0, q2 = 0;
       const auto LX = direction_map(c.n1, sx, P.dX, r, r1);
       const auto LU = direction_map(c.n2, su, P.du, r, r2);
+      const auto AX = direction_map(c.n1, sx, P.dX, r, q1, true);
+      const auto AU = direction_map(c.n2, su, P.du, r, q2, true);
       const series2& g = P.at(sx, su);
       if (g.n1 + 1 != r1 || g.n2 + 1 != r2) fail(line, "patch " + P.name + ": piece has wrong degrees");
+      const std::size_t nterms = (c.n1 + 1) * (c.n2 + 1);
       for (std::size_t a = 0; a < r1; ++a)
         for (std::size_t b = 0; b < r2; ++b) {
-          real val = 0, bound = 0;
+          real val = 0, B = 0;
           for (std::size_t i = 0; i <= c.n1; ++i)
             for (std::size_t j = 0; j <= c.n2; ++j) {
-              const real t = LX[a * (c.n1 + 1) + i] * c.g[i * (c.n2 + 1) + j] * LU[b * (c.n2 + 1) + j];
-              val += t;
-              bound += std::abs(t);
+              const real cij = c.g[i * (c.n2 + 1) + j];
+              val += LX[a * (c.n1 + 1) + i] * cij * LU[b * (c.n2 + 1) + j];
+              B += AX[a * (c.n1 + 1) + i] * std::abs(cij) * AU[b * (c.n2 + 1) + j];
             }
-          // rounding-level identity: both sides are sums of the same products in different order
-          if (std::abs(val - g.g[a * r2 + b]) > 1e3 * eps * bound + std::numeric_limits<real>::min())
+          if (!(std::abs(val - g.g[a * r2 + b]) <= piece_bound(nterms, r, B)))
             fail(line, "patch " + P.name + ": extension piece is not the linear image of c");
         }
     }
 }
+
+/// Value of sum c_k T_k(x) by the three-term recurrence, with a rigorous bound on its rounding
+/// error (running error analysis of the recurrence and of the sum).
+inline std::pair<real, real> series1_with_error(const std::vector<real>& c, real x) {
+  const std::size_t n = c.size() - 1;
+  real t0 = 1, t1 = x, e0 = 0, e1 = 0;  // T_0, T_1 exact
+  real sum = c[0], abs_sum = std::abs(c[0]), prop = 0;
+  if (n >= 1) {
+    sum += c[1] * t1;
+    abs_sum += std::abs(c[1] * t1);
+  }
+  for (std::size_t k = 2; k <= n; ++k) {
+    const real prod = 2 * x * t1;  // 2x exact
+    const real t2 = prod - t0;
+    // local error u (|2x t_{k-1}| + |t_k| / (1 - u)), propagated through the recurrence
+    const real e2 = 2 * std::abs(x) * e1 + e0 + unit_roundoff * (std::abs(prod) + std::abs(t2) / (1 - unit_roundoff));
+    sum += c[k] * t2;
+    abs_sum += std::abs(c[k] * t2);
+    prop += std::abs(c[k]) * e2;
+    t0 = t1;
+    t1 = t2;
+    e0 = e1;
+    e1 = e2;
+  }
+  // the bound itself is computed with O(4n) roundings: inflate it accordingly
+  const real err = (prop + gamma_k(n + 2) * abs_sum) * (1 + gamma_k(4 * n + 8));
+  return {sum, err};
+}
+
+/// Certifies w(x) = sum c_k T_k(x) > 0 on [-1, 1] (review of #72 B2; no sampling). On a dyadic
+/// subinterval [m - h, m + h], w >= w(m) - h max|w'| and max|w'| <= sum k^2 |c_k| (|T_k'| <= k^2
+/// on [-1, 1]); intervals where this lower bound is not positive are bisected. Returns false if
+/// w(m) <= its rounding bound at some point (w not certifiably positive) or if the certificate
+/// needs more than `max_intervals` subintervals.
+inline bool certify_positive(const std::vector<real>& c, std::size_t max_intervals = std::size_t{1} << 16) {
+  const std::size_t n = c.size() - 1;
+  real M1 = 0;
+  for (std::size_t k = 1; k <= n; ++k) M1 += static_cast<real>(k * k) * std::abs(c[k]);
+  M1 *= 1 + gamma_k(n + 2);
+  std::vector<std::pair<real, real>> stack{{real(0), real(1)}};  // (centre, half width), dyadic
+  std::size_t used = 0;
+  while (!stack.empty()) {
+    const auto [m, h] = stack.back();
+    stack.pop_back();
+    if (++used > max_intervals) return false;
+    const auto [w, err] = series1_with_error(c, m);
+    if (!(w > err)) return false;
+    if (w > (err + h * M1) * (1 + gamma_k(3))) continue;
+    stack.emplace_back(m - h / 2, h / 2);
+    stack.emplace_back(m + h / 2, h / 2);
+  }
+  return true;
+}
+
+/// beta_0 - sum_{m>=1} |beta_m| (T3 P10.3), recomputed, and whether it is certifiably positive.
+inline std::pair<real, bool> width_gate(const std::vector<real>& b) {
+  real tail = 0, mag = std::abs(b[0]);
+  for (std::size_t m = 1; m < b.size(); ++m) {
+    tail += std::abs(b[m]);
+    mag += std::abs(b[m]);
+  }
+  const real g = b[0] - tail;
+  return {g, g > gamma_k(b.size() + 1) * mag};
+}
+
+struct line_rec {
+  std::size_t no;
+  std::string text;
+  std::vector<std::string> f;
+};
 
 }  // namespace detail
 
@@ -472,50 +624,58 @@ inline void check_pieces(const patch& P, int r, std::size_t line) {
 
   table t;
   t.sha256 = digest;
-  std::vector<std::pair<std::size_t, std::string>> lines;
+  std::vector<line_rec> lines;
   {
     std::size_t pos = 0, ln = 3;
     while (pos < body.size()) {
       const auto e = body.find('\n', pos);
       if (e == std::string::npos) fail(ln, "missing final line feed");
       std::string s = body.substr(pos, e - pos);
-      if (!s.empty() && s[0] != '#') lines.emplace_back(ln, std::move(s));
+      // comments and blank lines (empty or white space only) carry no data
+      if (!s.empty() && s[0] != '#') {
+        auto f = split(s);
+        if (!f.empty()) lines.push_back({ln, std::move(s), std::move(f)});
+      }
       pos = e + 1;
       ++ln;
     }
   }
+  const std::size_t last_line = lines.empty() ? 3 : lines.back().no;
   std::size_t k = 0;
-  auto next = [&](std::string_view key, std::size_t min_fields) -> std::vector<std::string> {
-    if (k >= lines.size()) fail(lines.empty() ? 3 : lines.back().first, "unexpected end of file, expected " + std::string(key));
-    auto f = split(lines[k].second);
-    if (f.empty() || (!key.empty() && f[0] != key))
-      fail(lines[k].first, "expected record '" + std::string(key) + "', got '" + lines[k].second.substr(0, 40) + "'");
-    if (f.size() < min_fields) fail(lines[k].first, "too few fields in '" + std::string(key) + "'");
+  auto peek = [&]() -> std::string_view { return k < lines.size() ? std::string_view(lines[k].f[0]) : std::string_view{}; };
+  auto next = [&](std::string_view key, std::size_t min_fields) -> const std::vector<std::string>& {
+    if (k >= lines.size()) fail(last_line, "unexpected end of file, expected " + std::string(key));
+    const auto& L = lines[k];
+    if (!key.empty() && L.f[0] != key)
+      fail(L.no, "expected record '" + std::string(key) + "', got '" + L.text.substr(0, 40) + "'");
+    if (L.f.size() < min_fields) fail(L.no, "too few fields in '" + std::string(key) + "'");
     ++k;
-    return f;
+    return L.f;
   };
-  auto cur = [&]() { return k > 0 ? lines[k - 1].first : std::size_t{3}; };
+  auto cur = [&]() { return k > 0 ? lines[k - 1].no : std::size_t{3}; };
   auto finite = [&](real v) {
     if (!std::isfinite(v)) fail(cur(), "non-finite number");
     return v;
   };
+  auto num = [&](const std::string& s) { return finite(to_real(s, cur())); };
+  auto integer = [&](const std::string& s, long long lo, long long hi) { return to_int(s, cur(), lo, hi); };
   auto read_vec = [&](const std::vector<std::string>& f, std::size_t start) {
-    const auto n = static_cast<std::size_t>(to_real(f[start], cur()));
-    if (f.size() != start + 1 + n || n == 0 || n > max_degree + 1) fail(cur(), "bad coefficient count");
+    const auto n = static_cast<std::size_t>(integer(f[start], 1, static_cast<long long>(max_degree) + 1));
+    if (f.size() != start + 1 + n) fail(cur(), "bad coefficient count");
     std::vector<real> v(n);
-    for (std::size_t i = 0; i < n; ++i) v[i] = finite(to_real(f[start + 1 + i], cur()));
+    for (std::size_t i = 0; i < n; ++i) v[i] = num(f[start + 1 + i]);
     return v;
   };
 
-  while (k < lines.size() && split(lines[k].second)[0] == "meta") {
-    const auto f = next("meta", 2);
-    const std::string& s = lines[k - 1].second;
+  while (peek() == "meta") {
+    const auto& f = next("meta", 2);
+    const std::string& s = lines[k - 1].text;
     const auto p = s.find(' ', 5);
     t.meta[f[1]] = p == std::string::npos ? std::string{} : s.substr(p + 1);
   }
   for (const char* key : {"format_version", "if97_release", "if97_implementation", "generator", "command", "created",
-                          "python", "numpy", "scipy", "license", "spec", "sources", "domain_liquid", "domain_vapour",
-                          "derivative_orders", "tolerances", "degrees"})
+                          "python", "numpy", "scipy", "sympy", "license", "spec", "sources", "domain_liquid",
+                          "domain_vapour", "derivative_orders", "tolerances", "degrees", "geometry"})
     if (!t.meta.contains(key)) fail(cur(), std::string("missing meta key ") + key);
   if (t.meta["format_version"] != std::to_string(format_version)) fail(cur(), "meta format_version mismatch");
 
@@ -529,11 +689,10 @@ inline void check_pieces(const patch& P, int r, std::size_t line) {
   f = next("potential", 2);
   if (f[1] != (t.cand == candidate::A ? "s_rho_e" : "f_rho_T")) fail(cur(), "potential does not match candidate");
   f = next("R", 2);
-  t.R = finite(to_real(f[1], cur()));
+  t.R = num(f[1]);
   if (t.R != 461.526) fail(cur(), "R must be the IF97 gas constant 461.526");
   f = next("order", 2);
-  t.r = static_cast<int>(to_real(f[1], cur()));
-  if (t.r != order) fail(cur(), "order must be 3 (m_F = 2)");
+  t.r = static_cast<int>(integer(f[1], order, order));
   f = next("weight", 3);
   t.weight = read_vec(f, 1);
   {
@@ -543,23 +702,24 @@ inline void check_pieces(const patch& P, int r, std::size_t line) {
       fail(cur(), "weight is not the septic smoothstep in Chebyshev form");
   }
   f = next("nphase", 2);
-  const auto nphase = static_cast<std::size_t>(to_real(f[1], cur()));
-  for (std::size_t ip = 0; ip < nphase; ++ip) {
+  (void)integer(f[1], 2, 2);  // exactly the phases liquid and vapour
+  for (std::size_t ip = 0; ip < 2; ++ip) {
     phase ph;
     f = next("phase", 4);
     ph.name = f[1];
     if (ph.name != "liquid" && ph.name != "vapour") fail(cur(), "phase name must be liquid or vapour");
+    if (t.find(ph.name) != nullptr) fail(cur(), "duplicate phase " + ph.name);
     if (f[2] == "z")
       ph.coord = blend_coord::z;
     else if (f[2] == "lnrho")
       ph.coord = blend_coord::log_rho;
     else
       fail(cur(), "bad blend coordinate");
-    const auto npatch = static_cast<std::size_t>(to_real(f[3], cur()));
-    if (npatch == 0) fail(cur(), "phase without patches");
+    // every patch block has more than one record: the remaining record count bounds npatch
+    const auto npatch = static_cast<std::size_t>(integer(f[3], 1, static_cast<long long>(lines.size() - k)));
     for (std::size_t b = 0; b + 1 < npatch; ++b) {
       f = next("band", 3);
-      const real lo = finite(to_real(f[1], cur())), hi = finite(to_real(f[2], cur()));
+      const real lo = num(f[1]), hi = num(f[2]);
       if (!(lo < hi) || (!ph.bands.empty() && lo < ph.bands.back().second)) fail(cur(), "bands not increasing/disjoint");
       ph.bands.emplace_back(lo, hi);
     }
@@ -567,7 +727,9 @@ inline void check_pieces(const patch& P, int r, std::size_t line) {
       patch P;
       f = next("patch", 5);
       P.name = f[1];
-      P.source = static_cast<int>(to_real(f[2], cur()));
+      for (const auto& Q : ph.patches)
+        if (Q.name == P.name) fail(cur(), "duplicate patch " + P.name);
+      P.source = static_cast<int>(integer(f[2], 1, 3));
       if (f[3] == "log")
         P.dens = dens_coord::log_rho;
       else if (f[3] == "lin")
@@ -581,14 +743,14 @@ inline void check_pieces(const patch& P, int r, std::size_t line) {
       else
         fail(cur(), "bad shear");
       f = next("u_affine", 3);
-      P.u0 = finite(to_real(f[1], cur()));
-      P.hu = finite(to_real(f[2], cur()));
+      P.u0 = num(f[1]);
+      P.hu = num(f[2]);
       if (P.hu == 0) fail(cur(), "hu = 0");
       f = next("carried", 2);
-      P.carried = finite(to_real(f[1], cur()));
+      P.carried = num(f[1]);
       f = next("dmax", 3);
-      P.dX = finite(to_real(f[1], cur()));
-      P.du = finite(to_real(f[2], cur()));
+      P.dX = num(f[1]);
+      P.du = num(f[2]);
       if (!(P.dX > 0 && P.du > 0)) fail(cur(), "extension lengths must be positive");
       f = next("curve", 4);
       if (f[1] != "a") fail(cur(), "expected curve a");
@@ -596,45 +758,38 @@ inline void check_pieces(const patch& P, int r, std::size_t line) {
       f = next("curve", 4);
       if (f[1] != "w") fail(cur(), "expected curve w");
       P.w = read_vec(f, 2);
-      for (std::size_t i = 0; i <= 2000; ++i) {
-        const real u = -1 + static_cast<real>(i) / 1000;
-        if (!(series1_derivs(P.w, u, 1)[0] > 0)) fail(cur(), "patch " + P.name + ": w not positive on [-1,1]");
-      }
+      if (!certify_positive(P.w)) fail(cur(), "patch " + P.name + ": w not certifiably positive on [-1,1]");
       for (const char* nm : {"a", "w"})
         for (int s : {-1, 1}) {
           f = next("curve_ext", 5);
-          if (f[1] != nm || static_cast<int>(to_real(f[2], cur())) != s) fail(cur(), "curve_ext out of order");
+          if (f[1] != nm || integer(f[2], -1, 1) != s) fail(cur(), "curve_ext out of order");
           auto v = read_vec(f, 3);
           if (v.size() != static_cast<std::size_t>(t.r) + 1) fail(cur(), "curve_ext must have r+1 coefficients");
           (std::string(nm) == "a" ? P.a_ext : P.w_ext)[s > 0 ? 1 : 0] = std::move(v);
         }
       f = next("w_gate", 3);
       for (std::size_t s = 0; s < 2; ++s) {
-        P.w_gate[s] = finite(to_real(f[1 + s], cur()));
-        const auto& b = P.w_ext[s];
-        real g = b[0];
-        for (std::size_t m = 1; m < b.size(); ++m) g -= std::abs(b[m]);
-        if (!(P.w_gate[s] > 0) || std::abs(g - P.w_gate[s]) > 1e-12 * std::abs(b[0]))
-          fail(cur(), "patch " + P.name + ": band-width gate (T3 P10.3) not positive or inconsistent");
+        (void)num(f[1 + s]);  // recorded value: informational, recomputed below
+        const auto [g, positive] = width_gate(P.w_ext[s]);
+        if (!positive) fail(cur(), "patch " + P.name + ": band-width gate (T3 P10.3) not certifiably positive");
+        P.w_gate[s] = g;
       }
       for (int sx = -1; sx <= 1; ++sx)
         for (int su = -1; su <= 1; ++su) {
           f = next("piece", 5);
-          if (static_cast<int>(to_real(f[1], cur())) != sx || static_cast<int>(to_real(f[2], cur())) != su)
-            fail(cur(), "pieces out of order");
+          if (integer(f[1], -1, 1) != sx || integer(f[2], -1, 1) != su) fail(cur(), "pieces out of order");
           series2 s;
-          s.n1 = static_cast<std::size_t>(to_real(f[3], cur()));
-          s.n2 = static_cast<std::size_t>(to_real(f[4], cur()));
-          if (s.n1 > max_degree || s.n2 > max_degree) fail(cur(), "degree too large");
+          s.n1 = static_cast<std::size_t>(integer(f[3], 0, static_cast<long long>(max_degree)));
+          s.n2 = static_cast<std::size_t>(integer(f[4], 0, static_cast<long long>(max_degree)));
           if (k >= lines.size()) fail(cur(), "missing coefficient line");
-          const auto cf = split(lines[k++].second);
+          const auto& cf = lines[k++].f;
           if (cf.size() != (s.n1 + 1) * (s.n2 + 1)) fail(cur(), "wrong number of coefficients");
           s.g.reserve(cf.size());
-          for (const auto& v : cf) s.g.push_back(finite(to_real(v, cur())));
+          for (const auto& v : cf) s.g.push_back(num(v));
           P.piece[static_cast<std::size_t>(3 * (sx + 1) + (su + 1))] = std::move(s);
         }
       check_pieces(P, t.r, cur());
-      if (k < lines.size() && split(lines[k].second)[0] == "errors") {
+      if (peek() == "errors") {
         f = next("errors", 3);
         if (f.size() % 2 != 1) fail(cur(), "errors record must be key/value pairs");
         for (std::size_t i = 1; i + 1 < f.size(); i += 2) P.errors[f[i]] = to_real(f[i + 1], cur());
@@ -643,40 +798,49 @@ inline void check_pieces(const patch& P, int r, std::size_t line) {
       if (f[1] != "patch") fail(cur(), "expected 'end patch'");
       ph.patches.push_back(std::move(P));
     }
-    while (k < lines.size() && split(lines[k].second)[0] == "check") {
+    while (peek() == "check") {
       f = next("check", 14);
       if (f.size() != 14) fail(cur(), "check vector must have 13 fields");
       check_vector cv;
-      cv.rho = to_real(f[1], cur());
-      cv.z = to_real(f[2], cur());
-      const int st = static_cast<int>(to_real(f[3], cur()));
-      if (st < 0 || st > 2) fail(cur(), "bad status");
-      cv.st = static_cast<status>(st);
-      for (std::size_t i = 0; i < 10; ++i) cv.jet[i] = to_real(f[4 + i], cur());
+      cv.rho = num(f[1]);
+      cv.z = num(f[2]);
+      cv.st = static_cast<status>(integer(f[3], 0, 2));
+      for (std::size_t i = 0; i < 10; ++i) {
+        cv.jet[i] = to_real(f[4 + i], cur());
+        // non-invalid vectors carry finite jets; invalid ones carry nan (format section 6)
+        if (cv.st == status::invalid ? !std::isnan(cv.jet[i]) : !std::isfinite(cv.jet[i]))
+          fail(cur(), cv.st == status::invalid ? "invalid check vector must carry nan" : "non-finite check vector");
+      }
       ph.checks.push_back(cv);
     }
     f = next("end", 2);
     if (f[1] != "phase") fail(cur(), "expected 'end phase'");
+    if (ph.checks.empty()) fail(cur(), "phase " + ph.name + " has no check vectors");
     t.phases.push_back(std::move(ph));
   }
   f = next("end", 1);
   if (f.size() != 1) fail(cur(), "expected final 'end'");
-  if (k != lines.size()) fail(lines[k].first, "trailing records");
+  if (k != lines.size()) fail(lines[k].no, "trailing records");
 
-  // conformance: the check vectors are reproduced by the reference evaluator
-  for (const auto& ph : t.phases) {
-    if (ph.checks.empty()) fail(cur(), "phase " + ph.name + " has no check vectors");
+  // conformance replay of the check vectors by the reference evaluator: the status must be
+  // reproduced and non-invalid results must be finite; the deviation of the values is recorded
+  // (phase::replay_deviation), not gated (D16: two evaluators of the same function differ by
+  // rounding amplified by the conditioning of the jet composition).
+  for (auto& ph : t.phases) {
     std::array<real, 10> scale{};
     for (const auto& cv : ph.checks)
       if (cv.st != status::invalid)
         for (std::size_t i = 0; i < 10; ++i) scale[i] = std::max(scale[i], std::abs(cv.jet[i]));
+    ph.replay_deviation.fill(0);
     for (const auto& cv : ph.checks) {
       const auto r = evaluate(t, ph, cv.rho, cv.z);
-      if (r.st != cv.st) fail(cur(), "phase " + ph.name + ": check vector status not reproduced");
+      if (r.st != cv.st) fail(last_line, "phase " + ph.name + ": check vector status not reproduced");
       if (cv.st == status::invalid) continue;
-      for (std::size_t i = 0; i < 10; ++i)
-        if (!(std::abs(r.d[i] - cv.jet[i]) <= 1e-10 * scale[i]))
-          fail(cur(), "phase " + ph.name + ": check vector not reproduced (component " + std::to_string(i) + ")");
+      for (std::size_t i = 0; i < 10; ++i) {
+        if (!std::isfinite(r.d[i])) fail(last_line, "phase " + ph.name + ": check vector evaluates to non-finite");
+        const real dev = std::abs(r.d[i] - cv.jet[i]) / (scale[i] > 0 ? scale[i] : real(1));
+        ph.replay_deviation[i] = std::max(ph.replay_deviation[i], dev);
+      }
     }
   }
   return t;

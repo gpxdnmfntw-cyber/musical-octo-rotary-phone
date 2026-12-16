@@ -12,8 +12,8 @@ MAGIC = "STDG-EOS-TABLE 1"
 FORMAT_VERSION = 1
 PIECE_ORDER = [(sx, su) for sx in (-1, 0, 1) for su in (-1, 0, 1)]
 REQUIRED_META = ("format_version", "if97_release", "if97_implementation", "generator", "command", "created",
-                 "python", "numpy", "scipy", "license", "spec", "sources", "domain_liquid", "domain_vapour",
-                 "derivative_orders", "tolerances", "degrees")
+                 "python", "numpy", "scipy", "sympy", "license", "spec", "sources", "domain_liquid", "domain_vapour",
+                 "derivative_orders", "tolerances", "degrees", "geometry")
 
 
 def fmt(x) -> str:
@@ -27,6 +27,14 @@ def nums(a) -> str:
 def write(path: str, kind: str, phases: list, meta: dict, errors: dict, checks: dict) -> str:
     """Write a table; returns the SHA-256 hex digest. errors[(phase, patch)] = dict;
     checks[phase] = list of (rho, z, status, jet10)."""
+    data = render(kind, phases, meta, errors, checks)
+    with open(path, "wb") as f:
+        f.write(data)
+    return data.split(b"\n")[1].split(b" ")[1].decode()
+
+
+def render(kind: str, phases: list, meta: dict, errors: dict, checks: dict) -> bytes:
+    """The complete file as bytes (magic, checksum line, body)."""
     L = []
     for k in REQUIRED_META:
         if k not in meta:
@@ -69,10 +77,20 @@ def write(path: str, kind: str, phases: list, meta: dict, errors: dict, checks: 
     L.append("end")
     body = ("\n".join(L) + "\n").encode("utf-8")
     digest = hashlib.sha256(body).hexdigest()
-    with open(path, "wb") as f:
-        f.write((MAGIC + "\n" + f"sha256 {digest}\n").encode("utf-8"))
-        f.write(body)
-    return digest
+    return (MAGIC + "\n" + f"sha256 {digest}\n").encode("utf-8") + body
+
+
+RUN_META = ("generator", "created", "command")   # meta lines that legitimately differ between runs
+
+
+def comparable_lines(data: bytes) -> list:
+    """Lines of a table file except the checksum line and the run-dependent meta lines."""
+    out = []
+    for i, ln in enumerate(data.decode("utf-8").split("\n")):
+        if i == 1 or any(ln.startswith(f"meta {k} ") or ln == f"meta {k}" for k in RUN_META):
+            continue
+        out.append(ln)
+    return out
 
 
 def read(path: str):

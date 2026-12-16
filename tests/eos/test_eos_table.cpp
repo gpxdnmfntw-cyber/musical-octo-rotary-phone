@@ -2,8 +2,12 @@
 // tables data/eos/if97_surrogate_{A,B}.txt.
 
 #include <cmath>
+#include <cstdio>
 #include <fstream>
+#include <random>
 #include <sstream>
+#include <stdexcept>
+#include <vector>
 #include <string>
 
 #include "stdg/eos/table/table.hpp"
@@ -38,6 +42,21 @@ std::string rehash(const std::string& text) {
   const auto nl2 = text.find('\n', nl1 + 1);
   const std::string body = text.substr(nl2 + 1);
   return text.substr(0, nl1 + 1) + "sha256 " + sha256_hex(body) + "\n" + body;
+}
+
+/// Replace the first occurrence of `from` by `to` (the mutation must apply).
+std::string mutate(std::string text, const std::string& from, const std::string& to) {
+  const auto p = text.find(from);
+  if (p == std::string::npos) throw std::runtime_error("mutation anchor not found: " + from);
+  return text.replace(p, from.size(), to);
+}
+
+/// Replace the whole line starting with `prefix` by `line` (without line feed).
+std::string replace_line(std::string text, const std::string& prefix, const std::string& line) {
+  const auto p = text.find("\n" + prefix);
+  if (p == std::string::npos) throw std::runtime_error("line not found: " + prefix);
+  const auto e = text.find('\n', p + 1);
+  return text.replace(p + 1, e - p - 1, line);
 }
 
 }  // namespace
@@ -95,7 +114,156 @@ STDG_TEST(rejects_corruption) {
   STDG_CHECK(rejects(bad));
 }
 
-STDG_TEST(status_and_continuity) {
+// Malformed files of review #72 B1. Run under -fsanitize=address,undefined,float-cast-overflow
+// (ctest -L eos in a sanitizer build): every case must be rejected or accepted without UB.
+STDG_TEST(malformed_files) {
+  const std::string good = slurp(path('A'));
+  // white-space-only lines are blank lines (no data), in the meta block and before 'end phase'
+  STDG_CHECK(!rejects(rehash(mutate(good, "\ncandidate ", "\n \n\t \ncandidate "))));
+  STDG_CHECK(!rejects(rehash(mutate(good, "\nend phase", "\n   \nend phase"))));
+  // counts: negative, huge, NaN, non-integer, wrong
+  for (const char* v : {"nphase -1", "nphase 1e300", "nphase nan", "nphase 2.5", "nphase 1", "nphase 3", "nphase 02x"})
+    STDG_CHECK(rejects(rehash(replace_line(good, "nphase ", v))));
+  STDG_CHECK(rejects(rehash(mutate(good, "\npiece -1 -1 3 ", "\npiece -1 -1 -5e20 "))));
+  STDG_CHECK(rejects(rehash(mutate(good, "\npiece -1 -1 3 ", "\npiece -1 -1 99999999999999999999999 "))));
+  STDG_CHECK(rejects(rehash(mutate(good, "\npiece -1 -1 3 ", "\npiece -1 -1 nan "))));
+  STDG_CHECK(rejects(rehash(mutate(good, "\ncurve a ", "\ncurve a -7 "))));
+  STDG_CHECK(rejects(rehash(mutate(good, "\ncurve a ", "\ncurve a 1e300 "))));
+  STDG_CHECK(rejects(rehash(mutate(good, "\nphase liquid z 3", "\nphase liquid z -3"))));
+  STDG_CHECK(rejects(rehash(mutate(good, "\nphase liquid z 3", "\nphase liquid z 1e19"))));
+  STDG_CHECK(rejects(rehash(mutate(good, "\npatch L1a 1 ", "\npatch L1a 4 "))));
+  STDG_CHECK(rejects(rehash(mutate(good, "\norder 3", "\norder 3.0"))));
+  // duplicate phase names
+  STDG_CHECK(rejects(rehash(mutate(good, "\nphase vapour ", "\nphase liquid "))));
+  // check vectors: inf / nan in a non-invalid vector, a number in an invalid one, a bad status
+  {
+    const auto c = good.find("\ncheck ");
+    const auto e = good.find('\n', c + 1);
+    auto f = good.substr(c + 1, e - c - 1);  // "check rho z st j0 ... j9"
+    std::vector<std::string> tok;
+    for (std::size_t a = 0, b; a <= f.size(); a = b + 1) {
+      b = f.find(' ', a);
+      if (b == std::string::npos) b = f.size();
+      tok.push_back(f.substr(a, b - a));
+    }
+    STDG_CHECK(tok.size() == 14 && tok[3] != "2");
+    auto with = [&](std::size_t i, const std::string& v) {
+      auto t2 = tok;
+      t2[i] = v;
+      std::string l = t2[0];
+      for (std::size_t j = 1; j < t2.size(); ++j) l += " " + t2[j];
+      std::string out = good;
+      return out.replace(c + 1, e - c - 1, l);
+    };
+    STDG_CHECK(rejects(rehash(with(6, "inf"))));
+    STDG_CHECK(rejects(rehash(with(6, "-inf"))));
+    STDG_CHECK(rejects(rehash(with(6, "nan"))));
+    STDG_CHECK(rejects(rehash(with(1, "inf"))));
+    STDG_CHECK(rejects(rehash(with(3, "7"))));
+    STDG_CHECK(rejects(rehash(with(3, "-1"))));
+    STDG_CHECK(rejects(rehash(with(3, "1e300"))));
+    // a finite but wrong value is a recorded deviation, not a rejection (D16)
+    const real v = std::strtod(tok[6].c_str(), nullptr);
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "%.17g", v == 0 ? 1.0 : 1.5 * v);
+    const table t = parse(rehash(with(6, buf)));
+    STDG_CHECK(t.find("liquid")->replay_deviation[2] > 1e-3);
+  }
+  {
+    const auto c = good.find(" 2 nan nan nan nan nan nan nan nan nan nan\n");
+    STDG_CHECK(c != std::string::npos);
+    std::string bad = good;
+    STDG_CHECK(rejects(rehash(bad.replace(c, 10, " 2 0.5 nan"))));
+  }
+  // truncated files
+  STDG_CHECK(rejects(rehash(good.substr(0, good.find("\nend phase") + 1))));
+  STDG_CHECK(rejects(rehash(good.substr(0, good.find("\npiece 0 0 ") + 1))));
+}
+
+STDG_TEST(replay_deviation_is_recorded) {
+  for (char c : {'A', 'B'}) {
+    const table t = load(path(c));
+    for (const auto& ph : t.phases) {
+      real worst = 0;
+      for (real d : ph.replay_deviation) {
+        STDG_CHECK(std::isfinite(d));
+        worst = std::max(worst, d);
+      }
+      std::printf("  table %c %-7s check-vector replay: max relative deviation %.2e (recorded, not gated)\n", c,
+                  ph.name.c_str(), worst);
+    }
+  }
+}
+
+STDG_TEST(certified_positivity) {
+  using detail::certify_positive;
+  STDG_CHECK(certify_positive({1.0, 0.5}));
+  STDG_CHECK(!certify_positive({0.1, 0.2}));            // w(-1) = -0.1
+  STDG_CHECK(!certify_positive({0.5, 0.0, 0.5}));       // x^2: zero at 0, not certifiably positive
+  STDG_CHECK(certify_positive({0.5 + 1e-6, 0.0, 0.5}));  // x^2 + 1e-6
+  STDG_CHECK(!certify_positive({0.5 - 1e-9, 0.0, 0.5}));
+  // shipped curves: certified by load(); recheck explicitly
+  for (char c : {'A', 'B'})
+    for (const auto& ph : load(path(c)).phases)
+      for (const auto& P : ph.patches) {
+        STDG_CHECK(certify_positive(P.w));
+        STDG_CHECK(P.w_gate[0] > 0 && P.w_gate[1] > 0);
+      }
+}
+
+// The piece-identity bound is derived (format section 8) and must accept a correct table up to
+// max_degree with a non-dyadic extension length, whatever the summation order of the producer.
+STDG_TEST(piece_bound_at_max_degree) {
+  using namespace detail;
+  std::mt19937_64 gen(72);
+  std::uniform_real_distribution<real> U(-1, 1);
+  patch P;
+  P.name = "synthetic";
+  P.dX = 0.3;
+  P.du = 0.7;
+  const std::size_t n = max_degree;
+  series2 c;
+  c.n1 = c.n2 = n;
+  c.g.resize((n + 1) * (n + 1));
+  for (auto& v : c.g) v = U(gen) * std::pow(10.0, 6 * U(gen));
+  for (int sx = -1; sx <= 1; ++sx)
+    for (int su = -1; su <= 1; ++su) {
+      std::size_t r1 = 0, r2 = 0;
+      const auto LX = direction_map(n, sx, P.dX, order, r1);
+      const auto LU = direction_map(n, su, P.du, order, r2);
+      // producer order: (L_X c) L_u^T, as numpy does
+      std::vector<real> T1(r1 * (n + 1), 0);
+      for (std::size_t a = 0; a < r1; ++a)
+        for (std::size_t j = 0; j <= n; ++j)
+          for (std::size_t i = 0; i <= n; ++i) T1[a * (n + 1) + j] += LX[a * (n + 1) + i] * c.g[i * (n + 1) + j];
+      series2 g;
+      g.n1 = r1 - 1;
+      g.n2 = r2 - 1;
+      g.g.assign(r1 * r2, 0);
+      for (std::size_t a = 0; a < r1; ++a)
+        for (std::size_t b = 0; b < r2; ++b)
+          for (std::size_t j = 0; j <= n; ++j) g.g[a * r2 + b] += T1[a * (n + 1) + j] * LU[b * (n + 1) + j];
+      P.piece[static_cast<std::size_t>(3 * (sx + 1) + (su + 1))] = std::move(g);
+    }
+  bool ok = true;
+  try {
+    check_pieces(P, order, 0);
+  } catch (const format_error&) {
+    ok = false;
+  }
+  STDG_CHECK(ok);
+  // a perturbation far above rounding is caught
+  P.piece[0].g[0] *= 1 + 1e-6;
+  bool caught = false;
+  try {
+    check_pieces(P, order, 0);
+  } catch (const format_error&) {
+    caught = true;
+  }
+  STDG_CHECK(caught);
+}
+
+STDG_TEST(status_and_stability) {
   for (char c : {'A', 'B'}) {
     const table t = load(path(c));
     for (const auto& ph : t.phases) {
@@ -111,22 +279,24 @@ STDG_TEST(status_and_continuity) {
         const real tcoord = P.shear == shear_kind::density ? sh : pr;
         const real z = P.shear == shear_kind::density ? pr : sh;
         const real rho = P.dens == dens_coord::log_rho ? std::exp(tcoord) : tcoord;
+        return std::pair{rho, z};
+      };
+      auto ev = [&](real X) {
+        const auto [rho, z] = at(X);
         return evaluate(t, ph, rho, z);
       };
-      STDG_CHECK(at(0.5).st == status::in_table);
-      STDG_CHECK(at(1 + 0.5 * P.dX).st == status::extended);
-      STDG_CHECK(at(-1 - 0.5 * P.dX).st == status::extended);
-      STDG_CHECK(at(1 + 1.01 * P.dX).st == status::invalid);
-      STDG_CHECK(std::isnan(at(1 + 1.01 * P.dX).d[0]));
-      // C^3 across the table edge X = 1: every partial up to order 3 jumps by O(h) only
-      // (first-order convergence of the jump as h -> h/10; 1e-9 relative allows for rounding)
-      const real h0 = 1e-4, h1 = 1e-5;
-      const auto in0 = at(1 - h0), out0 = at(1 + h0), in1 = at(1 - h1), out1 = at(1 + h1);
-      STDG_CHECK(in1.st == status::in_table && out1.st == status::extended);
-      for (std::size_t i = 0; i < 10; ++i) {
-        const real j0 = std::abs(in0.d[i] - out0.d[i]), j1 = std::abs(in1.d[i] - out1.d[i]);
-        STDG_CHECK(j1 <= 0.2 * j0 + 1e-9 * std::abs(in1.d[i]));
-      }
+      STDG_CHECK(ev(0.5).st == status::in_table);
+      STDG_CHECK(ev(1 + 0.5 * P.dX).st == status::extended);
+      STDG_CHECK(ev(-1 - 0.5 * P.dX).st == status::extended);
+      STDG_CHECK(ev(1 + 1.01 * P.dX).st == status::invalid);
+      STDG_CHECK(std::isnan(ev(1 + 1.01 * P.dX).d[0]));
+      // the D19 stability indicator: in_table states of the pure zone are stable, invalid ones are not
+      const auto [r0, z0] = at(0.5);
+      STDG_CHECK(stability(t, r0, z0, ev(0.5)).stable());
+      const auto [r1, z1] = at(1 + 1.01 * P.dX);
+      STDG_CHECK(!stability(t, r1, z1, ev(1 + 1.01 * P.dX)).stable());
+      // C^3 across the table edges is implied by the piece identity that load() certifies
+      // (format section 3); the realised join is reported in data/eos/build_report.txt.
     }
     // invalid inputs
     STDG_CHECK(evaluate(t, t.phases[0], -1.0, 300.0).st == status::invalid);

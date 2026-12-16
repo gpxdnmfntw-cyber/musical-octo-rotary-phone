@@ -9,7 +9,7 @@ import cheb
 import if97src as S
 import layout as LY
 from jets import Jet
-from model import EXTENDED, IN_TABLE, INVALID, ORDER, Phase, props_A, props_B
+from model import EXTENDED, IN_TABLE, INVALID, ORDER, Phase, props_A, props_B, props_B_rhoT
 
 DT_SAT_TARGET = 0.35e-3                  # K (T3 section 7)
 TOL = dict(T=1e-3, p_rel=1e-6, c2_rel=1e-4, cv_rel=1e-4)   # T3 section 7 rows
@@ -137,27 +137,47 @@ def w_min(P) -> float:
 
 
 # -------------------------------------------------------------------- blend zones (T3 R9.6, M5)
-def blend_states(ph_name: str, band: int, n: int, rng) -> dict:
-    """IF97 states inside blend band `band` of a phase (claimed domain only)."""
-    fr, uu = rng.uniform(0, 1, n), rng.uniform(0, 1, n)
-    if ph_name == "liquid":
+def p_b23(T):
+    """IF97 eq. 5: pressure of the region 2/3 boundary B23 [Pa]."""
+    T = np.asarray(T, float)
+    return (348.05185628969 - 1.1671859879975 * T + 1.0192970039326e-3 * T * T) * 1e6
+
+
+def blend_states(ph: Phase, band: int, n: int, rng) -> dict:
+    """IF97 states inside blend band `band` of a phase (claimed domain only). Only states whose
+    blend coordinate lies inside the band are kept (for (A) the liquid bands are bands in e, so the
+    T window is widened and filtered; review of #72 N1)."""
+    lo_z, hi_z = ph.bands[band]
+    if ph.name == "liquid":
         lo, hi = (LY.T_L_SPLIT if band == 0 else LY.T_BL)
+        if ph.kind == "A":
+            lo, hi, n_s = lo - 10.0, min(hi + 10.0, LY.T_TOP1), 4 * n
+        else:
+            n_s = n
+        fr, uu = rng.uniform(0, 1, n_s), rng.uniform(0, 1, n_s)
         T = lo + uu * (hi - lo)
         pl = LY.p_lo_liquid(T)
         st = S.region_pT("1", pl + fr * (LY.P_HI - pl), T)
+        zeta = st["e"] if ph.kind == "A" else st["T"]
     else:
+        fr, uu = rng.uniform(0, 1, n), rng.uniform(0, 1, n)
         lo, hi = (LY.RHO_V_SPLIT if band == 0 else LY.RHO_BL)
         rho = np.clip(np.exp(np.log(lo) + uu * np.log(hi / lo)), lo, hi)
         Tl = LY.vapour_T_low(rho)
-        Th = LY.T_V_HI if band == 0 else 650.0
-        st = S.region_rhoT("2", rho, Tl + fr * (Th - Tl))
+        # full claimed transverse range of eq. 15 (review of #72 B3: up to T_V_HI in both bands)
+        st = S.region_rhoT("2", rho, Tl + fr * (LY.T_V_HI - Tl))
+        zeta = np.log(st["rho"])
+    m = (zeta >= lo_z) & (zeta <= hi_z)
+    m &= np.cumsum(m) <= n
+    st = {k_: (v[m] if isinstance(v, np.ndarray) else v) for k_, v in st.items()}
+    st["_raw"] = {k_: v[m] for k_, v in st["_raw"].items()}
     return ref_quantities(st)
 
 
 def blend_report(ph: Phase, n: int, rng) -> list:
     rows = []
     for b in range(len(ph.bands)):
-        ref = blend_states(ph.name, b, n, rng)
+        ref = blend_states(ph, b, n, rng)
         pr = evaluate(ph, ref)
         with np.errstate(invalid="ignore"):
             dpdrho_T = pr["p_r"] - pr["p_e"] * pr["T_r"] / pr["T_e"]
@@ -167,12 +187,91 @@ def blend_report(ph: Phase, n: int, rng) -> list:
                    p_rel=e["p_rel"], c2_rel=e["c2_rel"], cv_rel=e["cv_rel"],
                    stable=int(np.sum(stable)), invalid=int(np.sum(pr["status"] == INVALID)))
         if b == len(ph.bands) - 1:
-            # transition band: mismatch of the two IF97 equations at the same (rho, e), for comparison
+            # transition band: mismatch of the two IF97 equations at the same (rho, e), for comparison;
+            # for the vapour band split at B23 (below: region-2 states, eq. 3 extrapolated)
             alt = ref_quantities(S.region_rhoe("3", ref["rho"], ref["e"]))
-            row["if97_mismatch_T"] = float(np.max(np.abs(alt["T"] - ref["T"])))
-            row["if97_mismatch_c2_rel"] = float(np.max(np.abs(alt["c2"] / ref["c2"] - 1)))
-            row["if97_mismatch_cv_rel"] = float(np.max(np.abs(alt["cv"] / ref["cv"] - 1)))
+            parts = [("", np.ones(ref["rho"].size, bool))]
+            if ph.name == "vapour":
+                below = ref["p"] <= p_b23(ref["T"])
+                parts += [("_belowB23", below), ("_aboveB23", ~below)]
+            for tag, m in parts:
+                if not m.any():
+                    continue
+                row["if97_mismatch_T" + tag] = float(np.max(np.abs(alt["T"][m] - ref["T"][m])))
+                row["if97_mismatch_c2_rel" + tag] = float(np.max(np.abs(alt["c2"][m] / ref["c2"][m] - 1)))
+                row["if97_mismatch_cv_rel" + tag] = float(np.max(np.abs(alt["cv"][m] / ref["cv"][m] - 1)))
+                row["blend_cv_rel" + tag] = float(np.max(np.abs(pr["cv"][m] / ref["cv"][m] - 1)))
+                row["blend_c2_rel" + tag] = float(np.max(np.abs(pr["c2"][m] / ref["c2"][m] - 1)))
+            row["blend_over_mismatch_cv"] = row["blend_cv_rel"] / row["if97_mismatch_cv_rel"]
+            row["blend_over_mismatch_c2"] = row["blend_c2_rel"] / row["if97_mismatch_c2_rel"]
         rows.append(row)
+    return rows
+
+
+def extension_stability(ph: Phase, n: int = 41) -> list:
+    """D19 stability indicator on the extension of every patch (review of #72 N3): on an n x n grid
+    of each extension piece's (X, u) range (excluding the table), the number of `extended` phase
+    states and how many of them have c_v <= 0 or (dp/drho)_T <= 0. Reported, not gated: the status
+    stays `extended` (admissible and reported, ADR 0019)."""
+    rows = []
+    for P in ph.patches:
+        n_ext = n_cv = n_kt = 0
+        for sx in (-1, 0, 1):
+            for su in (-1, 0, 1):
+                if sx == 0 and su == 0:
+                    continue
+                gx = np.linspace(-1, 1, n) if sx == 0 else sx * (1 + np.linspace(0.01, 0.99, n) * P.dX)
+                gu = np.linspace(-1, 1, n) if su == 0 else su * (1 + np.linspace(0.01, 0.99, n) * P.du)
+                X, U = np.meshgrid(gx, gu, indexing="ij")
+                rho, z = _phys_ext(P, X.ravel(), U.ravel())
+                pr = props_A(ph, rho, z) if ph.kind == "A" else props_B_rhoT(ph, rho, z)
+                with np.errstate(invalid="ignore"):
+                    dpdrho_T = pr["p_r"] - pr["p_e"] * pr["T_r"] / pr["T_e"]
+                    ext = pr["status"] == EXTENDED
+                    n_ext += int(np.sum(ext))
+                    n_cv += int(np.sum(ext & ~(pr["cv"] > 0)))
+                    n_kt += int(np.sum(ext & ~(dpdrho_T > 0)))
+        rows.append(dict(patch=P.name, extended=n_ext, cv_nonpos=n_cv, dpdrho_T_nonpos=n_kt))
+    return rows
+
+
+def band_edge_report(ph: Phase, n: int = 400) -> list:
+    """States one ulp inside and one ulp outside both edges of every blend band, across the full
+    claimed transverse range of the edge (review of #72 B3: no status cliff at a band edge).
+    Vapour (zeta = ln rho): rho = exp(edge) +- 1 ulp, T from T_low(rho) to T_V_HI. Liquid, (B):
+    T = edge +- 1 ulp, p from p_lo(T) to P_HI. Liquid, (A) (zeta = e): e = edge +- 1 ulp at densities
+    spanning the claimed liquid states of that energy (between the 25 MPa and the p_lo(T) curves).
+    Every state must be in_table with T > 0, c^2 > 0, c_v > 0 and (dp/drho)_T > 0."""
+    rows = []
+    fr = np.linspace(0.0, 1.0, n)
+    for b, (lo, hi) in enumerate(ph.bands):
+        for edge_name, edge in (("lo", lo), ("hi", hi)):
+            if ph.coord == "lnrho":
+                r0 = float(np.exp(edge))
+                rho = np.concatenate([np.full(n, np.nextafter(r0, 0.0)), np.full(n, np.nextafter(r0, np.inf))])
+                Tl = LY.vapour_T_low(rho)
+                T = Tl + np.concatenate([fr, fr]) * (LY.T_V_HI - Tl)
+                pr = props_A(ph, rho, S.region_rhoT("2", rho, T)["e"]) if ph.kind == "A" else props_B_rhoT(ph, rho, T)
+            elif ph.kind == "B":
+                T = np.concatenate([np.full(n, np.nextafter(edge, -np.inf)), np.full(n, np.nextafter(edge, np.inf))])
+                pl = LY.p_lo_liquid(np.minimum(T, LY.T_TOP1))
+                st = S.region_pT("1", pl + np.concatenate([fr, fr]) * (LY.P_HI - pl), np.minimum(T, LY.T_TOP1))
+                pr = props_B_rhoT(ph, st["rho"], T)
+            else:
+                Tg = np.linspace(273.16, LY.T_TOP1, 3000)
+                e_lo = S.region_pT("1", LY.p_lo_liquid(Tg), Tg)
+                e_hi = S.region_pT("1", np.full_like(Tg, LY.P_HI), Tg)
+                r_a = np.interp(edge, e_lo["e"], e_lo["rho"])
+                r_b = np.interp(edge, e_hi["e"], e_hi["rho"])
+                rr = np.exp(np.log(r_a) + fr * np.log(r_b / r_a))
+                rho = np.concatenate([rr, rr])
+                e = np.concatenate([np.full(n, np.nextafter(edge, -np.inf)), np.full(n, np.nextafter(edge, np.inf))])
+                pr = props_A(ph, rho, e)
+            with np.errstate(invalid="ignore"):
+                dpdrho_T = pr["p_r"] - pr["p_e"] * pr["T_r"] / pr["T_e"]
+                good = (pr["status"] == IN_TABLE) & (pr["cv"] > 0) & (dpdrho_T > 0) & (pr["c2"] > 0)
+            rows.append(dict(band=b, edge=edge_name, npts=int(good.size), good=int(np.sum(good)),
+                             not_in_table=int(np.sum(pr["status"] != IN_TABLE))))
     return rows
 
 

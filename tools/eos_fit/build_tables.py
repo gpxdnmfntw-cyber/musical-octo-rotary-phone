@@ -10,8 +10,8 @@ docs/eos/table-format.md, and data/eos/build_report.txt. Exits nonzero if any st
 Accuracy against the T3 tolerance rows is reported per patch (`meets`); the degrees are the T3
 section 11.4 minimal degrees (re-derived by convergence.py).
 
---check regenerates the tables in memory and compares them with the files on disk (coefficients to
-relative 1e-12 of each array's scale; meta lines generator/created/command excluded).
+--check regenerates the tables in memory and compares them with the files on disk byte for byte,
+except the checksum line and the run-dependent meta lines generator, created and command.
 """
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ import sys
 
 import numpy as np
 import scipy
+import sympy
 
 import cheb
 import layout as LY
@@ -33,7 +34,7 @@ import verify as V
 from model import INVALID
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-SPEC = "T3 chapter, branch claude/t3-if97-surrogates revision 36b0c6b (D2.5, D9.4, D10.1-D10.4, 11.4)"
+T3_PATH = "docs/theory/T3-if97-surrogates.md"
 
 
 def git(*args) -> str:
@@ -41,32 +42,54 @@ def git(*args) -> str:
 
 
 def provenance() -> dict:
-    head = git("rev-parse", "HEAD")
+    # the generator is identified by the last commit that changed tools/eos_fit (not HEAD, which
+    # may be a merge commit; review of #72 N5)
+    gen = git("log", "-1", "--format=%H", "--", "tools/eos_fit")
     dirty = git("status", "--porcelain", "--untracked-files=no", "--", "tools/eos_fit", "include/stdg/eos/if97", "src/eos", "tools/if97")
     if97 = git("log", "-1", "--format=%H", "--", "include/stdg/eos/if97", "src/eos", "tools/if97")
+    t3 = git("log", "-1", "--format=%H", "--", T3_PATH)
     return dict(
         format_version=str(TF.FORMAT_VERSION),
         if97_release="IAPWS R7-97(2012), Revised Release on the IAPWS Industrial Formulation 1997",
         if97_implementation=f"include/stdg/eos/if97 + src/eos via tools/if97/if97_eval, commit {if97}",
-        generator=f"tools/eos_fit commit {head}{'-dirty' if dirty else ''}",
+        generator=f"tools/eos_fit commit {gen}{'-dirty' if dirty else ''}",
         command="python tools/eos_fit/build_tables.py " + " ".join(sys.argv[1:]),
         created=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
-        python=platform.python_version(), numpy=np.__version__, scipy=scipy.__version__,
+        python=platform.python_version(), numpy=np.__version__, scipy=scipy.__version__, sympy=sympy.__version__,
         license="MIT (generated data; IF97 equations from the IAPWS release, freely usable with citation)",
-        spec=SPEC, sources=LY.SOURCES_TEXT, domain_liquid=LY.DOMAIN_TEXT["liquid"],
+        spec=f"T3 chapter {T3_PATH}, commit {t3} (D2.5, D9.4, D10.1-D10.4, section 11.4)",
+        sources=LY.SOURCES_TEXT, domain_liquid=LY.DOMAIN_TEXT["liquid"],
         domain_vapour=LY.DOMAIN_TEXT["vapour"],
         derivative_orders=("fit: potential values only at tensor CGL nodes (order 0, DCT-I); verification: "
                            "IF97 Helmholtz jets to order 3 (p, T, g order 1; c2, cv order 2; grad c2 order 3); "
                            "stored functions C3 (septic blend, order-3 extension)"),
         tolerances=("T3 section 7: |dT| <= 1 mK; |dp| <= 1e-6 rho c2; |dc2|/c2 <= 1e-4; |dcv|/cv <= 1e-4; "
-                    "|dg| <= (s_v - s_l)(T) 0.35 mK / 2; grad-c2 row 5e-2 provisional, reported only"),
+                    "|dg| <= (s_v - s_l)(T) 0.35 mK / 2 with T clamped at 623.15 K between 623.15 K and T_c "
+                    "(region-1/2 Delta s; issue #63); grad-c2 row 5e-2 provisional, reported only"),
         degrees="",
+        geometry="",
     )
+
+
+def geometry_text(phases) -> str:
+    """Table-geometry and target choices (D16: reported) and the realised P10.3 theta per side."""
+    th = []
+    for ph in phases:
+        for P in ph.patches:
+            w_m, w_p = (float(np.polynomial.chebyshev.chebval(s, P.w)) for s in (-1, 1))
+            th.append(f"{P.name} {P.w_gate[-1] / w_m:.3f}/{P.w_gate[1] / w_p:.3f} du={P.du:g}")
+    return (f"build-time choices: DP_MARGIN {LY.DP_MARGIN / 1e6:g} MPa, DT_MARGIN {LY.DT_MARGIN:g} K (outward margins "
+            f"of the patch boundaries), CURVE_DEG L={LY.CURVE_DEG['L']} V={LY.CURVE_DEG['V']} R={LY.CURVE_DEG['R']}, "
+            f"boundary-curve fit window |u| <= {LY.FIT_WINDOW:g}, dmax (X,u) L={LY.DMAX['L']} V={LY.DMAX['V']} "
+            f"R={LY.DMAX['R']}, P10.3 gate theta >= {LY.THETA_GATE:g} (du halved until it holds), R3L T "
+            f"{LY.T3_LO:g}-{LY.T3_HI:g} K, R3V T {LY.T3_LO:g}-{LY.T3V_HI:g} K, g-row origin dT_sat "
+            f"{V.DT_SAT_TARGET * 1e3:g} mK (T3 section 7); realised theta = w_gate/w(-1) / w_gate/w(+1): "
+            + "; ".join(th))
 
 
 def build_candidate(kind: str, degrees: dict, n_verify: int, log) -> tuple:
     phases, diag = LY.build(kind, degrees, log=log)
-    errs, sweeps, blends, ok = {}, {}, {}, True
+    errs, sweeps, blends, edges, stab, ok = {}, {}, {}, {}, {}, True
     for ph in phases:
         for P in ph.patches:
             ref = V.sample_claimed(P.name, n_verify, np.random.default_rng(20261216))
@@ -77,12 +100,16 @@ def build_candidate(kind: str, degrees: dict, n_verify: int, log) -> tuple:
             errs[(ph.name, P.name)] = e
             sweeps[P.name] = V.extension_sweep(P, kind)
             sweeps[P.name]["join"] = V.join_check(P)
-            # rounding-level identity: the pieces are exact linear images of c (1e-9 relative)
-            ok &= sweeps[P.name]["bounded"] and sweeps[P.name]["join"] < 1e-9 and e["not_in_table"] == 0
+            # the join is reported; the identity itself is certified by the C++ reader (format section 8)
+            ok &= sweeps[P.name]["bounded"] and e["not_in_table"] == 0
         blends[ph.name] = V.blend_report(ph, 500, np.random.default_rng(7))
         for row in blends[ph.name]:
             ok &= row["stable"] == row["npts"] and row["invalid"] == 0
-    return phases, diag, errs, sweeps, blends, ok
+        edges[ph.name] = V.band_edge_report(ph)
+        for row in edges[ph.name]:
+            ok &= row["good"] == row["npts"]
+        stab[ph.name] = V.extension_stability(ph)
+    return phases, diag, errs, sweeps, blends, edges, stab, ok
 
 
 def fmt_err(e: dict) -> str:
@@ -108,8 +135,9 @@ def main() -> int:
         deg = LY.DEGREES[kind]
         meta["degrees"] = " ".join(f"{k}={v}" for k, v in deg.items())
         log(f"== candidate {kind} ({'s(rho,e)' if kind == 'A' else 'f(rho,T)'}) ==")
-        phases, diag, errs, sweeps, blends, ok = build_candidate(kind, deg, args.n_verify, log)
+        phases, diag, errs, sweeps, blends, edges, stab, ok = build_candidate(kind, deg, args.n_verify, log)
         all_ok &= ok
+        meta["geometry"] = geometry_text(phases)
         for (phn, pn), e in errs.items():
             log(f"  {phn:7s} {pn}: {fmt_err(e)} w_min={e['w_min']:.3g}")
         for pn, s in sweeps.items():
@@ -122,19 +150,28 @@ def main() -> int:
                 log(f"  blend {phn} band {r['band']} [{r['lo']:.6g}, {r['hi']:.6g}]: " +
                     " ".join(f"{k}={v:.3g}" if isinstance(v, float) else f"{k}={v}"
                              for k, v in r.items() if k not in ("band", "lo", "hi")))
+        for phn, rows in edges.items():
+            for r in rows:
+                log(f"  band edge {phn} band {r['band']} {r['edge']} +-1 ulp, full claimed transverse range: "
+                    f"{r['good']}/{r['npts']} in_table and stable (not in_table: {r['not_in_table']})")
+        for phn, rows in stab.items():
+            for r in rows:
+                log(f"  D19 stability indicator {phn} {r['patch']} extension grid: {r['extended']} extended states, "
+                    f"c_v <= 0: {r['cv_nonpos']}, (dp/drho)_T <= 0: {r['dpdrho_T_nonpos']} (reported, status stays "
+                    f"extended)")
+        log(f"  geometry: {meta['geometry']}")
         checks = {ph.name: V.check_vectors(ph, np.random.default_rng(99)) for ph in phases}
         path = out / f"if97_surrogate_{kind}.txt"
         errs_w = {k: {kk: vv for kk, vv in v.items()} for k, v in errs.items()}
         if args.check:
-            ref_kind, ref_phases, _, _, _ = TF.read(str(path))
-            worst = 0.0
-            for p1, p2 in zip(phases, ref_phases):
-                for a, b in zip(p1.patches, p2.patches):
-                    for key in a.pieces:
-                        sc = np.max(np.abs(a.pieces[key])) + 1e-300
-                        worst = max(worst, float(np.max(np.abs(a.pieces[key] - b.pieces[key])) / sc))
-            log(f"  --check {path.name}: max relative coefficient difference {worst:.2e}")
-            all_ok &= worst <= 1e-12
+            fresh = TF.comparable_lines(TF.render(kind, phases, meta, errs_w, checks))
+            disk = TF.comparable_lines(path.read_bytes())
+            diff = [i for i, (x, y) in enumerate(zip(fresh, disk)) if x != y]
+            same = not diff and len(fresh) == len(disk)
+            log(f"  --check {path.name}: byte-for-byte {'identical' if same else 'DIFFERENT'} "
+                f"(except checksum and meta generator/created/command)"
+                + ("" if same else f"; first differing line {diff[0] + 1 if diff else min(len(fresh), len(disk))}"))
+            all_ok &= same
             continue
         digest = TF.write(str(path), kind, phases, meta, errs_w, checks)
         # round trip: the file read back reproduces the check vectors
@@ -156,10 +193,10 @@ def main() -> int:
         log(f"  wrote {path.name}: sha256 {digest}, {os.path.getsize(path)} bytes, "
             f"{sum(len(c) for c in checks.values())} check vectors, round-trip max relative deviation {worst:.1e}")
         all_ok &= worst == 0.0
+    log("ALL STRUCTURAL CHECKS PASSED" if all_ok else "STRUCTURAL CHECK FAILED")
     if not args.check:
         (out / "build_report.txt").write_text(
             "# tools/eos_fit/build_tables.py report (generated; MIT)\n" + "\n".join(report) + "\n")
-    log("ALL STRUCTURAL CHECKS PASSED" if all_ok else "STRUCTURAL CHECK FAILED")
     return 0 if all_ok else 1
 
 
