@@ -19,6 +19,7 @@
 // path is linear.
 
 #include <array>
+#include <cmath>
 
 #include "stdg/core.hpp"
 #include "stdg/euler/dual.hpp"
@@ -36,25 +37,37 @@ struct geometry {
   real phi = 0;
 };
 
-/// Primitive state with thermodynamics (all as T).
+/// Primitive state with thermodynamics (all as T) and the evaluation status.
 template <class T>
 struct primitive {
   T rho, u, e, p, c2;
   T kappa, eps;  ///< d(rho e)/drho|_p and d(rho e)/dp|_rho
+  eos_status status = eos_status::in_table;
+  [[nodiscard]] bool valid() const noexcept { return status != eos_status::invalid; }
 };
 
-/// Primitive state from conservative q at area A.
+/// Primitive state from conservative q at area A: ONE EOS evaluation. The status is
+/// invalid (and the values unspecified) for A <= 0, vacuum or negative density
+/// (A rho <= 0), an EOS-invalid (rho, e), c^2 <= 0, p <= 0, or non-finite input.
 template <class T, Eos E>
 [[nodiscard]] primitive<T> to_primitive(const E& eos, const vec3<T>& q, real area) {
   primitive<T> w{};
+  const bool finite = std::isfinite(value(q[0])) && std::isfinite(value(q[1])) && std::isfinite(value(q[2]));
+  if (!(area > 0) || !finite || !(value(q[0]) > 0)) {
+    w.status = eos_status::invalid;
+    return w;
+  }
   w.rho = q[0] / area;
   w.u = q[1] / q[0];
   w.e = q[2] / q[0] - 0.5 * w.u * w.u;
   const thermo_state<T> t = thermo(eos, w.rho, w.e);
+  w.status = t.status;
+  if (t.status == eos_status::invalid) return w;
   w.p = t.p;
   w.c2 = t.c2;
   w.kappa = t.kappa;
   w.eps = t.eps;
+  if (!(value(w.p) > 0)) w.status = eos_status::invalid;
   return w;
 }
 
@@ -65,20 +78,30 @@ template <Eos E>
   return {area * rho, area * rho * u, area * rho * (e + 0.5 * u * u)};
 }
 
-/// Physical flux f(q; A).
-template <class T, Eos E>
-[[nodiscard]] vec3<T> flux(const E& eos, const vec3<T>& q, real area) {
-  const primitive<T> w = to_primitive(eos, q, area);
+/// Physical flux f(q; A) from q and its primitive state w (no EOS evaluation).
+template <class T>
+[[nodiscard]] vec3<T> flux(const vec3<T>& q, const primitive<T>& w, real area) {
   const T Ap = area * w.p;
   return {q[1], q[1] * w.u + Ap, w.u * (q[2] + Ap)};
 }
 
+/// Physical flux f(q; A) (convenience: one EOS evaluation; precondition: admissible q).
+template <class T, Eos E>
+[[nodiscard]] vec3<T> flux(const E& eos, const vec3<T>& q, real area) {
+  return flux(q, to_primitive(eos, q, area), area);
+}
+
 /// Non-conservative term B(q~) d q~ for given derivatives dA = d A, dphi = d phi (any common
-/// coordinate, e.g. s or xi): (0, -p dA + A rho dphi, A rho u dphi).
+/// coordinate, e.g. s or xi): (0, -p dA + A rho dphi, A rho u dphi). No EOS evaluation.
+template <class T>
+[[nodiscard]] vec3<T> nonconservative(const vec3<T>& q, const primitive<T>& w, real dA, real dphi) {
+  return {T(0.0), -w.p * dA + q[0] * dphi, q[1] * dphi};
+}
+
+/// Convenience overload (one EOS evaluation; precondition: admissible q).
 template <class T, Eos E>
 [[nodiscard]] vec3<T> nonconservative(const E& eos, const vec3<T>& q, real area, real dA, real dphi) {
-  const primitive<T> w = to_primitive(eos, q, area);
-  return {T(0.0), -w.p * dA + q[0] * dphi, q[1] * dphi};
+  return nonconservative(q, to_primitive(eos, q, area), dA, dphi);
 }
 
 /// Spectral radius |u| + c of the Euler part (the stationary waves of A and phi have speed 0).
@@ -88,12 +111,10 @@ template <class T, Eos E>
   return absolute(w.u) + square_root(w.c2);
 }
 
-/// Admissible state: A > 0, rho > 0, c^2 > 0 (the EOS domain check belongs to the EOS).
+/// Admissible state (to_primitive status not invalid).
 template <Eos E>
 [[nodiscard]] bool admissible(const E& eos, const vec3<real>& q, real area) {
-  if (!(area > 0) || !(q[0] > 0)) return false;
-  const primitive<real> w = to_primitive(eos, q, area);
-  return w.c2 > 0 && w.rho > 0;
+  return to_primitive(eos, q, area).valid();
 }
 
 namespace detail {
@@ -111,7 +132,7 @@ template <std::size_t n>
 }
 }  // namespace detail
 
-/// Flux Jacobian df/dq at fixed A.
+/// Flux Jacobian df/dq at fixed A (precondition: admissible q).
 template <Eos E>
 [[nodiscard]] mat3 flux_jacobian(const E& eos, const vec3<real>& q, real area) {
   return detail::block(flux(eos, detail::seed3<3>(q, 0), area), 0);
