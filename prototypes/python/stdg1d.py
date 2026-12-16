@@ -105,6 +105,20 @@ class ChebOps:
         cc[: len(cheb_coef)] = cheb_coef
         return self.to_nodal(cc)
 
+    def pad_matrices(self, M):
+        """Over-integration ('padding') operators for M Gauss-Legendre points.
+
+        E (M x N+1): nodal CGL values -> values at the Gauss points.
+        P (N+1 x M): Gauss-point values -> nodal CGL values of the L2 (Legendre) projection onto P_N.
+        """
+        xg, wg = Leg.leggauss(M)
+        E = np.stack([self.eval_at(e, xg) for e in np.eye(self.N + 1)], axis=1)
+        a = np.arange(self.N + 1)
+        Pg = np.stack([Leg.legval(xg, np.eye(self.N + 1)[j]) for j in a])  # P_j(xg)  (N+1, M)
+        Pn = np.stack([Leg.legval(self.nodes, np.eye(self.N + 1)[j]) for j in a])  # P_j(nodes)
+        P = Pn.T @ (((2 * a + 1) / 2.0)[:, None] * Pg * wg[None, :])
+        return E, P
+
     def eval_at(self, f_nodal, xs):
         """Evaluate the interpolant (last axis) at points xs."""
         return Cheb.chebval(xs, self.to_modal(f_nodal).T)
@@ -113,6 +127,11 @@ class ChebOps:
 # --------------------------------------------------------------------------
 # Flux functions (complex-step safe)
 # --------------------------------------------------------------------------
+def _mat(A, X, axis):
+    """Apply matrix A along `axis` of X."""
+    return np.moveaxis(np.tensordot(A, X, axes=(1, axis)), 0, axis)
+
+
 def _cabs(z):
     """|z| that is analytic for complex-step differentiation."""
     return np.where(np.real(z) >= 0, z, -z)
@@ -171,9 +190,12 @@ def rusanov(flux, qL, qR):
 class SpaceTimeDG:
     """Space-time Chebyshev DG on a periodic mesh of `Ne` elements, one slab per step."""
 
-    def __init__(self, N: int, Ne: int, flux, length: float = 1.0):
+    def __init__(self, N: int, Ne: int, flux, length: float = 1.0, pad: int | None = None):
+        """pad=None: nonlinear terms by CGL collocation (the stated scheme).
+        pad=M: nonlinear terms (volume flux and face fluctuations) evaluated at M Gauss points
+        per direction and L2-projected back onto P_N (over-integration / dealiasing)."""
         assert Ne >= 3
-        self.N, self.Ne, self.flux = N, Ne, flux
+        self.N, self.Ne, self.flux, self.pad = N, Ne, flux, pad
         self.dx = length / Ne
         self.ops = ChebOps(N)
         self.xi = self.ops.nodes
@@ -182,6 +204,8 @@ class SpaceTimeDG:
         self.xc = (np.arange(Ne) + 0.5) * self.dx  # element centres
         self.x_nodes = self.xc[:, None] + 0.5 * self.dx * self.xi[None, :]
         # graph colouring: elements e, e' with e = e' (mod ncol) have disjoint stencils
+        if pad:
+            self.E, self.P = self.ops.pad_matrices(pad)
         self.ncol = next(c for c in range(3, Ne + 1) if Ne % c == 0)
 
     # Q has shape (..., Ne, N+1[tau], N+1[xi]) (leading batch axes allowed);
@@ -192,12 +216,22 @@ class SpaceTimeDG:
         R = o.diff(Q, axis=-2)  # d_tau q
         jump = Q[..., N, :] - Qprev  # q(.,-1) - qprev(.,+1)
         R = R + o.lift_minus[:, None] * jump[..., None, :]
-        dxF = o.diff(fl.f(Q), axis=-1)
         qL = Q[..., :, 0]  # xi=+1 trace of element e (left state of face e+1/2)
         qR = np.roll(Q, -1, axis=-3)[..., :, N]  # xi=-1 trace of element e+1
-        G = rusanov(fl, qL, qR)
-        Dm = G - fl.f(qL)  # D-_{e+1/2}
-        Dp = fl.f(qR) - G  # D+_{e+1/2}
+        if self.pad:
+            Qg = _mat(self.E, _mat(self.E, Q, -2), -1)  # M x M points
+            Fh = _mat(self.P, _mat(self.P, fl.f(Qg), -2), -1)  # projected flux f_h in P_N x P_N
+            dxF = o.diff(Fh, axis=-1)
+            qLg, qRg = _mat(self.E, qL, -1), _mat(self.E, qR, -1)
+            Gh = _mat(self.P, rusanov(fl, qLg, qRg), -1)  # projected numerical flux G_h(tau)
+            # fluctuations use the *same* polynomial flux f_h as the volume term (keeps conservation)
+            Dm = Gh - Fh[..., :, 0]
+            Dp = np.roll(Fh, -1, axis=-3)[..., :, N] - Gh
+        else:
+            dxF = o.diff(fl.f(Q), axis=-1)
+            G = rusanov(fl, qL, qR)
+            Dm = G - fl.f(qL)  # D-_{e+1/2}
+            Dp = fl.f(qR) - G  # D+_{e+1/2}
         Dp_left = np.roll(Dp, 1, axis=-2)  # D+_{e-1/2} seen by element e  (axes: ..., Ne, Nt)
         R = R + (dt / self.dx) * (
             dxF + o.lift_plus * Dm[..., None] + o.lift_minus * Dp_left[..., None]
@@ -364,12 +398,13 @@ def make_problem(name):
     raise ValueError(name)
 
 
-def run(problem, N, Ne, cfl, linear="dense", precond=None, T=None, **kw):
+def run(problem, N, Ne, cfl, linear="dense", precond=None, T=None, pad=None, nsteps=None, **kw):
     """Advance to final time with slabs of dt = T/ceil(T amax/(cfl dx)) (<= nominal CFL)."""
     flux, u0, amax, Tdef = make_problem(problem)
     T = Tdef if T is None else T
-    dg = SpaceTimeDG(N, Ne, flux)
-    nsteps = max(1, math.ceil(T * amax / (cfl * dg.dx) - 1e-12))
+    dg = SpaceTimeDG(N, Ne, flux, pad=pad)
+    if nsteps is None:
+        nsteps = max(1, math.ceil(T * amax / (cfl * dg.dx) - 1e-12))
     dt = T / nsteps
     solver = SlabSolver(dg, linear=linear, precond=precond, **kw)
     trace = dg.initial_trace(u0)
@@ -379,7 +414,7 @@ def run(problem, N, Ne, cfl, linear="dense", precond=None, T=None, **kw):
         Q = solver.solve(Q0, trace, dt)
         trace = Q[:, 0, :]  # tau=+1 trace
     err = dg.l2_error(trace, lambda x: flux.exact(x, T, u0))
-    return dict(err=err, nsteps=nsteps, dt=dt, mass_err=dg.mass(trace) - m0, energy_change=dg.energy(trace) - e0,
+    return dict(trace=trace, err=err, nsteps=nsteps, dt=dt, mass_err=dg.mass(trace) - m0, energy_change=dg.energy(trace) - e0,
                 stats=solver.stats, dg=dg)
 
 
@@ -401,3 +436,34 @@ def pade(L, M, z):
     p = sum(f(L + M - j) * f(L) / (f(L + M) * f(j) * f(L - j)) * z**j for j in range(L + 1))
     q = sum(f(L + M - k) * f(M) / (f(L + M) * f(k) * f(M - k)) * (-z) ** k for k in range(M + 1))
     return p / q
+
+
+def time_dg_ode(N, g, dg, y0, T, nsteps, tol=1e-15, pad=None):
+    """DG(N) in time for y' = g(y) with CGL-collocated nonlinearity, same operators as the PDE slab.
+
+    Slab equation: D y + l-(y_N - yprev) - (dt/2) g(y) = 0 at tau nodes; Newton with exact Jacobian.
+    Returns y(T) (the tau=+1 value of the last slab).
+    """
+    o = ChebOps(N)
+    D = np.stack([o.diff(e) for e in np.eye(N + 1)], axis=1)
+    EN = np.zeros((N + 1, N + 1))
+    EN[:, N] = o.lift_minus
+    Epad = o.pad_matrices(pad) if pad else None
+    dt = T / nsteps
+    y_prev = y0
+    for _ in range(nsteps):
+        y = np.full(N + 1, y_prev)
+        for _it in range(50):
+            if pad:
+                E, P = Epad
+                gy = P @ g(E @ y)
+                Jg = P @ (dg(E @ y)[:, None] * E)
+            else:
+                gy, Jg = g(y), np.diag(dg(y))
+            R = D @ y + o.lift_minus * (y[N] - y_prev) - 0.5 * dt * gy
+            if np.max(np.abs(R)) < tol:
+                break
+            J = D + EN - 0.5 * dt * Jg
+            y = y - np.linalg.solve(J, R)
+        y_prev = y[0]
+    return y_prev
