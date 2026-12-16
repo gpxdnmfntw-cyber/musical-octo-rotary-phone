@@ -22,7 +22,11 @@ include(FetchContent)
 #   953bb6dba72a9ae5f047670bae23b548d5cbed9d refs/tags/v7.9.0
 #   312fc0f3684f27209ca9dc9249d194436eb41a7a refs/tags/v7.9.0^{}
 set(STDG_SUNDIALS_TAG "v7.9.0" CACHE STRING "SUNDIALS release tag to fetch")
-mark_as_advanced(STDG_SUNDIALS_TAG)
+# Commit the tag must resolve to (verified after the fetch, see below). Set to
+# an empty string only together with an intentional tag change.
+set(STDG_SUNDIALS_COMMIT "312fc0f3684f27209ca9dc9249d194436eb41a7a" CACHE STRING
+    "Expected commit SHA of STDG_SUNDIALS_TAG")
+mark_as_advanced(STDG_SUNDIALS_TAG STDG_SUNDIALS_COMMIT)
 
 # SUNDIALS is a C project.
 enable_language(C)
@@ -67,6 +71,23 @@ function(stdg_fetch_sundials)
     SYSTEM
     ${_extra})
   FetchContent_MakeAvailable(sundials)
+
+  # Tags can be moved; GIT_SHALLOW needs a tag rather than a SHA, so verify the
+  # checked-out commit instead of pinning by SHA.
+  if(STDG_SUNDIALS_COMMIT)
+    find_package(Git REQUIRED QUIET)
+    execute_process(
+      COMMAND ${GIT_EXECUTABLE} rev-parse HEAD
+      WORKING_DIRECTORY ${sundials_SOURCE_DIR}
+      OUTPUT_VARIABLE _head OUTPUT_STRIP_TRAILING_WHITESPACE
+      RESULT_VARIABLE _rc)
+    if(NOT _rc EQUAL 0 OR NOT _head STREQUAL STDG_SUNDIALS_COMMIT)
+      message(FATAL_ERROR
+        "SUNDIALS ${STDG_SUNDIALS_TAG}: checked-out commit '${_head}' does not match the "
+        "pinned commit ${STDG_SUNDIALS_COMMIT}. Refusing to build an unverified dependency.")
+    endif()
+    message(STATUS "stdg: SUNDIALS ${STDG_SUNDIALS_TAG} verified at ${_head}")
+  endif()
 endfunction()
 
 stdg_fetch_sundials()
