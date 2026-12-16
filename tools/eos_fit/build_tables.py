@@ -42,7 +42,7 @@ def git(*args) -> str:
 
 def provenance() -> dict:
     head = git("rev-parse", "HEAD")
-    dirty = git("status", "--porcelain", "--", "tools/eos_fit", "include/stdg/eos/if97", "src/eos", "tools/if97")
+    dirty = git("status", "--porcelain", "--untracked-files=no", "--", "tools/eos_fit", "include/stdg/eos/if97", "src/eos", "tools/if97")
     if97 = git("log", "-1", "--format=%H", "--", "include/stdg/eos/if97", "src/eos", "tools/if97")
     return dict(
         format_version=str(TF.FORMAT_VERSION),
