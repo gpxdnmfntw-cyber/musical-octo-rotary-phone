@@ -2,6 +2,7 @@
 // element blocks and neighbour couplings vs tangent columns, line Jacobian = full Jacobian,
 // (cyclic) block-tridiagonal solve.
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 #include <random>
@@ -75,12 +76,28 @@ void check_linearization(SlabOptions o, real dt) {
   for (std::size_t i = 0; i < n; ++i) lerr = std::max(lerr, std::abs(TV[i] - J[i]));
   STDG_CHECK(lerr <= 1e-12 * std::max(real{1}, max_abs(J)));
 
-  // (4) factorized line solve inverts it.
+  // (4) factorized line solve: normwise backward error
+  //   eta = ||T x - b|| / (||T|| ||x|| + ||b||)   (infinity norms, Rigal-Gaches).
+  // The cyclic block elimination pivots inside each diagonal block but not across blocks,
+  // so eta is bounded by c u (1 + growth) (Higham 2002, Thm 13.6), not by u alone. The bound
+  // 1e-12 (about 4500 u) is fixed a priori; observed: <= 3e-16 except Burgers N = 6, nu = 5
+  // with pointwise speeds (up to 1.3e-13). A relative residual ||Tx-b||/||b|| is not a
+  // backward error and the forward error |x - V| carries cond(T), so neither is checked.
   STDG_CHECK(T.factorize());
-  T.solve_in_place(TV);
+  std::vector<real> x(TV), Tx(n);
+  T.solve_in_place(x);
+  T.apply(x, Tx);
   real serr = 0;
-  for (std::size_t i = 0; i < n; ++i) serr = std::max(serr, std::abs(TV[i] - V[i]));
-  STDG_CHECK(serr <= 1e-10);
+  for (std::size_t i = 0; i < n; ++i) serr = std::max(serr, std::abs(Tx[i] - TV[i]));
+  std::vector<real> rowsum(n, 0.0), ej(n), col(n);
+  for (std::size_t j = 0; j < n; ++j) {
+    std::fill(ej.begin(), ej.end(), 0.0);
+    ej[j] = 1;
+    T.apply(ej, col);
+    for (std::size_t i = 0; i < n; ++i) rowsum[i] += std::abs(col[i]);
+  }
+  const real eta = serr / (max_abs(rowsum) * max_abs(x) + max_abs(TV));
+  STDG_CHECK(eta <= 1e-12);
 }
 
 template <std::size_t N>
@@ -121,7 +138,73 @@ void block_tridiagonal_random(bool periodic) {
   STDG_CHECK(e <= 1e-13);
 }
 
+// Numerical rank by Gaussian elimination with complete pivoting (relative tolerance).
+// Entries are O(nu (N+1)^2) or zero; tolerance relative to max(|A|, 1).
+std::size_t rank(std::vector<real> A, std::size_t n, real rtol = 1e-12) {
+  real amax = 1;
+  for (const real x : A) amax = std::max(amax, std::abs(x));
+  std::size_t r = 0;
+  std::vector<bool> used_r(n, false), used_c(n, false);
+  for (std::size_t step = 0; step < n; ++step) {
+    real best = 0;
+    std::size_t bi = 0, bj = 0;
+    for (std::size_t i = 0; i < n; ++i)
+      for (std::size_t j = 0; j < n; ++j)
+        if (!used_r[i] && !used_c[j] && std::abs(A[i * n + j]) > best) {
+          best = std::abs(A[i * n + j]);
+          bi = i;
+          bj = j;
+        }
+    if (best <= rtol * amax) break;
+    used_r[bi] = used_c[bj] = true;
+    ++r;
+    for (std::size_t i = 0; i < n; ++i) {
+      if (used_r[i]) continue;
+      const real m = A[i * n + bj] / A[bi * n + bj];
+      for (std::size_t j = 0; j < n; ++j) A[i * n + j] -= m * A[bi * n + j];
+    }
+  }
+  return r;
+}
+
+// T1 test 11 / Prop. 5.2: neighbour blocks have rank rank(dD/dq)(N+1): upwind advection
+// (a > 0) couples only to the left neighbour, with rank N+1; Rusanov Burgers couples to both.
+template <std::size_t N>
+void coupling_rank() {
+  constexpr std::size_t nb = (N + 1) * (N + 1);
+  std::vector<real> B(nb * nb);
+  {
+    ScalarSlab<LinearAdvection, N> s(LinearAdvection{1.0}, PeriodicMesh{4, 1.0, 0.0});
+    s.set_initial_project([](real x) { return std::sin(2 * std::numbers::pi * x); });
+    s.set_dt(0.1);
+    std::vector<real> U(static_cast<std::size_t>(s.size()));
+    s.initial_guess(U);
+    s.element_coupling(U, 1, -1, B);
+    STDG_CHECK(rank(B, nb) == N + 1);
+    s.element_coupling(U, 1, +1, B);
+    STDG_CHECK(rank(B, nb) == 0);
+  }
+  {
+    ScalarSlab<Burgers, N> s(Burgers{}, PeriodicMesh{4, 1.0, 0.0});
+    s.set_initial_project([](real x) { return 0.5 + 0.25 * std::sin(2 * std::numbers::pi * x); });
+    s.set_dt(0.1);
+    std::vector<real> U(static_cast<std::size_t>(s.size()));
+    s.initial_guess(U);
+    for (std::size_t i = 0; i < U.size(); ++i) U[i] += 0.01 * rnd();
+    for (int side : {-1, 1}) {
+      s.element_coupling(U, 1, side, B);
+      STDG_CHECK(rank(B, nb) == N + 1);
+    }
+  }
+}
+
 }  // namespace
+
+STDG_TEST(coupling_block_rank) {
+  coupling_rank<1>();
+  coupling_rank<3>();
+  coupling_rank<5>();
+}
 
 STDG_TEST(tangent_blocks_line_N1) { all_options<1>(); }
 STDG_TEST(tangent_blocks_line_N3) { all_options<3>(); }
