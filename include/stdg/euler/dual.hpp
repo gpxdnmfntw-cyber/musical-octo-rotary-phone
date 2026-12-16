@@ -149,6 +149,35 @@ template <std::size_t n>
   return r;
 }
 template <std::size_t n>
+[[nodiscard]] inline dual<n> log(const dual<n>& a) noexcept {
+  dual<n> r(std::log(a.v));
+  for (std::size_t i = 0; i < n; ++i) r.d[i] = a.d[i] / a.v;
+  return r;
+}
+template <std::size_t n>
+[[nodiscard]] inline dual<n> exp(const dual<n>& a) noexcept {
+  const real e = std::exp(a.v);
+  dual<n> r(e);
+  for (std::size_t i = 0; i < n; ++i) r.d[i] = e * a.d[i];
+  return r;
+}
+template <std::size_t n>
+[[nodiscard]] inline dual<n> atan(const dual<n>& a) noexcept {
+  dual<n> r(std::atan(a.v));
+  const real h = 1.0 / (1.0 + a.v * a.v);
+  for (std::size_t i = 0; i < n; ++i) r.d[i] = h * a.d[i];
+  return r;
+}
+/// a^p for a real exponent p (a > 0).
+template <std::size_t n>
+[[nodiscard]] inline dual<n> pow(const dual<n>& a, real p) noexcept {
+  const real v = std::pow(a.v, p);
+  dual<n> r(v);
+  const real h = p * std::pow(a.v, p - 1);
+  for (std::size_t i = 0; i < n; ++i) r.d[i] = h * a.d[i];
+  return r;
+}
+template <std::size_t n>
 [[nodiscard]] constexpr dual<n> abs(const dual<n>& a) noexcept {
   // Derivative sign(a) with sign(0) = 0 (frozen branch at the kink).
   if (a.v > 0) return a;
