@@ -239,7 +239,7 @@ Priorities:
 - **P2**: missed feature or diagnostics.
 - **P3**: documentation.
 
-### A1 (P0) `KIN_STEP_LT_STPTOL` can be reported as `converged` with an unevaluated iterate
+### A1 (P0) `KIN_STEP_LT_STPTOL` can be reported as `converged` with an unevaluated iterate (#101)
 
 `classify` (`src/solver/kinsol_solver.cpp:486-489`) maps `KIN_STEP_LT_STPTOL` to `converged` when `KINGetFuncNorm` ≤ `fnorm_tol`.
 - **Normal path:** KINStop tests the max norm first (`kinsol.c:1855`), and the L2 norm is at least the max norm, so the branch is unreachable.
@@ -261,7 +261,7 @@ Fix (`src/solver/kinsol_solver.cpp`, `classify` and `run_kinsol`):
 // re-evaluate F(u) via eval_true() and set acc.fnorm / acc.fnorm_inf from it.
 ```
 
-### A2 (P0 for L1) D17 scaling is not applied to systems: `SystemSlab` (PR #67) runs with unit scales
+### A2 (P0 for L1) D17 scaling is not applied to systems: `SystemSlab` (PR #67) runs with unit scales (#102)
 
 `SlabComponent::scaling` has a no-op default (`include/stdg/dg/slab_system.hpp:86-87`). `SystemSlab` (PR #67) does not override it, so the wrapper keeps the scales it was constructed with: all ones (`kinsol_solver.cpp:332-333`). The Euler slab is therefore stopped at $\|F\|_\infty\le6\times10^{-6}$ in raw SI residual units, which:
 - violates D16 ("scaling defined by the discretization") and D17;
@@ -276,7 +276,7 @@ Fix:
    Sketch for `SystemSlab<Law,...>::scaling(u0, self, us, fs)`: compute $U$ per element and field from `Law::magnitude`. Evaluate `residual(u0)` to get $B$ (u0 is the canonical predictor). Form the row sums of `element_jacobian` times $U$ to get $T$.
 3. Until then, PR #67 should state that its KINSOL results are unscaled and not D16-conformant.
 
-### A3 (P1) A component cannot report an inadmissible state
+### A3 (P1) A component cannot report an inadmissible state (#103)
 
 `SlabComponent::residual` returns `void` (`slab_system.hpp:66`), and `SlabSystem::problem` always returns `CallbackStatus::ok` (`src/dg/slab_system.cpp:46-49`). Consequences:
 - A negative density or an out-of-range surrogate argument cannot reach KINSOL as a recoverable failure. Only a NaN does, through the wrapper's scan, or a thrown exception, which ends the solve.
@@ -298,7 +298,7 @@ Admissibility is "exactly invalid" in the D16 sense: negative $\rho$, $\alpha\no
 - Positivity of Chebyshev-coefficient unknowns cannot be delegated to `KINSetConstraints` (§1).
 - Because KINSOL treats line-search trial failures as fatal, the residual should stay total (extended) wherever possible. Report `inadmissible` only where no extension exists.
 
-### A4 (P1) PTC mass matrix is diag(u_scale/f_scale), ADR 0017 requires diag(T/U)
+### A4 (P1) PTC mass matrix is diag(u_scale/f_scale), ADR 0017 requires diag(T/U) (#104)
 
 `run_ptc` (`kinsol_solver.cpp:575`) builds `mass[i] = us[i]/fsc[i]`. Under D17 $1/f_{scale}=\max(B,\dots)$, so the pseudo-time step would depend on how far the predictor is from the solution, which ADR 0017 rejects.
 
@@ -307,7 +307,7 @@ Fix (`include/stdg/solver/kinsol_solver.hpp`, `src/solver/kinsol_solver.cpp`):
 - fall back to the current formula only when it is absent, and report which one was used;
 - this also closes the #74 item "PTC uses the unit-weighted mass".
 
-### A5 (P1) Initial-guess returns are not counted; the steady-state indicator is not exposed
+### A5 (P1) Initial-guess returns are not counted; the steady-state indicator is not exposed (#105)
 
 ADR 0017 requires counting `KIN_INITIAL_GUESS_OK` returns, and gate LM-3 depends on it. `SolveStats` has no such field. `march()` (`include/stdg/dg/march.hpp:70-96`) records Newton and Krylov counts but not the initial-guess return or $B$.
 
@@ -318,7 +318,7 @@ Fix:
 
 For the APR1400 steady state (§8), "a slab accepted at the initial guess" is the D16-conformant steady-state certificate.
 
-### A6 (P2) `march()` stops at the first failed slab; no recovery path
+### A6 (P2) `march()` stops at the first failed slab; no recovery path (#106)
 
 `march` breaks on the first non-converged slab (`march.hpp:80-84`). `MarchOptions::kinsol.ptc` defaults to `off`.
 - With `KIN_SYSFUNC_FAIL` from an inadmissible line-search trial point (§1) or `KIN_LINESEARCH_NONCONV`, the run ends.
@@ -326,7 +326,7 @@ For the APR1400 steady state (§8), "a slab accepted at the initial guess" is th
 
 Fix: add `MarchOptions::on_failure = {stop, ptc_retry, halve_dt}`. `halve_dt` is a structural factor 1/2, like KINSOL's own `MAX_RECVR` halving, with the number of retries reported. See Decision requested P1.
 
-### A7 (P2) Diagnostics: step length, last linear flag, per-iteration trace
+### A7 (P2) Diagnostics: step length, last linear flag, per-iteration trace (#107)
 
 - `run_kinsol` (`kinsol_solver.cpp:439-458`) does not collect `KINGetStepLength` or `KINGetLastLinFlag`. Without them, `RES_REDUCED`-accepted steps and stalls cannot be told apart in a log.
 - The project builds SUNDIALS with logging level 2, so KINSOL's own per-iteration trace (`KINPrintInfo`) is compiled out.
@@ -336,17 +336,17 @@ Fix:
 - add a CMake option `STDG_SUNDIALS_LOGGING_LEVEL` (default 2; 3 for diagnosis) in `cmake/Sundials.cmake` that sets `SUNDIALS_LOGGING_LEVEL`, and document `SUNLOGGER_INFO_FILENAME`;
 - optionally, a `KinsolSolver::print_stats(FILE*)` that calls `KINPrintAllStats` in CSV form.
 
-### A8 (P2) Lagged preconditioner reuse across slabs for the block-Jacobi path
+### A8 (P2) Lagged preconditioner reuse across slabs for the block-Jacobi path (#108)
 
 KINSOL forces a setup at the start of every `KINSol` (`kinsol.c:578-579`). The wrapper's block-Jacobi path reassembles and refactorizes on every setup (`kinsol_solver.cpp:141-175`), including the first iteration of each slab. `precond::JacobianReuse::across_solves` solves this for the network preconditioner only.
 
 Fix: either expose `KinsolOptions::no_init_setup` (`KINSetNoInitSetup`), valid only when $\Delta t$ and the PTC shift are unchanged, or give the block-Jacobi path the same `JacobianReuse` policy. Either way, report reuse counts. Not a tolerance, so D16 is unaffected.
 
-### A9 (P3) Constant forcing term with line search uses the model slope
+### A9 (P3) Constant forcing term with line search uses the model slope (#109)
 
 With `eta_constant > 0` and `Strategy::line_search`, `sFdotJp` = $-\|D_fF\|^2$ rather than $F^TD_f^2Jp$ (`kinsol_ls.c:1314-1330`), so the Armijo test uses the exact-Newton slope with an inexact step. Document this in `docs/solver.md` (KinsolOptions::eta_constant) and in the header comment. No behaviour change.
 
-### A10 (P3) Settings that have no effect with Krylov
+### A10 (P3) Settings that have no effect with Krylov (#109)
 
 `KINSetMaxSubSetupCalls`, `KINSetNoResMon` and `KINSetResMonParams` have no effect with Krylov (`kinsol.c:1156-1158`). The wrapper correctly does not expose them. `docs/solver.md` should say so, so that nobody adds them as "tuning".
 
