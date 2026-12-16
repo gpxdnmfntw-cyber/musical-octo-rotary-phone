@@ -1,0 +1,127 @@
+#pragma once
+// Pointwise quasi-1D Euler kernels on a curved pipe. Owner: WP L1-A (issue #38).
+//
+// Equations (PLAN.md §2 with one phase, alpha = 1), arc length s along the centerline:
+//
+//   d_t q + d_s f(q; A) + B(q~) d_s q~ = 0,   q = (A rho, A rho u, A rho E),   d_t A = d_t phi = 0,
+//   f = (A rho u, A (rho u^2 + p), A u (rho E + p)),
+//   B(q~) d_s q~ = (0, -p d_s A + A rho d_s phi, A rho u d_s phi),
+//
+// with the extended state q~ = (q, A, phi) and the gravitational potential
+// phi(s) = -g . x(s), so that g . t(s) = -d_s phi (t the unit tangent of the centerline,
+// stdg::geom). Gravity is thereby a non-conservative product in the stationary variable phi
+// rather than a source: this makes the path integral exact (fluctuation.hpp) and the
+// hydrostatic state discretely steady (well-balancing). Wall friction and heat sources are
+// not part of this WP.
+//
+// Variables (T1 C7, issue #29 item 2): element unknowns are the conservative q (T1 Prop 3.3);
+// paths and dissipation use the primitive set w = (rho, u, p; A, phi), in which the DLM
+// path is linear.
+
+#include <array>
+
+#include "stdg/core.hpp"
+#include "stdg/euler/dual.hpp"
+#include "stdg/euler/eos.hpp"
+
+namespace stdg::euler {
+
+template <class T>
+using vec3 = std::array<T, 3>;
+using mat3 = std::array<std::array<real, 3>, 3>;  ///< row-major, J[i][j] = d out_i / d in_j
+
+/// Stationary geometric data at a point: flow area A(s) and potential phi(s) = -g . x(s).
+struct geometry {
+  real area = 1;
+  real phi = 0;
+};
+
+/// Primitive state with thermodynamics (all as T).
+template <class T>
+struct primitive {
+  T rho, u, e, p, c2;
+  T kappa, eps;  ///< d(rho e)/drho|_p and d(rho e)/dp|_rho
+};
+
+/// Primitive state from conservative q at area A.
+template <class T, Eos E>
+[[nodiscard]] primitive<T> to_primitive(const E& eos, const vec3<T>& q, real area) {
+  primitive<T> w{};
+  w.rho = q[0] / area;
+  w.u = q[1] / q[0];
+  w.e = q[2] / q[0] - 0.5 * w.u * w.u;
+  const thermo_state<T> t = thermo(eos, w.rho, w.e);
+  w.p = t.p;
+  w.c2 = t.c2;
+  w.kappa = t.kappa;
+  w.eps = t.eps;
+  return w;
+}
+
+/// Conservative q = (A rho, A rho u, A rho E) from (rho, u, p) and area (uses e(rho, p)).
+template <Eos E>
+[[nodiscard]] vec3<real> to_conservative(const E& eos, real rho, real u, real p, real area) {
+  const real e = eos.internal_energy(rho, p);
+  return {area * rho, area * rho * u, area * rho * (e + 0.5 * u * u)};
+}
+
+/// Physical flux f(q; A).
+template <class T, Eos E>
+[[nodiscard]] vec3<T> flux(const E& eos, const vec3<T>& q, real area) {
+  const primitive<T> w = to_primitive(eos, q, area);
+  const T Ap = area * w.p;
+  return {q[1], q[1] * w.u + Ap, w.u * (q[2] + Ap)};
+}
+
+/// Non-conservative term B(q~) d q~ for given derivatives dA = d A, dphi = d phi (any common
+/// coordinate, e.g. s or xi): (0, -p dA + A rho dphi, A rho u dphi).
+template <class T, Eos E>
+[[nodiscard]] vec3<T> nonconservative(const E& eos, const vec3<T>& q, real area, real dA, real dphi) {
+  const primitive<T> w = to_primitive(eos, q, area);
+  return {T(0.0), -w.p * dA + q[0] * dphi, q[1] * dphi};
+}
+
+/// Spectral radius |u| + c of the Euler part (the stationary waves of A and phi have speed 0).
+template <class T, Eos E>
+[[nodiscard]] T max_speed(const E& eos, const vec3<T>& q, real area) {
+  const primitive<T> w = to_primitive(eos, q, area);
+  return absolute(w.u) + square_root(w.c2);
+}
+
+/// Admissible state: A > 0, rho > 0, c^2 > 0 (the EOS domain check belongs to the EOS).
+template <Eos E>
+[[nodiscard]] bool admissible(const E& eos, const vec3<real>& q, real area) {
+  if (!(area > 0) || !(q[0] > 0)) return false;
+  const primitive<real> w = to_primitive(eos, q, area);
+  return w.c2 > 0 && w.rho > 0;
+}
+
+namespace detail {
+template <std::size_t n>
+[[nodiscard]] vec3<dual<n>> seed3(const vec3<real>& q, std::size_t offset) {
+  return {dual<n>::variable(q[0], offset), dual<n>::variable(q[1], offset + 1),
+          dual<n>::variable(q[2], offset + 2)};
+}
+template <std::size_t n>
+[[nodiscard]] mat3 block(const vec3<dual<n>>& y, std::size_t offset) {
+  mat3 J{};
+  for (std::size_t i = 0; i < 3; ++i)
+    for (std::size_t j = 0; j < 3; ++j) J[i][j] = y[i].d[offset + j];
+  return J;
+}
+}  // namespace detail
+
+/// Flux Jacobian df/dq at fixed A.
+template <Eos E>
+[[nodiscard]] mat3 flux_jacobian(const E& eos, const vec3<real>& q, real area) {
+  return detail::block(flux(eos, detail::seed3<3>(q, 0), area), 0);
+}
+
+/// Jacobian d/dq of nonconservative(q; A, dA, dphi) at fixed geometry.
+template <Eos E>
+[[nodiscard]] mat3 nonconservative_jacobian(const E& eos, const vec3<real>& q, real area, real dA,
+                                            real dphi) {
+  return detail::block(nonconservative(eos, detail::seed3<3>(q, 0), area, dA, dphi), 0);
+}
+
+}  // namespace stdg::euler
