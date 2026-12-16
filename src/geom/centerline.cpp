@@ -301,7 +301,11 @@ Centerline CenterlineBuilder::build(std::span<const Vec3> points, const FitOptio
           Trial lo_trial;
           Trial fallback = std::move(full);
           std::size_t best_m = hi;
-          for (std::size_t m = hi / 2; m >= min_pts; m /= 2) {
+          std::vector<std::size_t> sizes;
+          for (std::size_t m = hi / 2; m >= 3; m /= 2) sizes.push_back(m);
+          if (min_pts < hi && std::find(sizes.begin(), sizes.end(), min_pts) == sizes.end())
+            sizes.push_back(min_pts);
+          for (const std::size_t m : sizes) {
             Trial t = fit_ls(make(i + m));
             if (t.ok) {
               lo = m;
@@ -309,7 +313,7 @@ Centerline CenterlineBuilder::build(std::span<const Vec3> points, const FitOptio
               break;
             }
             hi = m;
-            if (t.max_res < fallback.max_res) {
+            if (m >= min_pts && t.max_res < fallback.max_res) {
               fallback = std::move(t);
               best_m = m;
             }
@@ -332,6 +336,15 @@ Centerline CenterlineBuilder::build(std::span<const Vec3> points, const FitOptio
           lo += i;
           j = lo;
           trial = std::move(lo_trial);
+          // Do not leave a short remainder: it would be fitted with both ends pinned and
+          // little freedom. Shorten this patch so that at least min_pts points remain.
+          if (j < b && b - j < min_pts && b >= i + min_pts + 3) {
+            Trial t = fit_ls(make(b - min_pts));
+            if (t.ok) {
+              j = b - min_pts;
+              trial = std::move(t);
+            }
+          }
         }
       }
       const Problem pr = make(j);
