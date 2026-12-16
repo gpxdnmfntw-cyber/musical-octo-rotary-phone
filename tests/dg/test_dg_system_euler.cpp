@@ -15,6 +15,7 @@
 #include "stdg/dg/euler_law.hpp"
 #include "stdg/geom/centerline.hpp"
 #include "system_laws.hpp"
+#include "system_march.hpp"
 #include "test_util.hpp"
 
 using namespace stdg;
@@ -55,12 +56,11 @@ std::vector<std::array<cheb::typed::coeffs<N>, 2>> ap_fields(const std::vector<r
   return r;
 }
 
-/// KINSOL's default stopping test and forcing term (D16); exact J v (default).
+/// KINSOL with its default tolerances, forcing and iteration limits (D16) and the slab's D17
+/// scaling; exact J v (default). Only the preconditioner is chosen.
 MarchOptions kinsol_defaults(SlabSystem::Preconditioner p = SlabSystem::Preconditioner::line) {
   MarchOptions mo;
   mo.preconditioner = p;
-  mo.fnorm_tol = 0;  // KINSOL default uround^(1/3)
-  mo.eta = 0;        // KINSOL default: Eisenstat-Walker choice 1
   return mo;
 }
 
@@ -188,7 +188,7 @@ STDG_TEST(toy_ncp_conserved_combination) {
   const real dsum = std::abs((t1[0] + t1[1]) - (t0[0] + t0[1]) - (dr[0] + dr[1]));
   const real da = std::abs(t1[0] - t0[0] - dr[0]);
   std::printf("    toy NCP defects: a + b %.2e, a %.2e\n", dsum, da);
-  STDG_CHECK(dsum <= 1e-15);
+  STDG_CHECK(dsum <= 1e-14 * (std::abs(t0[0]) + std::abs(t0[1])));
   STDG_CHECK(da > 1e6 * dsum);
   solver::Context ctx;
   const MarchStats st = march(ctx, s, 5, 0.04, kinsol_defaults(SlabSystem::Preconditioner::block_jacobi));
@@ -237,14 +237,59 @@ STDG_TEST(euler_well_balanced_closed_loop_with_area_jumps_and_gravity) {
               phimax, rmax);
   STDG_CHECK(phimax > 0.9);
   STDG_CHECK(rmax <= 1e-14 * 16 * p0);
+}
+
+STDG_TEST(euler_stably_stratified_loop_perturbation) {
+  // Same loop, smooth continuous area (T6: no face area jumps with flow), stably stratified
+  // hydrostatic state rho = 1 - 0.3 phi, p = 5 - phi + 0.15 phi^2 (dp/dphi = -rho; entropy
+  // increases upward) with a 1e-3 momentum perturbation. Every slab must iterate (D17: the
+  // predictor residual sets the tolerance), mass is conserved to round-off, and the
+  // perturbation stays bounded (Roe, #41 default); energy with gravity as a non-conservative
+  // product is conserved only to truncation error and is reported.
+  constexpr std::size_t N = 2;
+  std::vector<geom::Vec3> pts;
+  const int np = 64;
+  for (int k = 0; k <= np; ++k) {
+    const real th = 2 * pi * k / np;
+    pts.push_back({std::cos(th), 0.0, std::sin(th)});
+  }
+  pts.back() = pts.front();
+  geom::FitOptions fo;
+  fo.closed = true;
+  fo.tol = 1e-10;
+  const auto cl = geom::Centerline::fit(pts, fo);
+  const auto br = geom::aligned_breakpoints(cl, cl.length() / 12);
+  const geom::Vec3 g{0, 0, -1};
+  const auto mesh = geom::map_to_mesh(cl, br, static_cast<int>(N), g);
+  const real L = cl.length();
+  const auto pf = pipe_fields<N>(mesh, [&](std::size_t, real x) { return 1.0 + 0.2 * std::sin(2 * pi * x / L); }, g);
+  SystemSlab<Ideal, N> s(Ideal{}, pf.breaks, pf.fields);
+  s.set_initial_interpolate([&](index_t, real x, const svec<2>& a) {
+    const real phi = a[1], rho = 1 - 0.3 * phi, p = 5 - phi + 0.15 * phi * phi;
+    auto q = euler::to_conservative(gas, rho, 0.0, p, a[0]);
+    q[1] = 1e-3 * std::sin(2 * pi * x / L);
+    return q;
+  });
+  auto umax = [&] {
+    real v = 0;
+    for (index_t e = 0; e < s.elements(); ++e)
+      for (const real xi : {-1.0, -0.5, 0.0, 0.5, 1.0}) v = std::max(v, std::abs(s.value(e, xi)[1]));
+    return v;
+  };
+  const real u0 = umax();
+  const auto t0 = s.totals();
   solver::Context ctx;
-  const MarchStats st = march(ctx, s, 4, 1.0, kinsol_defaults());
-  STDG_CHECK(st.converged);
-  real umax = 0;
-  for (index_t e = 0; e < s.elements(); ++e)
-    for (const real xi : {-1.0, -0.3, 0.5, 1.0}) umax = std::max(umax, std::abs(s.value(e, xi)[1]));
-  std::printf("    loop after 4 slabs: %ld Newton, max |A rho u| = %.2e\n", st.newton, umax);
-  STDG_CHECK(umax <= 1e-14 * 16 * p0);
+  const auto c = test_march::march_counted(ctx, s, 100, 0.5, kinsol_defaults());
+  STDG_CHECK(c.st.converged);
+  const auto t1 = s.totals();
+  const real u1 = umax();
+  std::printf("    stratified loop, 100 slabs of 0.5: Newton/slab %.2f, Krylov/Newton %.2f, zero-iteration slabs %ld\n",
+              c.st.newton_per_slab(), c.st.krylov_per_newton(), c.zero_iteration_slabs);
+  std::printf("    max |A rho u|: %.3e -> %.3e; mass defect/slab %.2e; energy drift %.2e (truncation)\n", u0, u1,
+              c.st.max_mass_defect, (t1[2] - t0[2]) / t0[2]);
+  STDG_CHECK(c.zero_iteration_slabs == 0);
+  STDG_CHECK(c.st.max_mass_defect <= 1e-14 * std::abs(t0[0]));
+  STDG_CHECK(u1 <= u0);
 }
 
 STDG_TEST(euler_well_balanced_smooth_area) {

@@ -31,79 +31,149 @@ $$
   from both sides of each face.
 - **Time.** $L_\tau=\partial_\tau+\ell^-\mathrm{ev}_{-1}$, upwind coupling to the previous slab's
   $\tau=+1$ trace.
-- **Mesh.** Non-uniform, periodic (boundary conditions belong to L1-C). Geometry comes from
+- **Mesh.** Non-uniform; periodic or open (`Ends::open`, Section 2). Geometry comes from
   `geom::map_to_mesh`. `pipe_fields<N>(mesh, area, g)` interpolates $A$ and $\varphi=-\mathbf g\cdot\mathbf x$
   at the CGL nodes of each element. CGL contains the endpoints, so continuous data stay continuous, and
   piecewise $A$ gives genuine face jumps.
 
 **Gravity** is the L1-A non-conservative product in $\varphi$, not a source. This choice keeps the DLM
 path integral exact and makes hydrostatic states discretely steady. The slab still supports genuine
-sources through `has_source`; the toy law below uses that path.
+sources through `has_source`; the toy law below uses that path. With gravity as a non-conservative
+product, $\int A\rho E$ is not conserved, and $\int A\rho(E+\varphi)$ is conserved only to truncation
+error (e.g. a relative energy drift of $4.5\cdot10^{-8}$ over 100 slabs in the stratified-loop test).
+Long natural-circulation transients should monitor it.
 
 ## 2. Interfaces
 
 - `SystemLaw` concept (`include/stdg/dg/system_law.hpp`): compile-time `m`, `n_aux`, `ncp_uses_dq` and
   `has_source`, plus pointwise `flux`, `nonconservative(q, dq, a, da)`, `fluctuations(qL, qR, aL, aR)`,
-  optional `source`, `max_speed`, and their exact Jacobians.
+  optional `source`, `max_speed`, their exact Jacobians, and:
+  - `admissible(q, a)` and a `valid` flag on `FluctuationPair` / `FluctuationJacobian`: the **status
+    channel**. An inadmissible volume node or face state makes the residual, the Jacobians and $Jv$
+    throw `InadmissibleState` (`slab_system.hpp`). `SlabSystem::problem()` returns
+    `CallbackStatus::inadmissible` for it, so KINSOL backtracks (#40). A state is never mapped to
+    $D=0$ silently.
+  - `magnitude(q, a)`: the D17 magnitude $U$ of each unknown (Euler: $A\rho(1,c,c^2)$).
 - `EulerLaw<Eos>` (`include/stdg/dg/euler_law.hpp`): forwards to the L1-A kernels (flux, NCP, DLM
-  fluctuations with Roe-LM/Roe/Rusanov dissipation, dual-number Jacobians). It adds no physics.
-- `FaceCondition<m, n_aux>` and `SystemSlab::set_face_condition(j, cond)`: replace the law's fluctuations
-  at selected faces. This is the hook for routing true area jumps through a junction or volume-node
-  condition (T6, PR #59) instead of the face path integral.
-- `SystemSlab<Law, N, Mx, Mt>` (`include/stdg/dg/system_slab.hpp`) is a `SlabComponent`. It provides
-  `residual`, exact `tangent` ($Jv$), `element_jacobian`, `element_coupling` (±1),
-  `line_jacobian` and `block_jacobian`, and works with `march()`. Diagnostics: `totals`,
-  `residual_totals`, `face_flux_integrals` and `l2_error`.
+  fluctuations, dual-number Jacobians, `eos_status`). It adds no physics. The dissipation is the L1-A
+  default `roe` (#41); `roe_lm` is opt-in.
+- **Open ends.** `SystemSlab(law, breaks, fields, Ends::open)` and `set_boundary(side, bc)` with a
+  `BoundaryCondition<m, n_aux>`. The hook returns a ghost state and its exact Jacobian
+  $\partial q_g/\partial q_{in}$, and it receives a `BoundaryPoint{side, node, tau, t}`: the padded τ-node
+  index of the end face and its physical time $t^n+\frac{\Delta t}{2}(1+\tau)$. So time-dependent data are
+  sampled exactly where the fluctuations are evaluated, which is a ghost τ-series on the padded grid.
+  The end face is the law's fluctuation between ghost and interior (Roe takes the characteristic
+  decision), and the end element's blocks include the ghost through the chain rule. The line Jacobian
+  is non-periodic.
+- **Euler boundary conditions** (`include/stdg/dg/euler_boundary.hpp`), the L1-C boundary components
+  of `docs/net-format.md`:
 
-**Tangent.** One linearization per call: $\partial f/\partial q$, $\partial(B\cdot)/\partial q$,
-$\partial(B\cdot)/\partial(\partial q)$ and $\partial S/\partial q$ on the grid, and the four fluctuation
-Jacobians at the face nodes. $Jv$, the element blocks ($m(N+1)^2$ columns) and the coupling blocks are
-the same linear pipeline applied to that linearization. Everything is analytic: no difference
-quotients and no step sizes. Branches are frozen within a linear solve (C10).
+  | Class | Network kind | Ghost |
+  |---|---|---|
+  | `EulerWall` | `wall` | $(A\rho,-A\rho u,A\rho E)$. Mass and energy fluxes vanish (Roe, Rusanov). |
+  | `EulerPressureOutlet` | `outflow p=` | $(\rho,u,p_b(t))$ |
+  | `EulerMassFlowInlet` | `massflow mdot= T=` | $(\rho_b(t),u_b,p)$ with $A\rho_bu_b=\dot m(t)$ into the pipe |
+  | `EulerReservoirInlet` | `reservoir p= T=` | $(\rho_0(t),u,p_0(t)-\tfrac12\rho_0u^2)$, incompressible total-pressure form, exact to $O(M^2)$ |
+
+  The L1-A EOS concept has no temperature, so the network's $T$ is given as a density here; the
+  conversion $T\to\rho$, and an isentropic reservoir, need the EOS layer (L2). Data are functions of
+  $t$, e.g. a wrapped `net::TimeSeries`.
+- **Not in this class: junctions and nodes with their own unknowns.** A `net::NodeCondition` supplies a
+  ghost τ-series from the traces of *all* its connections and its node unknowns, and it adds node rows;
+  T6 / #68 make every junction a node with its volume. These attach in a follow-up through L1-E
+  (`precond::NetworkSolver`, `BlockLine` / `LowRank` attach blocks); see the follow-up issue linked from
+  #67. The slab side of that interface is: the end trace (`xi_trace` at $\xi=\mp1$, layout
+  `[variable][time degree]`), the end face residual from a given ghost τ-series, and the end element's
+  Jacobian with respect to its own trace and to the ghost.
+- `SystemSlab<Law, N, Mx, Mt>` (`include/stdg/dg/system_slab.hpp`) is a `SlabComponent`. It provides
+  `residual`, exact `tangent` ($Jv$), `element_jacobian`, `element_coupling` (±1; zero at an open end;
+  for $K=2$ periodic both sides name the same neighbour and its true block is their sum),
+  `line_jacobian`, `block_jacobian` and `scaling`, and works with `march()`. Diagnostics: `totals`,
+  `residual_totals`, `face_flux_integrals`, `end_flux_integrals`, `value_at` and `l2_error`.
+
+**Tangent.** The residual is linearized once per state: $\partial f/\partial q$,
+$\partial(B\cdot)/\partial q$, $\partial(B\cdot)/\partial(\partial q)$ and $\partial S/\partial q$ on the grid,
+and one fluctuation Jacobian per face τ-node (the ghost folded in at open ends). The linearization is
+cached and recomputed only when the state, $t^n$, $\Delta t$ or a boundary changes. So within a
+Newton step, $Jv$ in every Krylov iteration and the preconditioner setup reuse it, and each face
+Jacobian is evaluated once. $Jv$, the element blocks ($m(N+1)^2$ columns) and the coupling blocks are
+the same linear pipeline applied to that linearization. Everything is analytic. Branches are frozen
+within a linear solve (C10).
+
+**Public linearization** (for T7, #66): `linearization(U)` returns the pointwise Jacobians per grid
+node and per face τ-node. `tau_mean_linearization(U)` returns their τ-means (Clenshaw–Curtis): per
+element the $m(N+1)\times m(N+1)$ ξ-operator of $V'$, per face the τ-mean fluctuation Jacobians,
+and $\nu_i$.
+
+**KINSOL scaling (PLAN.md D17, ADR 0017).** `scaling()` sets, per element $e$ and component $c$:
+- $U_{ec}=\max$ of `law.magnitude` over the CGL nodes of the slab-start state, and $u_{scale}=1/U_{ec}$;
+- $B_{ec}=\max|\mathcal R(P)|$ over the rows of $(e,c)$, with $P$ the canonical predictor (`initial_guess`,
+  using this slab's boundary data);
+- $T_{ec}=\max_{\text{rows}}(|J|U)$, using the exact element and coupling blocks at the initial guess;
+- $S_{ec}=\max(B_{ec},100\,\gamma_n T_{ec}/u^{1/3})$ and $f_{scale}=1/S_{ec}$.
+
+Here $\gamma_n=nu/(1-nu)$, $u=\varepsilon/2$, $n=64$ (`residual_operation_count`), and
+$u^{1/3}=\sqrt[3]{\varepsilon}$ is KINSOL's default `fnormtol`. Zero or non-finite scales fall back to 1.
+KINSOL runs entirely on its defaults: tolerances, forcing and `max_iterations` (D16). The wrapper's
+Krylov dimension (30) and restarts (5) are resource limits, not tolerances.
 
 ## 3. Verification (`tests/dg/test_dg_system_*.cpp`, label `dg`)
 
-KINSOL runs with its default stopping tolerance and forcing term (D16, `fnorm_tol = 0`, `eta = 0`),
-exact $Jv$, and the line preconditioner unless stated otherwise.
+All runs use KINSOL defaults with the D17 scaling, exact $Jv$, Roe dissipation, and the line
+preconditioner unless stated otherwise. Asserted: orders, round-off identities, and "no slab accepted
+at the initial guess" (D17, gate LM-3). Newton and Krylov counts are reported only.
 
 | Test | Result |
 |---|---|
-| Toy-law pointwise Jacobians vs complex step ($h=10^{-30}$) | $4.4\cdot10^{-16}$ |
-| Slab tangent vs 4th-order central differences: Euler (Roe-LM, Rusanov; variable $A$, $\varphi$; non-uniform mesh; $N=3$), toy NCP with $\partial q$-dependent $B$ and source ($N=1,4$) | rel. $\le 3\cdot10^{-12}$ |
-| Element and coupling blocks vs tangent columns; line Jacobian vs $Jv$; coupling factors through the neighbour trace | $\le 4\cdot10^{-16}$ |
-| Slab volume term vs L1-A `euler::volume_term` (stiffened gas, $N=4$) | $3\cdot10^{-15}$ rel. |
-| Face-condition hook: residual changes only in the two adjacent elements, linearization exact | yes; FD $3\cdot10^{-13}$ |
-| Conservation, constant $A$ and $\varphi$: $\Delta$totals $=\sum\frac{\Delta s}{2}\iint\mathcal R$ at a random state, all 3 components | $1\cdot10^{-15}$ rel. ($\Delta$totals $3\cdot10^{-2}$) |
-| Element balance from both face sides (H) | $3\cdot10^{-16}$ |
-| March, 6 slabs: identity per slab; drift $=$ accumulated residual means | $6\cdot10^{-16}$; drift $\le7\cdot10^{-16}$ |
-| Variable smooth $A$: mass and energy defects / momentum ($p\,\partial_sA$ source) | $4\cdot10^{-16}$, $6\cdot10^{-16}$ / $7\cdot10^{-4}$ |
-| Toy NCP ($c^TB=c^TS=0$, T1 test 12): $a+b$ / $a$ defects | $8\cdot10^{-17}$ / $1\cdot10^{-2}$ |
-| Well-balanced, closed circular loop in a vertical plane (geom fit, 12 elements), $\max|\varphi|=0.98$, piecewise-constant $A$ with jumps at every face, $\rho=1$, $p=5-\varphi_h$: $\lVert\mathcal R\rVert_\infty$ at rest; $A\rho u$ after 4 slabs with $\Delta t=1$ | $6\cdot10^{-14}$; $0$ |
+| Toy-law pointwise Jacobians vs complex step | $4.4\cdot10^{-16}$ |
+| Slab tangent vs 4th-order differences: Euler periodic (Roe, Rusanov), Euler open pipe (reservoir/outlet, massflow/wall, wall/outlet; Roe, Rusanov), toy NCP ($N=1,4$) | rel. $\le 4\cdot10^{-12}$ |
+| Element blocks (both end elements and an interior one) and couplings vs tangent columns; line Jacobian vs $Jv$; zero coupling at open ends | $\le 4\cdot10^{-16}$ |
+| Ghost Jacobians of the four Euler conditions vs differences | $1\cdot10^{-11}$ |
+| Boundary hook: called once per padded τ-node and end, with $t=t^n+\frac{\Delta t}2(1+\tau)$ | exact |
+| τ-mean linearization: volume operator vs differences of `volume_term`; face means vs law | $8\cdot10^{-10}$ (rel. $3\cdot10^{-11}$); $7\cdot10^{-16}$ |
+| Inadmissible state ($A\rho<0$): residual throws, `problem().residual` returns `inadmissible` | yes |
+| Slab volume term vs L1-A `element_kernel::volume_term` (stiffened gas, $N=4$) | $6\cdot10^{-15}$ rel. |
+| Conservation, constant $A$, $\varphi$: $\Delta$totals $=\sum\frac{\Delta s}{2}\iint\mathcal R$, random state / march | $1\cdot10^{-15}$ / $1\cdot10^{-15}$ |
+| Open ends: $\Delta$totals $=\sum\frac{\Delta s}2\iint\mathcal R-\frac{\Delta t}2(\Phi_{end}-\Phi_{start})$, all components, random state | $9\cdot10^{-17}$ |
+| Uniform flow with consistent massflow or reservoir inlet and outlet: $\lVert\mathcal R\rVert_\infty$ | $\le 5\cdot10^{-15}$ |
+| Walls, gravity, rest: $\lVert\mathcal R\rVert_\infty$ / walls, variable $A$, 10 slabs: end mass and energy flux, balance, drift | $2.6\cdot10^{-14}$ / $0$, $4\cdot10^{-16}$, $4\cdot10^{-16}$ |
+| Massflow ramp inlet, outlet, variable $A$, gravity, 20 slabs: mass balance with end fluxes; zero-iteration slabs | $4\cdot10^{-16}$; 0 (4.0 Newton/slab) |
+| Variable smooth $A$: mass and energy defects / momentum ($p\,\partial_sA$ source) | $4\cdot10^{-16}$, $5\cdot10^{-16}$ / $7\cdot10^{-4}$ |
+| Toy NCP: $a+b$ / $a$ defects | $8\cdot10^{-17}$ / $1\cdot10^{-2}$ |
+| Well-balanced closed loop (12 elements, $\max|\varphi|=0.98$, $A$ jumps at every face), at rest | $6\cdot10^{-14}$ |
 | Well-balanced smooth $A\in P_4$, no gravity | $1.6\cdot10^{-14}$ |
-| Density wave $\rho=1+0.2\sin2\pi(s-t)$, $u=p=1$ (exact), CFL 0.5, $L^2(\rho)$ order | $N=1$: 1.99, $N=2$: 2.99, $N=3$: 3.98 |
-| Linear acoustics ($u_0=0.5$, $c=1$), CFL 0.5, $L^2$ order | 2.21, 3.05, 3.99 |
-| Acoustics, slab-end order vs a fine-$\Delta t$ reference on a fixed mesh (T1 Prop 7.2) | $N=1$: 3.01, $N=2$: 5.04, $N=3$: 6.88 |
-| Acoustics, Krylov/Newton, block-Jacobi vs line ($K=32$, $N=2$), CFL 1 / 12 | 2.3 / 15.1 vs 1.0 / 1.0 |
+| Stably stratified loop ($\rho=1-0.3\varphi$, $p=5-\varphi+0.15\varphi^2$, continuous $A$), $10^{-3}$ momentum perturbation, 100 slabs of 0.5: $\max|A\rho u|$; zero-iteration slabs; mass defect | $1.0\cdot10^{-3}\to9.5\cdot10^{-4}$; 0 (2.2 Newton/slab); $2\cdot10^{-15}$ |
+| Density wave, $L^2(\rho)$ order $N=1,2,3$ | 1.99, 2.99, 3.98 |
+| **Isentropic simple wave** (exact, nonlinear), CFL 0.5, $T=0.3$, order $N=1,2,3$ | 2.04, 2.99, 3.99 (2.0 Newton/slab, 0 zero-iteration slabs) |
+| Review case: simple wave $N=3$, $K=16$ / $32$, $L^2$ error | $2.1\cdot10^{-6}$ / $1.3\cdot10^{-7}$ (unit scaling: $4.3\cdot10^{-6}$ / $5.1\cdot10^{-5}$) |
+| **Variable $A$ + gravity**, smooth nonlinear flow, vs $K=64$ reference, order $N=2$ (K 8→16), $N=3$ (8→16), $N=4$ (4→8) | 2.95, 3.99, 5.11 (2.5–4 Newton/slab, 0 zero-iteration slabs) |
+| Linear acoustics, CFL 0.5, $L^2$ order | 2.21, 3.05, 3.99 |
+| Open-pipe acoustics with exact characteristic data at both ends, order | 2.17, 3.06, 3.98 |
+| Acoustics, slab-end order on a fixed mesh (T1 Prop 7.2) | 3.01, 5.04, 6.88 |
+| Review case: acoustics, amplitude $10^{-3}$, $N=2$, $K=16$, CFL $5\cdot10^{-4}$, 200 slabs: zero-iteration slabs; $L^2$ error / amplitude | 0 (unit scaling: 63 %); $2.97\cdot10^{-4}$, the same as at amplitude 1 |
+| Acoustics Krylov/Newton ($K=32$, $N=2$), CFL 1 / 12 (reported) | block-Jacobi 2.5 / 21.5 (4 Newton/slab), line 1.0 / 1.0 (1 Newton/slab) |
 
 Notes:
-- The slab-end order needs $\Delta t\,|\lambda(L_h)|$ to be small. At acoustic CFL 1.5–3 on $K=8$ the
-  measured orders are 2.4 / 3.6, pre-asymptotic because of unresolved modes of $L_h$. The asserted pairs
-  are CFL 0.2→0.1 ($N=1$) and 0.4→0.2 ($N=2,3$).
-- With the KINSOL default tolerance ($\approx6\cdot10^{-6}$), the density-wave and acoustics solves still end
-  at $\lVert F\rVert\approx10^{-15}$: exact Newton converges in one step, and the line preconditioner is
-  an exact solve.
+- The slab-end order needs $\Delta t\,|\lambda(L_h)|$ to be small, so the asserted pairs are acoustic CFL
+  0.2→0.1 ($N=1$) and 0.4→0.2 ($N=2,3$).
+- **Accuracy floor at default tolerances.** D17 stops each slab at $u^{1/3}\approx6\cdot10^{-6}$ of
+  its predictor residual. In the variable-$A$ + gravity flow at $N=4$ this algebraic error is about
+  $10^{-7}$ in $L^2$. With $K=16\to32$ the order drops to 3.2 (errors $1.0\cdot10^{-6}$,
+  $1.1\cdot10^{-7}$). A diagnostic run with `fnorm_tol` $10^{-9}$ (not used in any test) gives
+  $7.3\cdot10^{-7}$, $2.4\cdot10^{-8}$, order 4.95. The asserted $N=4$ pair (K 4→8) is above that
+  floor. This is a property of D16 + D17 for high-order slabs, reported to the lead.
+- `march()` reports $|\Delta m-$`residual_mass`$|$ as its mass defect. With open ends this includes the
+  end mass flux; the open-end tests check the full balance with `end_flux_integrals`.
 
 ## 4. Limitations and open points
 
-- Periodic meshes only. Boundary ghost states and networks come with L1-C, using the same face path:
-  a `FaceCondition` or a ghost trace.
-- Area jumps *under flow* are not tested as reference behaviour, pending the T6 review (#59). The face
-  treatment is pluggable (`FaceCondition`). The only area-jump test is at rest, where the L1-A
-  fluctuations are exactly well-balanced.
-- Smooth $A$ together with gravity: $A\,p$ has degree $2N$, so the hydrostatic state is not in $V_N$ and
-  is preserved only to truncation error (not asserted).
-- `VolLin` stores $3(M+1)^2$ $m\times m$ matrices per element. For BN ($m=13$, $N=6$) that is about
-  0.8 MB per element linearization, allocated per call. Caching it per Newton step is a later
-  optimization.
-- The L0-D `MarchOptions` defaults (`fnorm_tol = 1e-12`, `eta = 1e-4`) are fixed in #31 (D16). The
-  tests here set the KINSOL defaults explicitly until then.
+- Junctions, volumes and two-port nodes (#68) attach through `net::NodeCondition` and L1-E in a
+  follow-up. In tests with flow, $A$ is continuous across faces; area jumps appear only in rest tests
+  (T6).
+- Smooth $A$ together with gravity: $Ap$ has degree $2N$, so the hydrostatic state is not in $V_N$ in
+  conservative unknowns and is preserved only to truncation error. The rest tests use piecewise-constant
+  $A$ with gravity, or smooth $A$ without gravity.
+- The reservoir and massflow conditions take densities instead of temperatures, until the EOS gives $T$.
+- `residual_operation_count` $=64$ is a declared constant, as in the D17 assessment. A count derived per
+  kernel can replace it.
+- Roe at low Mach: see ADR 0017 / #76. The low-Mach cutoff is not part of this PR.

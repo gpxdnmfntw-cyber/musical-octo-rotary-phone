@@ -19,6 +19,11 @@
 //                                      difference (T1 C6); D^- goes to the left element
 //   source(q, a)                       S (only if has_source)
 //   max_speed(q, a)                    spectral-radius bound (diagnostics, CFL)
+//   admissible(q, a)                   false if q is outside the domain of the law (status
+//                                      channel: the slab turns it into a recoverable
+//                                      residual failure, CallbackStatus::inadmissible)
+//   magnitude(q, a)                    magnitude U of each unknown at q (PLAN.md D17: the
+//                                      solver's u_scale = 1/U; Euler: A rho (1, c, c^2))
 //
 // and their exact Jacobians (J[i][j] = d out_i / d in_j) for the tangent, the element
 // blocks and the neighbour coupling blocks (T1 Prop 5.2, C10). Non-smooth branches are
@@ -49,16 +54,20 @@ struct NcpJacobian {
   smat<m> ddq{};  ///< d/d(dq): the matrix B restricted to the dynamic components
 };
 
+/// valid = false: a face state is inadmissible and the values are unusable (status channel;
+/// Euler: L1-A's eos_status::invalid).
 template <std::size_t m>
 struct FluctuationPair {
   svec<m> dm{};  ///< D^- (to the element left of the face)
   svec<m> dp{};  ///< D^+ (to the element right of the face)
+  bool valid = true;
 };
 
 template <std::size_t m>
 struct FluctuationJacobian {
   svec<m> dm{}, dp{};
   smat<m> dm_dql{}, dm_dqr{}, dp_dql{}, dp_dqr{};
+  bool valid = true;
 };
 
 template <class L>
@@ -75,6 +84,8 @@ concept SystemLawBase = requires(const L& law, const svec<L::m>& q, const svec<L
   { law.fluctuations(q, q, a, a) } -> std::same_as<FluctuationPair<L::m>>;
   { law.fluctuation_jacobian(q, q, a, a) } -> std::same_as<FluctuationJacobian<L::m>>;
   { law.max_speed(q, a) } -> std::convertible_to<real>;
+  { law.admissible(q, a) } -> std::convertible_to<bool>;
+  { law.magnitude(q, a) } -> std::same_as<svec<L::m>>;
 };
 
 template <class L>
@@ -86,25 +97,35 @@ concept SystemLawSource = requires(const L& law, const svec<L::m>& q, const svec
 template <class L>
 concept SystemLaw = SystemLawBase<L> && (!L::has_source || SystemLawSource<L>);
 
-/// Replacement of the law's DLM fluctuations at selected faces (SystemSlab::set_face_condition):
-/// e.g. a true area jump routed through a junction / volume-node condition (T6, stdg::net
-/// NodeCondition) instead of the face path integral. Evaluated pointwise at the tau-nodes of
-/// the face exactly like the law (single-valued; for conservation of a component the
-/// condition must satisfy D^- + D^+ = f(q_R) - f(q_L) in that component).
+/// Ghost state at an open pipe end (SystemSlab with Ends::open). The face fluctuation at the
+/// end is the law's, between the ghost and the interior trace (D^+ into the first element at
+/// the pipe start, D^- into the last element at the pipe end), with the stationary fields
+/// of the interior trace on both sides. The ghost is evaluated pointwise at the padded
+/// tau-nodes of the end face, the same nodes the fluctuations use; `node`, `tau` and the
+/// physical time `t` identify the point, so time-dependent boundary data are sampled there.
+/// Junctions and other conditions with node unknowns are not BoundaryConditions: they attach
+/// through stdg::net::NodeCondition and the L1-E network solver (follow-up issue).
+struct BoundaryPoint {
+  int side = -1;          ///< -1: pipe start (xi = -1 of element 0); +1: pipe end
+  std::size_t node = 0;   ///< tau-node index on the padded CGL grid of the face (0..Mt)
+  real tau = 0;           ///< tau of that node
+  real t = 0;             ///< physical time t^n + (dt/2)(1 + tau)
+};
+
 template <std::size_t m, std::size_t n_aux>
-class FaceCondition {
+class BoundaryCondition {
 public:
-  FaceCondition() = default;
-  FaceCondition(const FaceCondition&) = default;
-  FaceCondition& operator=(const FaceCondition&) = default;
-  FaceCondition(FaceCondition&&) = default;
-  FaceCondition& operator=(FaceCondition&&) = default;
-  virtual ~FaceCondition() = default;
-  [[nodiscard]] virtual FluctuationPair<m> fluctuations(const svec<m>& ql, const svec<m>& qr,
-                                                        const svec<n_aux>& al, const svec<n_aux>& ar) const = 0;
-  [[nodiscard]] virtual FluctuationJacobian<m> fluctuation_jacobian(const svec<m>& ql, const svec<m>& qr,
-                                                                    const svec<n_aux>& al,
-                                                                    const svec<n_aux>& ar) const = 0;
+  BoundaryCondition() = default;
+  BoundaryCondition(const BoundaryCondition&) = default;
+  BoundaryCondition& operator=(const BoundaryCondition&) = default;
+  BoundaryCondition(BoundaryCondition&&) = default;
+  BoundaryCondition& operator=(BoundaryCondition&&) = default;
+  virtual ~BoundaryCondition() = default;
+  /// Ghost state outside the end from the interior trace q_in and the fields a at the end.
+  [[nodiscard]] virtual svec<m> ghost(const BoundaryPoint& p, const svec<m>& q_in, const svec<n_aux>& a) const = 0;
+  /// Exact d ghost / d q_in (branches frozen, T1 C10).
+  [[nodiscard]] virtual smat<m> ghost_jacobian(const BoundaryPoint& p, const svec<m>& q_in,
+                                               const svec<n_aux>& a) const = 0;
 };
 
 }  // namespace stdg::dg

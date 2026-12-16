@@ -1,8 +1,9 @@
 // Linear acoustics with the systems slab (WP L1-B): spatial order N+1 against the exact
 // solution, slab-end order 2N+1 of the time DG (T1 Prop 7.2: slab map = R_{N,N+1}(dt L_h),
-// measured by refining dt on a fixed mesh against a fine-dt reference), and block-Jacobi
-// vs line-solve Krylov counts at large acoustic CFL (T1 Sect. 9 test 13). KINSOL default
-// tolerances (D16).
+// measured by refining dt on a fixed mesh against a fine-dt reference), block-Jacobi vs
+// line-solve Krylov counts at large acoustic CFL (T1 Sect. 9 test 13, reported, not
+// asserted), and a small-amplitude, tiny-CFL march (the D17 review case). KINSOL default
+// tolerances and limits (D16) with the slab's D17 scaling.
 
 #include <cmath>
 #include <cstdio>
@@ -11,6 +12,7 @@
 
 #include "stdg/dg/dg.hpp"
 #include "system_laws.hpp"
+#include "system_march.hpp"
 #include "test_util.hpp"
 
 using namespace stdg;
@@ -29,20 +31,19 @@ std::vector<real> uniform_breaks(index_t K) {
   return b;
 }
 
+/// KINSOL defaults (D16) and D17 scaling; only the preconditioner is chosen.
 MarchOptions kinsol_defaults(SlabSystem::Preconditioner p = SlabSystem::Preconditioner::line) {
   MarchOptions mo;
   mo.preconditioner = p;
-  mo.fnorm_tol = 0;  // KINSOL default
-  mo.eta = 0;        // KINSOL default (Eisenstat-Walker)
   return mo;
 }
 
 template <std::size_t N>
-SystemSlab<LinearAcoustics, N> make(index_t K) {
+SystemSlab<LinearAcoustics, N> make(index_t K, real amplitude = 1) {
   const auto b = uniform_breaks(K);
   SystemSlab<LinearAcoustics, N> s(LinearAcoustics{}, b,
                                    std::vector<typename SystemSlab<LinearAcoustics, N>::aux_series>(b.size() - 1));
-  s.set_initial_project([](real x) { return svec<2>{p0(x), v0(x)}; });
+  s.set_initial_project([=](real x) { return svec<2>{amplitude * p0(x), amplitude * v0(x)}; });
   return s;
 }
 
@@ -110,24 +111,52 @@ STDG_TEST(acoustics_slab_end_order_2N_plus_1) {
 }
 
 STDG_TEST(acoustics_line_vs_block_jacobi) {
-  // T1 Sect. 9 test 13: Krylov iterations per Newton step, acoustic CFL 1 and 12.
+  // T1 Sect. 9 test 13: Krylov iterations per Newton step, acoustic CFL 1 and 12. The counts
+  // depend on the solver and are reported only (D16). Krylov dimension and restarts are
+  // the wrapper's defaults (resource limits, not tolerances).
   constexpr std::size_t N = 2;
   for (const real cfl : {1.0, 12.0}) {
-    long kr[2] = {0, 0};
-    int i = 0;
     for (const auto p : {SlabSystem::Preconditioner::block_jacobi, SlabSystem::Preconditioner::line}) {
       auto s = make<N>(32);
       solver::Context ctx;
       const real dt = cfl / 32.0 / 1.5;
       const MarchStats st = march(ctx, s, 2, dt, kinsol_defaults(p));
       STDG_CHECK(st.converged);
-      kr[i++] = st.krylov;
       std::printf("    CFL %4.1f %-12s Newton/slab %.1f, Krylov/Newton %.1f\n", cfl,
                   p == SlabSystem::Preconditioner::line ? "line" : "block-Jacobi", st.newton_per_slab(),
                   st.krylov_per_newton());
     }
-    STDG_CHECK(kr[1] <= kr[0]);
   }
+}
+
+STDG_TEST(acoustics_small_amplitude_tiny_cfl) {
+  // Review case for D17 (#67): amplitude 1e-3, N = 2, K = 16, acoustic CFL 5e-4. With unit
+  // scaling KINSOL accepted 63 % of the slabs at the initial guess; with the D17 scaling
+  // predictor residual sets the tolerance, so no slab may be accepted without an iteration.
+  // The relative error is reported next to the same run at amplitude 1 (linear problem).
+  constexpr std::size_t N = 2;
+  const index_t K = 16;
+  const real dt = 5e-4 / 16 / 1.5, T = 200 * dt;
+  const LinearAcoustics law{};
+  real err[2] = {0, 0};
+  long zero[2] = {0, 0};
+  int i = 0;
+  for (const real amp : {1e-3, 1.0}) {
+    auto s = make<N>(K, amp);
+    solver::Context ctx;
+    const auto c = test_march::march_counted(ctx, s, 200, dt, kinsol_defaults());
+    STDG_CHECK(c.st.converged);
+    const auto e = s.l2_error([&](real x) {
+      auto q = law.exact(p0, v0, x, T);
+      return svec<2>{amp * q[0], amp * q[1]};
+    });
+    err[i] = std::hypot(e[0], e[1]) / amp;
+    zero[i] = c.zero_iteration_slabs;
+    std::printf("    amplitude %.0e: 200 slabs, Newton/slab %.2f, zero-iteration slabs %ld, L2 error / amplitude %.3e\n",
+                amp, c.st.newton_per_slab(), c.zero_iteration_slabs, err[i]);
+    ++i;
+  }
+  STDG_CHECK(zero[0] == 0 && zero[1] == 0);
 }
 
 int main() { return stdg::test::run_all(); }

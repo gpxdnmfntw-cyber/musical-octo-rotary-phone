@@ -20,6 +20,7 @@
 // See docs/dg.md for the design rationale.
 
 #include <span>
+#include <stdexcept>
 #include <vector>
 
 #include "stdg/core.hpp"
@@ -28,6 +29,15 @@
 #include "stdg/solver/kinsol_solver.hpp"
 
 namespace stdg::dg {
+
+/// Thrown by a component's residual, Jacobian or J v when the state is outside the domain of
+/// its physics (e.g. an EOS-invalid state). SlabSystem::problem() turns it into
+/// solver::CallbackStatus::inadmissible (recoverable: KINSOL backtracks, issue #40); it is
+/// never mapped to a silent zero contribution.
+class InadmissibleState : public std::runtime_error {
+public:
+  using std::runtime_error::runtime_error;
+};
 
 /// Read-only view of a global slab vector, split by component.
 class SlabState {

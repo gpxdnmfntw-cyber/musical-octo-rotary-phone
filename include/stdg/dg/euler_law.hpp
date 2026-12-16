@@ -16,6 +16,7 @@
 // A(s) is; piecewise-constant areas give genuine area jumps, handled by the fluctuations.
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <functional>
 #include <vector>
@@ -39,6 +40,7 @@ struct EulerLaw {
   static constexpr bool has_source = false;
 
   E eos{};
+  /// Face dissipation: L1-A default `roe` (#41); `roe_lm` is opt-in.
   euler::fluctuation_options options{};
 
   [[nodiscard]] static euler::geometry geo(const svec<2>& a) noexcept { return {a[0], a[1]}; }
@@ -58,15 +60,27 @@ struct EulerLaw {
   [[nodiscard]] FluctuationPair<3> fluctuations(const svec<3>& ql, const svec<3>& qr, const svec<2>& al,
                                                 const svec<2>& ar) const {
     const auto r = euler::fluctuations(eos, ql, qr, geo(al), geo(ar), options);
-    return {r.dm, r.dp};
+    return {r.dm, r.dp, r.status != euler::eos_status::invalid};
   }
   [[nodiscard]] FluctuationJacobian<3> fluctuation_jacobian(const svec<3>& ql, const svec<3>& qr,
                                                             const svec<2>& al, const svec<2>& ar) const {
     const auto j = euler::fluctuation_jacobian(eos, ql, qr, geo(al), geo(ar), options);
-    return {j.dm, j.dp, j.dm_dql, j.dm_dqr, j.dp_dql, j.dp_dqr};
+    return {j.dm, j.dp, j.dm_dql, j.dm_dqr, j.dp_dql, j.dp_dqr, j.status != euler::eos_status::invalid};
   }
   [[nodiscard]] real max_speed(const svec<3>& q, const svec<2>& a) const {
     return euler::max_speed(eos, q, a[0]);
+  }
+  /// L1-A status: false for euler::eos_status::invalid (in_table and extended are usable).
+  [[nodiscard]] bool admissible(const svec<3>& q, const svec<2>& a) const {
+    return euler::admissible(eos, q, a[0]);
+  }
+  /// D17 magnitude of (A rho, A rho u, A rho E): A rho (1, c, c^2), the acoustic eigenvector
+  /// scale (nonzero at rest). Zero for an inadmissible state (the caller falls back).
+  [[nodiscard]] svec<3> magnitude(const svec<3>& q, const svec<2>& a) const {
+    const auto w = euler::to_primitive(eos, q, a[0]);
+    if (!w.valid()) return {0, 0, 0};
+    const real c = std::sqrt(w.c2);
+    return {q[0], q[0] * c, q[0] * w.c2};
   }
 };
 

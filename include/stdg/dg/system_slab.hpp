@@ -1,8 +1,6 @@
 #pragma once
 // Implicit space-time Chebyshev DG slab for hyperbolic systems with non-conservative
 // products on a 1D pipe mesh. Owner: WP L1-B (issue #46). Design: docs/dg-systems.md.
-// Faces use the law's DLM fluctuations unless a FaceCondition is set (set_face_condition),
-// e.g. a junction condition for true area jumps (T6).
 //
 // This is the systems generalization of ScalarSlab (WP L0-D, docs/dg.md). Element
 // K_i x [t^n, t^n + dt], s = s_{i-1/2} + (ds_i/2)(1 + xi), t = t^n + (dt/2)(1 + tau) (T1 C1);
@@ -27,16 +25,31 @@
 // I_M f at xi = +-1 is I_Mt of the same pointwise flux values the fluctuations use:
 // T1 hypothesis (H) holds and conservative components satisfy the element balance (3.4).
 //
-// Mesh: non-uniform, periodic (boundary conditions are WP L1-C). Tangent: the residual is
-// linearized once per call (pointwise Jacobians on the grid and at the face nodes); the
-// exact J v, the element blocks and the neighbour coupling blocks (rank <= m (N+1), T1
-// Prop 5.2) are linear maps of that linearization (T1 C10: branches frozen).
+// Ends: periodic, or open with a BoundaryCondition at each end (system_law.hpp): the ghost
+// state is evaluated at every padded tau-node with its time, and the end face is the law's
+// fluctuation between ghost and interior. Junctions and nodes with their own unknowns attach
+// through stdg::net::NodeCondition and the L1-E network solver (follow-up, see
+// docs/dg-systems.md); they are not part of this class.
+//
+// Status (issue #40): a state outside the law's domain (law.admissible false at a volume
+// node, or an invalid fluctuation) throws InadmissibleState from the residual, the
+// Jacobians and J v; SlabSystem::problem() returns CallbackStatus::inadmissible for it.
+//
+// Tangent: the residual is linearized once per state (pointwise Jacobians on the grid, one
+// fluctuation Jacobian per face tau-node) and cached until the state, t^n or dt change;
+// the exact J v, the element blocks and the neighbour coupling blocks (rank <= m (N+1), T1
+// Prop 5.2) are linear maps of that linearization (T1 C10: branches frozen). The
+// linearization and its tau-means are public (linearization(), tau_mean_linearization()).
+//
+// KINSOL scaling (PLAN.md D17, ADR 0017): scaling() fills u_scale = 1/U and f_scale = 1/S,
+// S = max(B, 100 gamma_n T / uround^(1/3)) per element and component; see scaling().
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <limits>
 #include <span>
 #include <utility>
 #include <vector>
@@ -72,10 +85,21 @@ template <std::size_t m>
     for (std::size_t j = 0; j < m; ++j) y[i] += A[i][j] * x[j];
   return y;
 }
+template <std::size_t m>
+[[nodiscard]] inline smat<m> matmul(const smat<m>& A, const smat<m>& B) noexcept {
+  smat<m> C{};
+  for (std::size_t i = 0; i < m; ++i)
+    for (std::size_t k = 0; k < m; ++k)
+      for (std::size_t j = 0; j < m; ++j) C[i][j] += A[i][k] * B[k][j];
+  return C;
+}
 
 }  // namespace sysdetail
 
-/// Space-time DG slab component for a SystemLaw on a periodic 1D pipe mesh.
+/// Pipe ends of a SystemSlab.
+enum class Ends { periodic, open };
+
+/// Space-time DG slab component for a SystemLaw on a 1D pipe mesh.
 template <SystemLaw Law, std::size_t N, std::size_t Mx = 2 * N + 1, std::size_t Mt = 2 * N + 1>
 class SystemSlab final : public SlabComponent {
 public:
@@ -88,6 +112,9 @@ public:
   static constexpr std::size_t nb = m * nc;   ///< unknowns per element = block size
   static constexpr std::size_t gx = Mx + 1, gt = Mt + 1, ng = gx * gt;
   static constexpr std::size_t nf = m * n1;   ///< tau-series of one face (all components)
+  /// Operation count n of one residual entry declared for the D17 round-off bound gamma_n
+  /// (ADR 0017; the value used in its assessment).
+  static constexpr std::size_t residual_operation_count = 64;
 
   using state = svec<m>;
   using aux = svec<na>;
@@ -95,23 +122,55 @@ public:
   using aux_series = std::array<cheb::typed::coeffs<N>, na>;
   /// tau-series of all components at one face, [c][b].
   using face_series = std::array<real, nf>;
+  using boundary = BoundaryCondition<m, na>;
+
+  /// Pointwise linearization of the volume term of one element at the padded grid nodes
+  /// (node = j gx + k, tau-node j, xi-node k): df/dq, d(B - (ds/2) S)/dq, dB/d(dq).
+  struct VolumeLinearization {
+    std::vector<smat<m>> F, G, Gd;
+  };
+  /// Fluctuation Jacobians of one face at its gt padded tau-nodes. At an open end the ghost
+  /// is folded in: the start face carries d D^+/d q_in in dp_dqr, the end face d D^-/d q_in
+  /// in dm_dql (all other entries zero).
+  struct FaceLinearization {
+    std::vector<FluctuationJacobian<m>> J;
+  };
+  /// The linearization of the slab residual at one state.
+  struct Linearization {
+    std::vector<VolumeLinearization> volume;  ///< per element
+    std::vector<FaceLinearization> face;      ///< per interior face (face j joins j and j+1)
+    FaceLinearization start, end;             ///< open ends
+  };
+  /// tau-means (Clenshaw-Curtis on the padded tau-nodes) of the pointwise Jacobians, for
+  /// tau-decoupled preconditioners (T7): per element the xi-operator of V' (without nu_i)
+  /// built from the tau-mean volume Jacobians, (m n1) x (m n1) row-major on [c][a]; per face
+  /// the tau-mean fluctuation Jacobians.
+  struct TauMeanLinearization {
+    std::vector<std::vector<real>> volume;
+    std::vector<FluctuationJacobian<m>> face;
+    FluctuationJacobian<m> start{}, end{};
+    std::vector<real> nu;  ///< dt / ds_i
+  };
 
   /// `breaks`: element boundaries s_{1/2} < ... < s_{K+1/2} (periodic: s_{K+1/2} ~ s_{1/2});
-  /// `fields`: the stationary fields of every element.
-  SystemSlab(Law law, std::vector<real> breaks, std::vector<aux_series> fields)
-      : law_(std::move(law)), breaks_(std::move(breaks)), fields_(std::move(fields)) {
+  /// `fields`: the stationary fields of every element; `ends`: periodic or open (open ends
+  /// need set_boundary() for both ends before the first residual).
+  SystemSlab(Law law, std::vector<real> breaks, std::vector<aux_series> fields, Ends ends = Ends::periodic)
+      : law_(std::move(law)), breaks_(std::move(breaks)), fields_(std::move(fields)), ends_(ends) {
     expects(breaks_.size() >= 3, "SystemSlab: at least 2 elements");
     expects(fields_.size() + 1 == breaks_.size(), "SystemSlab: one field set per element");
     for (std::size_t i = 0; i + 1 < breaks_.size(); ++i)
       expects(breaks_[i + 1] > breaks_[i], "SystemSlab: increasing breaks");
     prev_.assign(static_cast<std::size_t>(elements()) * m * n1, 0.0);
-    face_cond_.assign(static_cast<std::size_t>(elements()), nullptr);
     build_fields();
   }
 
   // ---------------------------------------------------------------- setup / state
   [[nodiscard]] const Law& law() const noexcept { return law_; }
   [[nodiscard]] index_t elements() const noexcept { return static_cast<index_t>(breaks_.size() - 1); }
+  [[nodiscard]] bool periodic() const noexcept { return ends_ == Ends::periodic; }
+  /// Interior faces: K (periodic) or K - 1 (open); face j is the right face of element j.
+  [[nodiscard]] index_t interior_faces() const noexcept { return periodic() ? elements() : elements() - 1; }
   [[nodiscard]] real ds(index_t e) const noexcept {
     const auto i = static_cast<std::size_t>(e);
     return breaks_[i + 1] - breaks_[i];
@@ -130,12 +189,13 @@ public:
     return a;
   }
 
-  /// Face j is the right face of element j (periodic: face K-1 joins element K-1 to 0).
-  /// A non-null condition replaces the law's fluctuations at that face (non-owning; it must
-  /// outlive the slab). Default: the law's DLM fluctuations everywhere.
-  void set_face_condition(index_t j, const FaceCondition<m, na>* cond) {
-    expects(j >= 0 && j < elements(), "SystemSlab::set_face_condition: face index");
-    face_cond_.at(static_cast<std::size_t>(j)) = cond;
+  /// Boundary condition at the pipe start (side -1) or end (side +1) of an open slab
+  /// (non-owning; it must outlive the slab).
+  void set_boundary(int side, const boundary* bc) {
+    expects(!periodic(), "SystemSlab::set_boundary: the slab is periodic");
+    expects(side == -1 || side == 1, "SystemSlab::set_boundary: side = -1 or +1");
+    bc_[side < 0 ? 0 : 1] = bc;
+    lin_.valid = false;
   }
 
   [[nodiscard]] real dt() const noexcept { return dt_; }
@@ -165,6 +225,12 @@ public:
       q[c] = cheb::eval(a, xi);
     }
     return q;
+  }
+  /// State u^n at arc length s (s in [s_{1/2}, s_{K+1/2}]).
+  [[nodiscard]] state value_at(real sv) const {
+    const auto it = std::upper_bound(breaks_.begin() + 1, breaks_.end() - 1, sv);
+    const auto e = static_cast<index_t>(it - breaks_.begin() - 1);
+    return value(e, std::clamp(2 * (sv - breaks_[static_cast<std::size_t>(e)]) / ds(e) - 1, -1.0, 1.0));
   }
 
   /// u^0 = I_N u0 per element: u0(e, s, a) at the CGL nodes, with a the (polynomial) values
@@ -206,7 +272,8 @@ public:
     t_ = t0;
   }
 
-  /// Initial guess for the slab: u^n extended constantly in time.
+  /// Initial guess for the slab (the canonical predictor of D17): u^n extended constantly
+  /// in time.
   void initial_guess(std::span<real> U) const {
     expects(U.size() == static_cast<std::size_t>(size()), "SystemSlab::initial_guess: size");
     std::fill(U.begin(), U.end(), 0.0);
@@ -241,13 +308,14 @@ public:
     const auto U = u.of(self);
     for (index_t e = 0; e < elements(); ++e) element_jacobian(U, e, P.block(first_block + e));
   }
-  [[nodiscard]] LineShape line_shape() const override { return {elements() >= 3, true}; }
+  [[nodiscard]] LineShape line_shape() const override { return {elements() >= 3, periodic()}; }
   void line_jacobian(const SlabState& u, index_t self, BlockTridiagonal& T) const override {
     const auto U = u.of(self);
-    for (index_t e = 0; e < elements(); ++e) {
+    const index_t K = elements();
+    for (index_t e = 0; e < K; ++e) {
       element_jacobian(U, e, T.diag(e));
-      element_coupling(U, e, -1, T.lower(e));
-      element_coupling(U, e, +1, T.upper(e));
+      if (periodic() || e > 0) element_coupling(U, e, -1, T.lower(e));
+      if (periodic() || e + 1 < K) element_coupling(U, e, +1, T.upper(e));
     }
   }
   bool jacobian_times_vector(const SlabState& u, const SlabState& v, index_t self,
@@ -256,17 +324,95 @@ public:
     return true;
   }
 
+  /// KINSOL scaling, PLAN.md D17 (ADR 0017), per element e and component c:
+  ///   U_ec = max over the CGL nodes of element e of law.magnitude(u^n) (slab-start state;
+  ///          Euler: A rho (1, c, c^2));  u_scale = 1/U_ec on all coefficients of (e, c);
+  ///   B_ec = max |R(P)| over the rows of (e, c), P the canonical predictor (u^n held
+  ///          constant in time, initial_guess(), with this slab's boundary data);
+  ///   T_ec = max over the rows of (e, c) of (|J| U)_row, J the exact slab Jacobian at u0
+  ///          (element and coupling blocks);
+  ///   S_ec = max(B_ec, 100 gamma_n T_ec / uround^(1/3)),  f_scale = 1/S_ec,
+  /// with gamma_n = n u/(1 - n u), u = eps/2, n = residual_operation_count, and
+  /// uround^(1/3) = cbrt(DBL_EPSILON) KINSOL's default fnormtol. Zero or non-finite scales
+  /// (zero state, exact zero rows) fall back to 1.
+  void scaling(const SlabState& u0, index_t self, std::span<real> u_scale,
+               std::span<real> f_scale) const override {
+    const auto U0 = u0.of(self);
+    const auto K = static_cast<std::size_t>(elements());
+    // U: magnitudes of the slab-start state.
+    std::vector<real> mag(K * m, 0.0);
+    const auto& x = cheb::cgl_nodes<N>();
+    for (index_t e = 0; e < elements(); ++e)
+      for (std::size_t k = 0; k < n1; ++k) {
+        const state q = value(e, x[k]);
+        const state g = law_.magnitude(q, fields_at(e, x[k]));
+        for (std::size_t c = 0; c < m; ++c)
+          mag[static_cast<std::size_t>(e) * m + c] = std::max(mag[static_cast<std::size_t>(e) * m + c], std::abs(g[c]));
+      }
+    for (auto& v : mag)
+      if (!(v > 0) || !std::isfinite(v)) v = 1;
+    // B: predictor residual.
+    std::vector<real> P(static_cast<std::size_t>(size())), R(P.size());
+    initial_guess(P);
+    residual(P, R);
+    // T = |J| U.
+    std::vector<real> blk(nb * nb);
+    const real u = std::numeric_limits<real>::epsilon() / 2;
+    const real n = static_cast<real>(residual_operation_count);
+    const real gamma = n * u / (1 - n * u);
+    const real fnormtol = std::cbrt(std::numeric_limits<real>::epsilon());
+    for (std::size_t e = 0; e < K; ++e) {
+      std::vector<real> T(nb, 0.0);
+      auto add = [&](std::size_t col_elem) {
+        for (std::size_t r = 0; r < nb; ++r)
+          for (std::size_t col = 0; col < nb; ++col)
+            T[r] += std::abs(blk[r * nb + col]) * mag[col_elem * m + col / nc];
+      };
+      element_jacobian(U0, static_cast<index_t>(e), blk);
+      add(e);
+      if (periodic() || e > 0) {
+        element_coupling(U0, static_cast<index_t>(e), -1, blk);
+        add((e + K - 1) % K);
+      }
+      if (periodic() || e + 1 < K) {
+        element_coupling(U0, static_cast<index_t>(e), +1, blk);
+        add((e + 1) % K);
+      }
+      for (std::size_t c = 0; c < m; ++c) {
+        real B = 0, Tm = 0;
+        for (std::size_t r = c * nc; r < (c + 1) * nc; ++r) {
+          B = std::max(B, std::abs(R[e * nb + r]));
+          Tm = std::max(Tm, T[r]);
+        }
+        real S = std::max(B, 100 * gamma * Tm / fnormtol);
+        if (!(S > 0) || !std::isfinite(S)) S = 1;
+        const real us = 1 / mag[e * m + c];
+        for (std::size_t r = c * nc; r < (c + 1) * nc; ++r) {
+          u_scale[e * nb + r] = us;
+          f_scale[e * nb + r] = 1 / S;
+        }
+      }
+    }
+  }
+
   // ---------------------------------------------------------------- kernels
   /// r <- R(U).
   void residual(std::span<const real> U, std::span<real> r) const {
     check_sizes(U, r);
-    const auto ne = static_cast<std::size_t>(elements());
-    std::vector<face_series> Dm(ne), Dp(ne);  // face j = right face of element j
-    for (std::size_t j = 0; j < ne; ++j)
-      face_residual(j, xi_trace(elem(U, j), +1), xi_trace(elem(U, (j + 1) % ne), -1), aplus_[j],
-                    aminus_[(j + 1) % ne], Dm[j], Dp[j]);
+    const auto K = static_cast<std::size_t>(elements());
+    const auto nfi = static_cast<std::size_t>(interior_faces());
+    std::vector<face_series> Dm(nfi), Dp(nfi);  // face j = right face of element j
+    for (std::size_t j = 0; j < nfi; ++j) {
+      const std::size_t k = (j + 1) % K;
+      face_residual(xi_trace(elem(U, j), +1), xi_trace(elem(U, k), -1), aplus_[j], aminus_[k], Dm[j], Dp[j]);
+    }
+    face_series Ds{}, De{};
+    if (!periodic()) {
+      Ds = boundary_residual(-1, xi_trace(elem(U, 0), -1));
+      De = boundary_residual(+1, xi_trace(elem(U, K - 1), +1));
+    }
     std::array<real, nb> V{};
-    for (std::size_t i = 0; i < ne; ++i) {
+    for (std::size_t i = 0; i < K; ++i) {
       const real* Ui = U.data() + i * nb;
       real* Ri = r.data() + i * nb;
       time_part(Ui, Ri);
@@ -275,7 +421,7 @@ public:
           for (std::size_t a = 0; a < n1; ++a)
             Ri[c * nc + b * n1 + a] -= lm_[b] * prev_[i * m * n1 + c * n1 + a];
       volume(i, Ui, V.data());
-      add_space(i, Ri, V.data(), Dm[i], Dp[(i + ne - 1) % ne]);
+      add_space(i, Ri, V.data(), right_of(i, Dm, De), left_of(i, Dp, Ds));
     }
   }
 
@@ -285,48 +431,143 @@ public:
     volume(static_cast<std::size_t>(e), Ue.data(), V.data());
   }
 
+  /// The linearization at U (cached: recomputed only when U, t^n, dt or a boundary change).
+  [[nodiscard]] const Linearization& linearization(std::span<const real> U) const {
+    expects(U.size() == static_cast<std::size_t>(size()), "SystemSlab::linearization: size");
+    if (lin_.valid && lin_.t == t_ && lin_.dt == dt_ && std::equal(U.begin(), U.end(), lin_.U.begin(), lin_.U.end()))
+      return lin_.L;
+    lin_.valid = false;
+    const auto K = static_cast<std::size_t>(elements());
+    const auto nfi = static_cast<std::size_t>(interior_faces());
+    auto& L = lin_.L;
+    L.volume.resize(K);
+    for (std::size_t i = 0; i < K; ++i) linearize_volume(i, U.data() + i * nb, L.volume[i]);
+    L.face.resize(nfi);
+    for (std::size_t j = 0; j < nfi; ++j) {
+      const std::size_t k = (j + 1) % K;
+      linearize_face(xi_trace(elem(U, j), +1), xi_trace(elem(U, k), -1), aplus_[j], aminus_[k], L.face[j]);
+    }
+    if (!periodic()) {
+      linearize_boundary(-1, xi_trace(elem(U, 0), -1), L.start);
+      linearize_boundary(+1, xi_trace(elem(U, K - 1), +1), L.end);
+    }
+    lin_.U.assign(U.begin(), U.end());
+    lin_.t = t_;
+    lin_.dt = dt_;
+    lin_.valid = true;
+    return L;
+  }
+
+  /// tau-means of the linearization at U (see TauMeanLinearization).
+  [[nodiscard]] TauMeanLinearization tau_mean_linearization(std::span<const real> U) const {
+    const Linearization& L = linearization(U);
+    const auto& w = cc_weights<Mt>();
+    const auto K = static_cast<std::size_t>(elements());
+    TauMeanLinearization T;
+    T.nu.resize(K);
+    T.volume.resize(K);
+    constexpr std::size_t r = m * n1;
+    for (std::size_t i = 0; i < K; ++i) {
+      T.nu[i] = dt_ / ds(static_cast<index_t>(i));
+      std::vector<smat<m>> F(gx), G(gx), Gd(gx);
+      for (std::size_t k = 0; k < gx; ++k)
+        for (std::size_t j = 0; j < gt; ++j) {
+          const std::size_t node = j * gx + k;
+          for (std::size_t a = 0; a < m; ++a)
+            for (std::size_t b = 0; b < m; ++b) {
+              F[k][a][b] += 0.5 * w[j] * L.volume[i].F[node][a][b];
+              G[k][a][b] += 0.5 * w[j] * L.volume[i].G[node][a][b];
+              if constexpr (Law::ncp_uses_dq) Gd[k][a][b] += 0.5 * w[j] * L.volume[i].Gd[node][a][b];
+            }
+        }
+      auto& M = T.volume[i];
+      M.assign(r * r, 0.0);
+      const auto& o = op();
+      for (std::size_t c = 0; c < m; ++c)
+        for (std::size_t a = 0; a < n1; ++a) {  // column (c, a)
+          for (std::size_t k = 0; k < gx; ++k) {
+            svec<m> dq{}, ddq{};
+            dq[c] = o.Vx(k, a);
+            ddq[c] = o.VDx(k, a);
+            const state f = sysdetail::matvec(F[k], dq);
+            state h = sysdetail::matvec(G[k], dq);
+            if constexpr (Law::ncp_uses_dq) {
+              const state hd = sysdetail::matvec(Gd[k], ddq);
+              for (std::size_t q = 0; q < m; ++q) h[q] += hd[q];
+            }
+            for (std::size_t q = 0; q < m; ++q)
+              for (std::size_t ii = 0; ii < n1; ++ii)
+                M[(q * n1 + ii) * r + c * n1 + a] += o.Ax(ii, k) * f[q] + o.Bx(ii, k) * h[q];
+          }
+        }
+    }
+    auto mean = [&](const FaceLinearization& fl) {
+      FluctuationJacobian<m> J{};
+      for (std::size_t j = 0; j < gt; ++j) {
+        const real c = 0.5 * w[j];
+        for (std::size_t a = 0; a < m; ++a) {
+          J.dm[a] += c * fl.J[j].dm[a];
+          J.dp[a] += c * fl.J[j].dp[a];
+          for (std::size_t b = 0; b < m; ++b) {
+            J.dm_dql[a][b] += c * fl.J[j].dm_dql[a][b];
+            J.dm_dqr[a][b] += c * fl.J[j].dm_dqr[a][b];
+            J.dp_dql[a][b] += c * fl.J[j].dp_dql[a][b];
+            J.dp_dqr[a][b] += c * fl.J[j].dp_dqr[a][b];
+          }
+        }
+      }
+      return J;
+    };
+    for (const auto& fl : L.face) T.face.push_back(mean(fl));
+    if (!periodic()) {
+      T.start = mean(L.start);
+      T.end = mean(L.end);
+    }
+    return T;
+  }
+
   /// jv <- R'(U) V (exact directional derivative).
   void tangent(std::span<const real> U, std::span<const real> dU, std::span<real> jv) const {
     check_sizes(U, jv);
     expects(dU.size() == U.size(), "SystemSlab::tangent: size");
-    const auto ne = static_cast<std::size_t>(elements());
-    std::vector<face_series> dDm(ne), dDp(ne);
-    FaceLin fl;
-    for (std::size_t j = 0; j < ne; ++j) {
-      const std::size_t k = (j + 1) % ne;
-      linearize_face(j, xi_trace(elem(U, j), +1), xi_trace(elem(U, k), -1), aplus_[j], aminus_[k], fl);
-      face_tangent(fl, xi_trace(elem(dU, j), +1), xi_trace(elem(dU, k), -1), dDm[j], dDp[j]);
+    const Linearization& L = linearization(U);
+    const auto K = static_cast<std::size_t>(elements());
+    const auto nfi = static_cast<std::size_t>(interior_faces());
+    std::vector<face_series> dDm(nfi), dDp(nfi);
+    for (std::size_t j = 0; j < nfi; ++j)
+      face_tangent(L.face[j], xi_trace(elem(dU, j), +1), xi_trace(elem(dU, (j + 1) % K), -1), dDm[j], dDp[j]);
+    face_series dDs{}, dDe{};
+    if (!periodic()) {
+      face_series unused{};
+      face_tangent(L.start, face_series{}, xi_trace(elem(dU, 0), -1), unused, dDs);
+      face_tangent(L.end, xi_trace(elem(dU, K - 1), +1), face_series{}, dDe, unused);
     }
-    VolLin vl;
     std::array<real, nb> dV{};
-    for (std::size_t i = 0; i < ne; ++i) {
+    for (std::size_t i = 0; i < K; ++i) {
       real* Ji = jv.data() + i * nb;
       time_part(dU.data() + i * nb, Ji);
-      linearize_volume(i, U.data() + i * nb, vl);
-      volume_tangent(vl, dU.data() + i * nb, dV.data());
-      add_space(i, Ji, dV.data(), dDm[i], dDp[(i + ne - 1) % ne]);
+      volume_tangent(L.volume[i], dU.data() + i * nb, dV.data());
+      add_space(i, Ji, dV.data(), right_of(i, dDm, dDe), left_of(i, dDp, dDs));
     }
   }
 
   /// Exact diagonal block dR_e/dU_e, row-major nb x nb.
   void element_jacobian(std::span<const real> U, index_t e, std::span<real> block) const {
     expects(block.size() == nb * nb, "SystemSlab::element_jacobian: block size");
-    const auto ne = static_cast<std::size_t>(elements());
+    const Linearization& L = linearization(U);
+    const auto K = static_cast<std::size_t>(elements());
     const auto i = static_cast<std::size_t>(e);
-    const auto Ui = elem(U, i);
-    VolLin vl;
-    linearize_volume(i, Ui.data(), vl);
-    const std::size_t ir = (i + 1) % ne, il = (i + ne - 1) % ne;
-    FaceLin right, left;
-    linearize_face(i, xi_trace(Ui, +1), xi_trace(elem(U, ir), -1), aplus_[i], aminus_[ir], right);
-    linearize_face(il, xi_trace(elem(U, il), +1), xi_trace(Ui, -1), aplus_[il], aminus_[i], left);
+    const bool has_right = periodic() || i + 1 < K;
+    const bool has_left = periodic() || i > 0;
+    const FaceLinearization& right = has_right ? L.face[i] : L.end;
+    const FaceLinearization& left = has_left ? L.face[(i + K - 1) % K] : L.start;
     const face_series zero{};
     std::array<real, nb> E{}, col{}, dV{};
     for (std::size_t cidx = 0; cidx < nb; ++cidx) {
       E.fill(0);
       E[cidx] = 1;
       time_part(E.data(), col.data());
-      volume_tangent(vl, E.data(), dV.data());
+      volume_tangent(L.volume[i], E.data(), dV.data());
       face_series dDm{}, dDp{}, tmp{};
       face_tangent(right, xi_trace(E, +1), zero, dDm, tmp);
       face_tangent(left, zero, xi_trace(E, -1), tmp, dDp);
@@ -336,21 +577,19 @@ public:
   }
 
   /// Exact coupling block dR_e/dU_{e+side} (side = -1 left, +1 right neighbour), row-major
-  /// nb x nb. It acts only through the neighbour's face trace (rank <= m (N+1)).
+  /// nb x nb. It acts only through the neighbour's face trace (rank <= m (N+1)). For K = 2
+  /// (periodic) both sides name the same neighbour and its true block is the sum of the
+  /// two. At an open end there is no neighbour: the block is zero.
   void element_coupling(std::span<const real> U, index_t e, int side, std::span<real> block) const {
     expects(block.size() == nb * nb, "SystemSlab::element_coupling: block size");
     expects(side == -1 || side == 1, "SystemSlab::element_coupling: side = +-1");
-    const auto ne = static_cast<std::size_t>(elements());
+    std::fill(block.begin(), block.end(), 0.0);
+    const auto K = static_cast<std::size_t>(elements());
     const auto i = static_cast<std::size_t>(e);
+    if (!periodic() && ((side < 0 && i == 0) || (side > 0 && i + 1 == K))) return;
+    const Linearization& L = linearization(U);
     const real nu = dt_ / ds(e);
-    FaceLin fl;
-    if (side > 0) {
-      const std::size_t ir = (i + 1) % ne;
-      linearize_face(i, xi_trace(elem(U, i), +1), xi_trace(elem(U, ir), -1), aplus_[i], aminus_[ir], fl);
-    } else {
-      const std::size_t il = (i + ne - 1) % ne;
-      linearize_face(il, xi_trace(elem(U, il), +1), xi_trace(elem(U, i), -1), aplus_[il], aminus_[i], fl);
-    }
+    const FaceLinearization& fl = side > 0 ? L.face[i] : L.face[(i + K - 1) % K];
     const face_series zero{};
     std::array<real, nb> E{};
     for (std::size_t cidx = 0; cidx < nb; ++cidx) {
@@ -383,8 +622,9 @@ public:
       }
     return t;
   }
-  /// sum_i (ds_i/2) int int R_i per component: the change of totals() produced by accept(U)
-  /// when R = R(U), for every component with B = 0, S = 0 and N = 0 (T1 C9, Prop 3.4).
+  /// sum_i (ds_i/2) int int R_i per component. For every component with B = 0, S = 0 and
+  /// N = 0 (T1 C9, Prop 3.4), accept(U) changes totals() by this amount minus the end
+  /// fluxes, (dt/2) (Phi_end - Phi_start) from end_flux_integrals() (zero if periodic).
   [[nodiscard]] state residual_totals(std::span<const real> R) const {
     constexpr auto w = cheb::integral_weights<n1>();
     state t{};
@@ -397,39 +637,34 @@ public:
       }
     return t;
   }
-  /// Component 0 (mass) for dg::march().
+  /// Component 0 (mass) for dg::march(). march() reports |Delta mass - residual_mass| as its
+  /// mass defect, which includes the end fluxes for open ends.
   [[nodiscard]] real mass() const noexcept { return totals()[0]; }
   [[nodiscard]] real residual_mass(std::span<const real> R) const { return residual_totals(R)[0]; }
 
-  /// int_{-1}^{1} Phi dtau of the numerical flux at face j (right face of element j), per
-  /// component, from the left (Pi f(q_L) + D^-) and from the right (Pi f(q_R) - D^+), with Pi
-  /// the representation of the volume flux trace (T1 (H)). They agree where N = 0.
+  /// int_{-1}^{1} Phi dtau of the numerical flux at interior face j (right face of element
+  /// j), per component, from the left (Pi f(q_L) + D^-) and from the right (Pi f(q_R) - D^+),
+  /// with Pi the representation of the volume flux trace (T1 (H)). They agree where N = 0.
   [[nodiscard]] std::pair<state, state> face_flux_integrals(std::span<const real> U, index_t j) const {
-    const auto ne = static_cast<std::size_t>(elements());
+    expects(j >= 0 && j < interior_faces(), "SystemSlab::face_flux_integrals: face index");
+    const auto K = static_cast<std::size_t>(elements());
     const auto jj = static_cast<std::size_t>(j);
-    const std::size_t kk = (jj + 1) % ne;
+    const std::size_t kk = (jj + 1) % K;
     const auto tL = xi_trace(elem(U, jj), +1);
     const auto tR = xi_trace(elem(U, kk), -1);
     face_series Dm{}, Dp{};
-    face_residual(jj, tL, tR, aplus_[jj], aminus_[kk], Dm, Dp);
-    const auto qL = face_values(tL);
-    const auto qR = face_values(tR);
-    std::array<state, gt> fL{}, fR{};
-    for (std::size_t k = 0; k < gt; ++k) {
-      fL[k] = law_.flux(qL[k], aplus_[jj]);
-      fR[k] = law_.flux(qR[k], aminus_[kk]);
-    }
-    face_series PL{}, PR{};
-    face_project(fL, PL);
-    face_project(fR, PR);
-    constexpr auto w = cheb::integral_weights<n1>();
-    state left{}, right{};
-    for (std::size_t c = 0; c < m; ++c)
-      for (std::size_t b = 0; b < n1; ++b) {
-        left[c] += w[b] * (PL[c * n1 + b] + Dm[c * n1 + b]);
-        right[c] += w[b] * (PR[c * n1 + b] - Dp[c * n1 + b]);
-      }
-    return {left, right};
+    face_residual(tL, tR, aplus_[jj], aminus_[kk], Dm, Dp);
+    return {flux_integral(tL, aplus_[jj], Dm, +1), flux_integral(tR, aminus_[kk], Dp, -1)};
+  }
+  /// int Phi dtau at the pipe start and end of an open slab, from the interior side
+  /// (start: Pi f(q_in) - D^+; end: Pi f(q_in) + D^-).
+  [[nodiscard]] std::pair<state, state> end_flux_integrals(std::span<const real> U) const {
+    expects(!periodic(), "SystemSlab::end_flux_integrals: open ends only");
+    const auto K = static_cast<std::size_t>(elements());
+    const auto ts = xi_trace(elem(U, 0), -1);
+    const auto te = xi_trace(elem(U, K - 1), +1);
+    return {flux_integral(ts, aminus_[0], boundary_residual(-1, ts), -1),
+            flux_integral(te, aplus_[K - 1], boundary_residual(+1, te), +1)};
   }
 
   /// L^2 error of u^n per component against exact(s), Clenshaw-Curtis on 49 CGL points per
@@ -479,12 +714,8 @@ private:
     return o;
   }
 
-  struct VolLin {
-    std::vector<smat<m>> F, G, Gd;  ///< df/dq; d(B - (ds/2) S)/dq; dB/d(dq), per grid node
-  };
-  struct FaceLin {
-    std::vector<FluctuationJacobian<m>> J;  ///< per tau-node
-  };
+  using VolLin = VolumeLinearization;
+  using FaceLin = FaceLinearization;
 
   [[nodiscard]] std::size_t off(index_t e) const noexcept { return static_cast<std::size_t>(e) * nb; }
   [[nodiscard]] std::size_t off1(index_t e) const noexcept { return static_cast<std::size_t>(e) * m * n1; }
@@ -493,6 +724,16 @@ private:
   }
   void check_sizes(std::span<const real> U, std::span<real> r) const {
     expects(U.size() == static_cast<std::size_t>(size()) && r.size() == U.size(), "SystemSlab: vector sizes");
+  }
+  // Face series entering element i from its right (D^-) and left (D^+) face.
+  [[nodiscard]] const face_series& right_of(std::size_t i, const std::vector<face_series>& Dm,
+                                            const face_series& De) const noexcept {
+    return (periodic() || i + 1 < static_cast<std::size_t>(elements())) ? Dm[i] : De;
+  }
+  [[nodiscard]] const face_series& left_of(std::size_t i, const std::vector<face_series>& Dp,
+                                           const face_series& Ds) const noexcept {
+    const auto K = static_cast<std::size_t>(elements());
+    return (periodic() || i > 0) ? Dp[(i + K - 1) % K] : Ds;
   }
 
   template <std::size_t Q>
@@ -630,6 +871,7 @@ private:
         const std::size_t node = j * gx + k;
         const state q = at(Q, node);
         const aux& a = agrid_[i * gx + k];
+        if (!law_.admissible(q, a)) throw InadmissibleState("SystemSlab: inadmissible state in the volume");
         const state f = law_.flux(q, a);
         state h = law_.nonconservative(q, at(dQ, node), a, dagrid_[i * gx + k]);
         if constexpr (Law::has_source) {
@@ -656,6 +898,7 @@ private:
         const std::size_t node = j * gx + k;
         const state q = at(Q, node);
         const aux& a = agrid_[i * gx + k];
+        if (!law_.admissible(q, a)) throw InadmissibleState("SystemSlab: inadmissible state in the volume");
         vl.F[node] = law_.flux_jacobian(q, a);
         const NcpJacobian<m> nj = law_.nonconservative_jacobian(q, at(dQ, node), a, dagrid_[i * gx + k]);
         vl.G[node] = nj.dq;
@@ -688,15 +931,14 @@ private:
   }
 
   // ------------------------------------------------ face terms
-  void face_residual(std::size_t j, const face_series& tL, const face_series& tR, const aux& aL,
-                     const aux& aR, face_series& Dm, face_series& Dp) const {
+  void face_residual(const face_series& tL, const face_series& tR, const aux& aL, const aux& aR,
+                     face_series& Dm, face_series& Dp) const {
     const auto qL = face_values(tL);
     const auto qR = face_values(tR);
-    const FaceCondition<m, na>* fc = face_cond_[j];
     std::array<state, gt> vm{}, vp{};
     for (std::size_t k = 0; k < gt; ++k) {
-      const FluctuationPair<m> d =
-          fc != nullptr ? fc->fluctuations(qL[k], qR[k], aL, aR) : law_.fluctuations(qL[k], qR[k], aL, aR);
+      const FluctuationPair<m> d = law_.fluctuations(qL[k], qR[k], aL, aR);
+      if (!d.valid) throw InadmissibleState("SystemSlab: inadmissible face state");
       vm[k] = d.dm;
       vp[k] = d.dp;
     }
@@ -704,15 +946,72 @@ private:
     face_project(vp, Dp);
   }
 
-  void linearize_face(std::size_t j, const face_series& tL, const face_series& tR, const aux& aL,
-                      const aux& aR, FaceLin& fl) const {
+  void linearize_face(const face_series& tL, const face_series& tR, const aux& aL, const aux& aR,
+                      FaceLin& fl) const {
     const auto qL = face_values(tL);
     const auto qR = face_values(tR);
-    const FaceCondition<m, na>* fc = face_cond_[j];
     fl.J.resize(gt);
-    for (std::size_t k = 0; k < gt; ++k)
-      fl.J[k] = fc != nullptr ? fc->fluctuation_jacobian(qL[k], qR[k], aL, aR)
-                              : law_.fluctuation_jacobian(qL[k], qR[k], aL, aR);
+    for (std::size_t k = 0; k < gt; ++k) {
+      fl.J[k] = law_.fluctuation_jacobian(qL[k], qR[k], aL, aR);
+      if (!fl.J[k].valid) throw InadmissibleState("SystemSlab: inadmissible face state");
+    }
+  }
+
+  [[nodiscard]] BoundaryPoint boundary_point(int side, std::size_t k) const {
+    const real tau = cheb::cgl_nodes<Mt>()[k];
+    return {side, k, tau, t_ + 0.5 * dt_ * (1 + tau)};
+  }
+  [[nodiscard]] const boundary& bc(int side) const {
+    const boundary* b = bc_[side < 0 ? 0 : 1];
+    expects(b != nullptr, "SystemSlab: open end without a boundary condition");
+    return *b;
+  }
+
+  // D^+ into element 0 (side -1) or D^- into element K-1 (side +1) from the interior trace.
+  [[nodiscard]] face_series boundary_residual(int side, const face_series& t) const {
+    const auto K = static_cast<std::size_t>(elements());
+    const aux& a = side < 0 ? aminus_[0] : aplus_[K - 1];
+    const auto q = face_values(t);
+    std::array<state, gt> v{};
+    for (std::size_t k = 0; k < gt; ++k) {
+      const state g = bc(side).ghost(boundary_point(side, k), q[k], a);
+      const FluctuationPair<m> d = side < 0 ? law_.fluctuations(g, q[k], a, a) : law_.fluctuations(q[k], g, a, a);
+      if (!d.valid) throw InadmissibleState("SystemSlab: inadmissible boundary state");
+      v[k] = side < 0 ? d.dp : d.dm;
+    }
+    face_series D{};
+    face_project(v, D);
+    return D;
+  }
+
+  void linearize_boundary(int side, const face_series& t, FaceLin& fl) const {
+    const auto K = static_cast<std::size_t>(elements());
+    const aux& a = side < 0 ? aminus_[0] : aplus_[K - 1];
+    const auto q = face_values(t);
+    fl.J.assign(gt, FluctuationJacobian<m>{});
+    for (std::size_t k = 0; k < gt; ++k) {
+      const BoundaryPoint p = boundary_point(side, k);
+      const state g = bc(side).ghost(p, q[k], a);
+      const smat<m> G = bc(side).ghost_jacobian(p, q[k], a);
+      auto& out = fl.J[k];
+      if (side < 0) {
+        const auto J = law_.fluctuation_jacobian(g, q[k], a, a);
+        if (!J.valid) throw InadmissibleState("SystemSlab: inadmissible boundary state");
+        out.dp = J.dp;
+        out.dp_dqr = J.dp_dqr;
+        const smat<m> c = sysdetail::matmul(J.dp_dql, G);
+        for (std::size_t r = 0; r < m; ++r)
+          for (std::size_t s2 = 0; s2 < m; ++s2) out.dp_dqr[r][s2] += c[r][s2];
+      } else {
+        const auto J = law_.fluctuation_jacobian(q[k], g, a, a);
+        if (!J.valid) throw InadmissibleState("SystemSlab: inadmissible boundary state");
+        out.dm = J.dm;
+        out.dm_dql = J.dm_dql;
+        const smat<m> c = sysdetail::matmul(J.dm_dqr, G);
+        for (std::size_t r = 0; r < m; ++r)
+          for (std::size_t s2 = 0; s2 < m; ++s2) out.dm_dql[r][s2] += c[r][s2];
+      }
+    }
   }
 
   static void face_tangent(const FaceLin& fl, const face_series& dtL, const face_series& dtR,
@@ -735,16 +1034,40 @@ private:
     face_project(vp, dDp);
   }
 
+  // int Phi dtau from one side: Pi f(q) + sign D (sign +1: left state with D^-; -1: right
+  // state with D^+).
+  [[nodiscard]] state flux_integral(const face_series& t, const aux& a, const face_series& D, int sign) const {
+    const auto q = face_values(t);
+    std::array<state, gt> f{};
+    for (std::size_t k = 0; k < gt; ++k) f[k] = law_.flux(q[k], a);
+    face_series P{};
+    face_project(f, P);
+    constexpr auto w = cheb::integral_weights<n1>();
+    state r{};
+    for (std::size_t c = 0; c < m; ++c)
+      for (std::size_t b = 0; b < n1; ++b) r[c] += w[b] * (P[c * n1 + b] + sign * D[c * n1 + b]);
+    return r;
+  }
+
+  struct Cache {
+    bool valid = false;
+    std::vector<real> U;
+    real t = 0, dt = 0;
+    Linearization L;
+  };
+
   Law law_;
   std::vector<real> breaks_;
   std::vector<aux_series> fields_;
+  Ends ends_;
   std::vector<aux> agrid_, dagrid_;  ///< stationary fields and their xi-derivatives on the xi-grid
   std::vector<aux> aplus_, aminus_;  ///< ... at xi = +1, -1
   std::array<real, n1> lp_{}, lm_{};
-  std::vector<const FaceCondition<m, na>*> face_cond_;  ///< per face; nullptr = law
+  std::array<const boundary*, 2> bc_{nullptr, nullptr};  ///< open ends: start, end
   std::vector<real> prev_;
   real dt_ = 1.0;
   real t_ = 0.0;
+  mutable Cache lin_;
 };
 
 }  // namespace stdg::dg
