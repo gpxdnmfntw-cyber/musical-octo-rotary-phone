@@ -86,8 +86,10 @@ void for_each_eos(const std::tuple<E...>& eos, F&& f) {
 
 /// Primitive state from q at area A: one EOS evaluation per phase. The status is invalid
 /// (values unspecified) for A <= 0, non-finite input, a volume fraction alpha_k <= 0, a
-/// partial mass A alpha_k rho_k <= 0, an EOS-invalid (rho, e), c^2 <= 0, T <= 0 or p <= 0
-/// (the last as in stdg::euler; see issue #65).
+/// partial mass A alpha_k rho_k <= 0, an EOS-invalid (rho, e), c^2 <= 0 or T <= 0. There is
+/// no condition on the sign of p_k (PLAN.md D19, ADR 0019 §1; D27 ruling 4): a negative
+/// pressure is admissible wherever the EOS is valid, e.g. for the stiffened gas down to
+/// p > -p_inf, which its EOS status enforces.
 template <class T, PhaseEos... E>
 [[nodiscard]] state<T, sizeof...(E)> to_primitive(const eos_set<E...>& eos, const qvec<T, sizeof...(E)>& q,
                                                   real area) {
@@ -127,7 +129,6 @@ template <class T, PhaseEos... E>
     f.temp = t.temp;
     f.s = t.s;
     f.R = gas_constant_of(ek);
-    if (!(val(f.p) > 0)) w.status = eos_status::invalid;
   });
   return w;
 }
@@ -171,6 +172,9 @@ template <class T, std::size_t n>
 }
 
 /// Bound of the spectral radius without Dalton forces (T2 Prop. 5.2): max_k |u_k| + c_k.
+/// It excludes the Dalton terms: for n >= 3 with Dalton forces the gas acoustic speed is
+/// above c_k (729 against 598 m/s in T2 Prop. 3.7), so this is then below the spectral
+/// radius and not an upper bound (D27 ruling 4 of "what this PR must change").
 template <class T, std::size_t n>
 [[nodiscard]] T max_speed(const state<T, n>& w) {
   T s(0.0);

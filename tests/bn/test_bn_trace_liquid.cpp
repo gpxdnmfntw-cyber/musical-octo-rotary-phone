@@ -1,6 +1,8 @@
 // Vanishing liquid and the trace-liquid lock (WP-BN, issue #80).
 // Theory: T2 Prop. 2.8 (trace-carrier singularity of closure C1), Def. 2.9 (lock), (M4).
 
+#include <limits>
+
 #include "bn_test_util.hpp"
 
 using namespace stdg;
@@ -165,6 +167,7 @@ STDG_TEST(lock_equalizes_gas_pressures_and_velocities_at_its_rate) {
   // order of the pressure difference itself (measured order 1).
   law3 L = make_law3();
   const real A = 1.3, tau = 1e-4;
+  L.relax.lock_off = false;
   L.relax.tau_star = tau;
   L.relax.alpha_min = 1e-8;
   real worst_u = 0;
@@ -216,8 +219,11 @@ STDG_TEST(lock_bounds_the_trace_liquid_acceleration) {
     const auto q0 = to_conservative(L.eos, w, A);
     std::array<real, 2> acc{}, imb{};
     for (std::size_t lock = 0; lock < 2; ++lock) {
-      L.relax = relaxation<3>{};
+      L.relax = no_lock<3>();
       if (lock == 1) {
+        // alpha_min below the D19 default: this test is about the unfloored lock of Def. 2.9
+        // (at the default, omega <= alpha_star/alpha_min caps the lock for alpha_0 ~ 1e-5).
+        L.relax.lock_off = false;
         L.relax.tau_star = tau;
         L.relax.alpha_min = 1e-8;
       }
@@ -262,6 +268,7 @@ STDG_TEST(kernels_stay_usable_for_vanishing_liquid) {
   L.relax.kappa_u = relaxation<3>::uniform(3e3);
   L.relax.kappa_t = relaxation<3>::uniform(2e5);
   L.relax.kappa_g = 5.0;
+  L.relax.lock_off = false;
   L.relax.tau_star = 1e-4;
   L.relax.alpha_min = 1e-8;
   const std::array<real, 2> al{1.0, 0.0}, ar{1.2, 0.5};
@@ -290,6 +297,55 @@ STDG_TEST(kernels_stay_usable_for_vanishing_liquid) {
   }
   std::printf("  alpha_0 = 1e-4 ... 1e-10: |D- + D+ - (df + N)| = %.1e of the phase flux magnitude\n", worst);
   STDG_CHECK(worst <= round_tol);
+}
+
+STDG_TEST(scaled_lock_jacobian_norm) {
+  // D27 (ADR 0027), "alpha_min as a conditioning parameter": lock rows contain terms
+  // kappa = omega dt / tau_star times the others, with omega <= 2 alpha_star / alpha_min.
+  // Printed: the scaled norm of the relaxation Jacobian of one backward-Euler step,
+  //   || diag(1/U) dt dS/dq diag(U) ||_inf,   U = law::magnitude (the D17 magnitudes),
+  // with the lock alone (no other relaxation), dt = tau_star, at the D19 default
+  // alpha_min = u^(1/3) and at alpha_min = 1e-12 (the case of the earlier figure 5e11 in
+  // docs/bn.md). The norm is kappa times a factor that grows like 1/abar (d omega / d alpha_0
+  // ~ omega / abar enters the volume-fraction rows), so it saturates once alpha_0 is below
+  // alpha_min. Asserted: omega <= 2 alpha_star/alpha_min for every alpha_0 (also <= 0), and at
+  // the D19 default the norm at alpha_0 = 1e-10 equals that at 1e-8 to 1 % (saturated).
+  law3 L = make_law3();
+  L.options.dalton = false;
+  L.relax.lock_off = false;
+  const real tau = 1e-4, dt = tau, A = 1.0;
+  L.relax.tau_star = tau;
+  const real as = L.relax.alpha_star;
+  for (real am : {std::cbrt(eps), 1e-12}) {
+    L.relax.alpha_min = am;
+    real worst_omega = 0;
+    std::array<real, 5> norms{};
+    std::size_t ia = 0;
+    for (real a0 : {1e-2, 1e-4, 1e-6, 1e-8, 1e-10}) {
+      primitive_data<3> w = probe(a0, 1.0e4);
+      w.u = {0.5, 2.0, -1.0};
+      const auto q = to_conservative(L.eos, w, A);
+      const std::array<real, 2> a{A, 0.0};
+      const auto U = L.magnitude(q, a);
+      const auto J = L.source_jacobian(q, a);
+      real norm = 0;
+      for (std::size_t i = 0; i < law3::m; ++i) {
+        real row = 0;
+        for (std::size_t j = 0; j < law3::m; ++j) row += std::abs(dt * J[i][j] * U[j] / U[i]);
+        norm = std::max(norm, row);
+      }
+      const real omega = lock_weight(to_primitive(L.eos, q, A).ph[0].alpha, as, am);
+      const real kappa = omega * dt / tau;
+      std::printf("  alpha_min = %.2e, alpha_0 = %.0e: omega = %.3e (bound 2 alpha_star/alpha_min = %.3e), "
+                  "kappa = omega dt/tau_star = %.3e, scaled norm = %.3e, norm/kappa = %.2f\n",
+                  am, a0, omega, 2 * as / am, kappa, norm, norm / kappa);
+      worst_omega = std::max(worst_omega, omega / (2 * as / am));
+      norms[ia++] = norm;
+    }
+    for (real a0 : {-1.0, -1e-3, 0.0}) worst_omega = std::max(worst_omega, lock_weight(a0, as, am) / (2 * as / am));
+    STDG_CHECK(worst_omega <= 1);
+    if (am > 1e-8) STDG_CHECK(std::abs(norms[4] / norms[3] - 1) <= 0.01);
+  }
 }
 
 int main() { return stdg::test::run_all(); }

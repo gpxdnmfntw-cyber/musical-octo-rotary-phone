@@ -31,10 +31,20 @@ using law2 = law<stiffened_gas, stiffened_gas>;
 using law3 = law<stiffened_gas, stiffened_gas, stiffened_gas>;
 using law4 = law<stiffened_gas, stiffened_gas, stiffened_gas, stiffened_gas>;
 
+/// Relaxation input with the trace-liquid lock switched off explicitly (n >= 3 needs either
+/// a declared tau_star or this option, D27); tests that exercise the lock set
+/// lock_off = false and tau_star.
+template <std::size_t n>
+[[nodiscard]] relaxation<n> no_lock() {
+  relaxation<n> r{};
+  r.lock_off = n >= 3;
+  return r;
+}
+
 inline law1 make_law1() { return law1(std::tuple{water}); }
 inline law2 make_law2() { return law2(std::tuple{water, steam}); }
-inline law3 make_law3() { return law3(std::tuple{water, steam, nitrogen()}); }
-inline law4 make_law4() { return law4(std::tuple{water, steam, nitrogen(), gas4}); }
+inline law3 make_law3() { return law3(std::tuple{water, steam, nitrogen()}, model_options{}, no_lock<3>()); }
+inline law4 make_law4() { return law4(std::tuple{water, steam, nitrogen(), gas4}, model_options{}, no_lock<4>()); }
 
 /// Deterministic pseudo-random numbers in [lo, hi) (LCG; reproducible across platforms).
 struct rng {

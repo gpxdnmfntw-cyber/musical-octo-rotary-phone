@@ -48,7 +48,7 @@ STDG_TEST(splitting_a_gas_into_two_phases_changes_nothing) {
   // Dalton forces vanish, the interface terms and the dissipation are additive in alpha, and
   // the n = 3 solution must be the n = 2 solution with alpha_1 + alpha_2 = alpha_gas.
   law2 L2(std::tuple{water, steam});
-  law3 L3(std::tuple{water, steam, steam});
+  law3 L3(std::tuple{water, steam, steam}, model_options{}, no_lock<3>());
   const std::size_t N = 100;
   const real dx = 1.0 / static_cast<real>(N), theta = 0.3;
   field<law2> q2(N);

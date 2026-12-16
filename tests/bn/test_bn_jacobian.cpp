@@ -189,8 +189,15 @@ STDG_TEST(invalid_states_are_reported) {
   bad[index_u(3, 2, 0)] = 0.0;  // vacuum
   STDG_CHECK(L.status(bad, a) == eos_status::invalid);
   bad = q;
-  bad[index_u(3, 0, 2)] *= 0.5;  // liquid energy below the EOS domain
-  STDG_CHECK(L.status(bad, a) == eos_status::invalid);
+  bad[index_u(3, 0, 2)] *= 0.5;  // liquid in tension, p_0 < 0: admissible (D19, D27 ruling 4)
+  STDG_CHECK(L.status(bad, a) != eos_status::invalid && to_primitive(L.eos, bad, 1.0).ph[0].p < 0);
+  {
+    const auto w0 = to_primitive(L.eos, q, 1.0);
+    bad = q;  // liquid energy below the EOS domain: p_0 + p_inf < 0
+    bad[index_u(3, 0, 2)] = q[index_u(3, 0, 0)] *
+                            (water.q + 0.9 * water.p_inf / w0.ph[0].rho + 0.5 * w0.ph[0].u * w0.ph[0].u);
+    STDG_CHECK(L.status(bad, a) == eos_status::invalid);
+  }
   bad = q;
   bad[index_u(3, 1, 1)] = std::numeric_limits<real>::quiet_NaN();
   STDG_CHECK(L.status(bad, a) == eos_status::invalid);
@@ -204,6 +211,48 @@ STDG_TEST(invalid_states_are_reported) {
   const auto w = to_primitive(L.eos, q, 1.0);
   const monitor mo = monitors(w);
   STDG_CHECK(mo.alpha_min > 0 && mo.interface_resonance > 0 && mo.sonic_resonance > 0);
+  // D19 indicators with the relaxation input: declared alpha_min (default u^(1/3)), phases
+  // below it, explicit lock-off (make_law3 switches the lock off).
+  const monitor mr = monitors(w, L.relax);
+  STDG_CHECK(mr.declared_alpha_min == std::cbrt(eps) && mr.phases_below_alpha_min == 0 && mr.lock_off);
+  STDG_CHECK(relaxation_source(w, L.relax).lock_off);
+  {
+    auto wt = w;
+    wt.ph[0].alpha = 1e-7;
+    STDG_CHECK(monitors(wt, L.relax).phases_below_alpha_min == 1);
+  }
+  // Input errors (D27): alpha_min <= 0; n >= 3 without tau_star > 0 or lock_off; both set.
+  auto throws = [&](relaxation<3> rel) {
+    try {
+      (void)relaxation_source(w, rel);
+    } catch (const contract_violation&) {
+      return true;
+    }
+    return false;
+  };
+  relaxation<3> rel{};
+  STDG_CHECK(rel.alpha_min == std::cbrt(eps) && !rel.lock_off && rel.tau_star == 0);
+  STDG_CHECK(throws(rel));  // n = 3, no tau_star, lock not switched off
+  rel.tau_star = 1e-4;
+  STDG_CHECK(!throws(rel));
+  rel.alpha_min = 0;
+  STDG_CHECK(throws(rel));
+  rel.alpha_min = -1e-6;
+  STDG_CHECK(throws(rel));
+  rel.alpha_min = 1e-8;
+  rel.lock_off = true;
+  STDG_CHECK(throws(rel));  // lock_off together with tau_star > 0
+  rel.tau_star = 0;
+  STDG_CHECK(!throws(rel));
+  relaxation<2> r2{};  // n = 2: no lock, tau_star not needed
+  r2.alpha_min = 0;
+  bool t2 = false;
+  try {
+    r2.validate();
+  } catch (const contract_violation&) {
+    t2 = true;
+  }
+  STDG_CHECK(t2);
   const auto U = L.unknown_magnitude(q, a);
   for (std::size_t k = 0; k < 3; ++k) {
     STDG_CHECK(U[index_u(3, k, 0)] == q[index_u(3, k, 0)]);

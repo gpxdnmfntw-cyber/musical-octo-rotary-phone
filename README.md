@@ -118,7 +118,7 @@ Some scripts import further packages (for example `iapws` in the T3 checks); ins
 - [docs/dg-systems.md](docs/dg-systems.md): space-time DG slab for systems with non-conservative products; quasi-1D Euler on pipes with open ends (L1-B).
 - [docs/solver.md](docs/solver.md): KINSOL backend and Newton–Krylov wrapper (L0-C).
 - [docs/euler.md](docs/euler.md): quasi-1D Euler kernels (L1-A).
-- [docs/bn.md](docs/bn.md): n-phase Baer–Nunziato kernels (WP-BN), with the decisions requested.
+- [docs/bn.md](docs/bn.md): n-phase Baer–Nunziato kernels (WP-BN), with the D27 rulings.
 - [docs/net-format.md](docs/net-format.md): network input format `stdg-net 1` (L1-C); examples in [docs/examples/net/](docs/examples/net/).
 - [docs/precond.md](docs/precond.md): network preconditioner (L1-E).
 - [docs/verification/L1.md](docs/verification/L1.md): L1 verification cases, norms and orders.

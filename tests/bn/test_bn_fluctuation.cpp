@@ -38,18 +38,26 @@ qvec<real, Law::n> magnitude(const Law& L, const primitive_data<Law::n>& wl, rea
 }
 
 /// D^- + D^+ = f_R - f_L + N for every dissipation, and N (without Dalton forces) against a
-/// reference quadrature of the pointwise product along the primitive path.
+/// reference quadrature of the pointwise product along the primitive path. tension: the
+/// stiffened liquid is at a negative pressure -20 ... -1 MPa on both sides (far inside its
+/// EOS domain p > -p_inf = -1e9 Pa), which must be admissible (PLAN.md D19, D27 ruling 4).
 template <class Law>
-void check_path(Law L, const char* name, unsigned long long seed) {
+void check_path(Law L, const char* name, unsigned long long seed, bool tension = false) {
   constexpr std::size_t n = Law::n;
   constexpr std::size_t m = Law::m;
   rng r{seed};
   real worst_id = 0, worst_path = 0;
   for (int it = 0; it < 30; ++it) {
-    const primitive_data<n> pl = random_state<n>(r), pr = random_state<n>(r);
+    primitive_data<n> pl = random_state<n>(r), pr = random_state<n>(r);
+    if (tension) {
+      pl.p[0] = -r(1.0e6, 2.0e7);
+      pr.p[0] = -r(1.0e6, 2.0e7);
+    }
     const std::array<real, 2> al{r(0.5, 2.0), r(-5, 5)}, ar{r(0.5, 2.0), r(-5, 5)};
     const auto ql = to_conservative(L.eos, pl, al[0]), qr = to_conservative(L.eos, pr, ar[0]);
     const auto wl = to_primitive(L.eos, ql, al[0]), wr = to_primitive(L.eos, qr, ar[0]);
+    STDG_CHECK(wl.valid() && wr.valid() && L.admissible(ql, al) && L.admissible(qr, ar));
+    if (tension) STDG_CHECK(wl.ph[0].p < 0 && wr.ph[0].p < 0);
     const auto scale = magnitude(L, pl, al[0], pr, ar[0]);
     const auto fl = L.flux(ql, al), fr = L.flux(qr, ar);
     for (bool dalton : {true, false}) {
@@ -58,6 +66,7 @@ void check_path(Law L, const char* name, unsigned long long seed) {
       for (auto kind : {dissipation::roe, dissipation::roe_lm, dissipation::rusanov}) {
         L.options.face.kind = kind;
         const auto D = L.fluctuations(ql, qr, al, ar);
+        STDG_CHECK(D.valid);
         std::array<real, m> res{};
         for (std::size_t i = 0; i < m; ++i) res[i] = D.dm[i] + D.dp[i] - (fr[i] - fl[i] + N[i]);
         worst_id = std::max(worst_id, max_rel(res, scale));
@@ -96,37 +105,133 @@ STDG_TEST(path_identity_and_path_integral) {
   check_path(make_law4(), "n = 4", 23);
 }
 
+STDG_TEST(stiffened_liquid_at_negative_pressure_is_admissible) {
+  // D19 (ADR 0019 §1) and D27 ruling 4: no condition on the sign of p_k. A stiffened liquid in
+  // tension is admissible and its faces pass the path identity and the path quadrature at the
+  // same accuracy as at positive pressure. Inadmissible is exactly the EOS domain: p + p_inf <= 0.
+  check_path(make_law1(), "n = 1, liquid at -20 ... -1 MPa", 24, true);
+  check_path(make_law2(), "n = 2, liquid at -20 ... -1 MPa", 25, true);
+  check_path(make_law3(), "n = 3, liquid at -20 ... -1 MPa", 26, true);
+  const law2 L = make_law2();
+  primitive_data<2> w{};
+  w.alpha = {0.0, 0.4};
+  w.rho = {800.0, 40.0};
+  w.p = {-0.5e9, 7.0e6};
+  const std::array<real, 2> a{1.0, 0.0};
+  STDG_CHECK(L.admissible(to_conservative(L.eos, w, a[0]), a));  // p = -p_inf / 2
+  w.p[0] = -1.1e9;                                                // p + p_inf < 0
+  const auto bad = to_conservative(L.eos, w, a[0]);
+  STDG_CHECK(!L.admissible(bad, a));
+  rng rr{27};
+  const auto good = to_conservative(L.eos, random_state<2>(rr), a[0]);
+  const auto D = L.fluctuations(bad, good, a, a);
+  STDG_CHECK(!D.valid);
+  STDG_CHECK(!L.fluctuation_jacobian(bad, bad, a, a).valid);
+  std::printf("  p = -0.5e9 Pa admissible; p = -1.1e9 Pa (p + p_inf < 0) invalid, face valid = false\n");
+}
+
+namespace {
+
+/// Reference for int_0^1 P(t) x'(t)/x(t) dt, P = product of the first K linear factors: the
+/// substitution y = ln(x / x_L) gives the smooth integral int_0^{ln(x_R/x_L)} P(t(y)) dy,
+/// t(y) = x_L expm1(y) / (x_R - x_L), for every ratio. Composite Simpson in long double with
+/// 2^19 intervals and one Richardson step (error O(h^6)); Kahan summation. Also returns
+/// int |P| dy, the magnitude of the integrand.
+struct log_reference {
+  long double value = 0, magnitude = 0;
+};
+log_reference reference_log_integral(const std::array<detail::lin<real>, 5>& f, std::size_t K, real xl, real xr) {
+  using ld = long double;
+  const ld XL = xl, XR = xr, D = XR - XL;
+  const ld y1 = std::log(XR / XL);
+  constexpr std::size_t n = std::size_t{1} << 19;  // even
+  const ld h = y1 / static_cast<ld>(n);
+  auto P = [&](ld y) {
+    const ld t = XL * std::expm1(y) / D;
+    ld prod = 1;
+    for (std::size_t i = 0; i < K; ++i) {
+      const ld l = f[i].l, r = f[i].r;
+      prod *= l + t * (r - l);
+    }
+    return prod;
+  };
+  // fine (h) and coarse (2h) Simpson sums with Kahan compensation
+  ld sf = 0, cf = 0, sc = 0, cc = 0, sa = 0, ca = 0;
+  auto add = [](ld& sum, ld& c, ld x) {
+    const ld yv = x - c, t = sum + yv;
+    c = (t - sum) - yv;
+    sum = t;
+  };
+  for (std::size_t i = 0; i <= n; ++i) {
+    const ld v = P(h * static_cast<ld>(i));
+    const ld wf = (i == 0 || i == n) ? 1 : (i % 2 == 1 ? 4 : 2);
+    add(sf, cf, wf * v);
+    add(sa, ca, wf * std::fabs(v));
+    if (i % 2 == 0) {
+      const std::size_t j = i / 2;
+      const ld wc = (j == 0 || j == n / 2) ? 1 : (j % 2 == 1 ? 4 : 2);
+      add(sc, cc, wc * v);
+    }
+  }
+  const ld fine = sf * h / 3, coarse = sc * 2 * h / 3;
+  return {fine + (fine - coarse) / 15, std::fabs(sa * h / 3)};
+}
+
+}  // namespace
+
 STDG_TEST(dalton_log_integral_is_closed_form) {
-  // int_0^1 P(t) x'(t)/x(t) dt against composite Simpson in y = ln x (smooth for every ratio),
-  // for the ratios of T2 Sect. 3.5: 1 + 1e-6 (series branch), 1.0001, 2, 10, 1e4, 1e-4.
+  // int_0^1 P(t) x'(t)/x(t) dt against a long-double reference in y = ln x (smooth for every
+  // ratio), for the ratios of T2 Sect. 3.5 (1 + 1e-6: series branch; 1.0001 ... 1e4, 1e-4)
+  // and for trace-gas fronts up to x_R/x_L = 1e16 and 1e-16 (review N1 of #121: with
+  // J_0 = -log1p(-eps)/eps the error was 3.6e-10 at 1e8, 4e-6 at 1e12, 2e-2 at 1e16;
+  // J_0 = log(x_max/x_min)/eps removes the cancellation in 1 - eps).
   using detail::lin;
   const std::array<lin<real>, 5> f{{{1.2, 0.7}, {0.3, 0.45}, {7.0e6, 6.1e6}, {0.6, 0.2}, {12.0, -7.0}}};
-  real worst = 0;
-  for (real ratio : {1.0 + 1e-6, 1.0001, 2.0, 10.0, 1e4, 1e-4}) {
+  const bool have_ld = std::numeric_limits<long double>::digits > std::numeric_limits<real>::digits;
+  if (!have_ld) std::printf("  long double is not wider than double here: reference error not below round-off\n");
+  real worst = 0, worst_d = 0;
+  for (real ratio : {1.0 + 1e-6, 1.0001, 2.0, 10.0, 1e4, 1e-4, 1e6, 1e8, 1e12, 1e16, 1e-8, 1e-16}) {
     const real xl = ratio > 1 ? 0.9 / ratio : 0.9, xr = ratio > 1 ? 0.9 : 0.9 * ratio;
     for (std::size_t K : {std::size_t{4}, std::size_t{5}}) {
-      const real yl = 0.0, yr = std::log1p((xr - xl) / xl);  // y = ln(x / x_L), no cancellation
-      real mag = 0;
-      auto P = [&](real y) {
-        const real t = xl * std::expm1(y - yl) / (xr - xl);
-        real prod = 1;
-        for (std::size_t i = 0; i < K; ++i) prod *= f[i].at(t);
-        return prod;
-      };
-      const real ref = simpson(P, yl, yr, 4096);
-      mag = simpson([&](real y) { return std::abs(P(y)); }, yl, yr, 4096);
+      const log_reference ref = reference_log_integral(f, K, xl, xr);
       real got = 0;
       if (K == 4) got = log_path_integral<real, 4>({f[0], f[1], f[2], f[3]}, xl, xr);
       else got = log_path_integral<real, 5>(f, xl, xr);
-      const real err = std::abs(got - ref) / std::abs(mag);
-      std::printf("  x_R/x_L = %-9.3g K = %zu: relative error %.1e\n", xr / xl, K, err);
+      const real err = static_cast<real>(std::fabs(static_cast<long double>(got) - ref.value) / ref.magnitude);
+      // Dual derivatives in (x_L, x_R) against complex-step derivatives of the same closed form.
+      using d2 = dual<2>;
+      std::array<lin<d2>, 5> fd{};
+      std::array<lin<cplx>, 5> fc{};
+      for (std::size_t i = 0; i < 5; ++i) {
+        fd[i] = {d2(f[i].l), d2(f[i].r)};
+        fc[i] = {cplx(f[i].l), cplx(f[i].r)};
+      }
+      const d2 xd = d2::variable(xl, 0), yd = d2::variable(xr, 1);
+      const d2 gd = K == 4 ? log_path_integral<d2, 4>({fd[0], fd[1], fd[2], fd[3]}, xd, yd)
+                           : log_path_integral<d2, 5>(fd, xd, yd);
+      std::array<real, 2> dcs{};
+      for (std::size_t j = 0; j < 2; ++j) {
+        const real hx = 1e-30 * (j == 0 ? xl : xr);
+        const cplx cl(xl, j == 0 ? hx : 0.0), cr(xr, j == 1 ? hx : 0.0);
+        const cplx gc = K == 4 ? log_path_integral<cplx, 4>({fc[0], fc[1], fc[2], fc[3]}, cl, cr)
+                               : log_path_integral<cplx, 5>(fc, cl, cr);
+        dcs[j] = gc.imag() / hx;
+      }
+      // relative to the larger scaled derivative x_j dI/dx_j (the two nearly cancel for x_R ~ x_L)
+      const real dscale = std::max(std::abs(dcs[0] * xl), std::abs(dcs[1] * xr));
+      const real derr = std::max(std::abs((gd.d[0] - dcs[0]) * xl), std::abs((gd.d[1] - dcs[1]) * xr)) / dscale;
+      std::printf("  x_R/x_L = %-10.6g K = %zu: relative error %.1e (to |I|: %.1e); dual vs complex-step "
+                  "derivative %.1e\n", xr / xl, K, err,
+                  static_cast<real>(std::fabs(static_cast<long double>(got) - ref.value) / std::fabs(ref.value)), derr);
       worst = std::max(worst, err);
+      worst_d = std::max(worst_d, derr);
     }
   }
   // Bound: recurrence amplification eps_c^-K with eps_c = eps^(1/32) and K = 5 is 281, times
-  // the (K + 1) coefficients, times the unit round-off: 3.7e-13. The Simpson reference has
-  // h^4/180 with h = ln(1e4)/8192, far below.
-  STDG_CHECK(worst <= 6 * std::pow(eps, 1.0 - 5.0 / 32.0));
+  // the (K + 1) coefficients, times the unit round-off: 3.7e-13. The reference is accurate to
+  // about the long-double round-off (O(h^6) after one Richardson step).
+  if (have_ld) STDG_CHECK(worst <= 6 * std::pow(eps, 1.0 - 5.0 / 32.0));
+  STDG_CHECK(worst_d <= 6 * std::pow(eps, 1.0 - 5.0 / 32.0));
 }
 
 STDG_TEST(interface_terms_conserve_total_momentum_and_energy) {

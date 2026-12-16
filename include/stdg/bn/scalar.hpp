@@ -6,7 +6,8 @@
 //   stdg::euler::dual<n>    values with exact partial derivatives (forward mode, T1 C10:
 //                           non-smooth branches are differentiated on the active branch);
 //   std::complex<real>      analytic continuation, used by the tests for complex-step
-//                           derivatives (branches are taken on the real part).
+//                           derivatives (branches are taken on the real part);
+//   long double             reference values of the rounding tests (analytic EOS only).
 // The functions below are the only non-rational operations the kernels use.
 
 #include <cmath>
@@ -36,6 +37,8 @@ template <std::size_t n>
   return x.v;
 }
 [[nodiscard]] inline real val(const std::complex<real>& x) noexcept { return x.real(); }
+/// long double: the higher-precision reference of the rounding tests (test_bn_rounding).
+[[nodiscard]] constexpr real val(long double x) noexcept { return static_cast<real>(x); }
 
 /// |x|, branch chosen on the value (derivative sign(x), 0 at the kink for duals).
 template <class T>

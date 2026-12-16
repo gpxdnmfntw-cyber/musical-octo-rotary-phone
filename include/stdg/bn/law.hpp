@@ -5,15 +5,17 @@
 //   d_t q + d_s f(q; a) + B(q; a) d_s (q, a) = S(q; a),   a = (A, phi),   m = 4n - 1.
 //
 // `law<E...>` has the members of the stdg::dg::SystemLaw concept of WP L1-B (PR #67:
-// flux, nonconservative(q, dq, a, da), fluctuations, source, max_speed and their exact
-// Jacobians, J[i][j] = d out_i / d in_j). When stdg/dg/system_law.hpp is present the result
-// types are the ones of stdg::dg and the concept is asserted; until then structurally
-// identical types are defined here.
+// flux, nonconservative(q, dq, a, da), fluctuations, source, max_speed, admissible,
+// magnitude and their exact Jacobians, J[i][j] = d out_i / d in_j; the optional static
+// pointwise_operation_count). When stdg/dg/system_law.hpp is present the result types are
+// the ones of stdg::dg and the concept is asserted; until then structurally identical types
+// are defined here.
 //
-// Status channel: the SystemLaw concept of PR #67 returns values only. Every kernel of
-// stdg::bn reports an evaluation status (in_table / extended / invalid) as in stdg::euler;
-// the law exposes it through status(q, a) and the *_checked members, and returns zeros for
-// an invalid state. The revised concept can forward these directly.
+// Status channel: every kernel of stdg::bn reports an evaluation status (in_table /
+// extended / invalid) as in stdg::euler; the law exposes it through status(q, a), and the
+// face members set FluctuationPair::valid / FluctuationJacobian::valid = (status of both
+// face states != invalid), with zero values for an invalid state. status(q, a) is what the
+// concept gets in WP-L3 (D27 ruling 8, ADR 0019 §2).
 //
 // Jacobians are exact: the kernels are evaluated with stdg::euler::dual numbers and the EOS
 // contributes its analytic partials (T1 C10: branches frozen on the active branch).
@@ -52,11 +54,13 @@ struct ncp_jacobian {
 template <std::size_t m>
 struct fluctuation_pair {
   std::array<real, m> dm{}, dp{};
+  bool valid = true;
 };
 template <std::size_t m>
 struct fluctuation_jacobians {
   std::array<real, m> dm{}, dp{};
   std::array<std::array<real, m>, m> dm_dql{}, dm_dqr{}, dp_dql{}, dp_dqr{};
+  bool valid = true;
 };
 #endif
 
@@ -76,12 +80,14 @@ public:
   static constexpr bool ncp_uses_dq = n >= 2;
   static constexpr bool has_source = n >= 2;
   /// Declared operation count of one pointwise kernel entry for the round-off bound gamma_n
-  /// of PLAN.md D17: a count by inspection of the longest chain (conservative -> primitive
-  /// with one EOS evaluation: 48 per phase; flux, interface, wall and gravity terms: 32;
-  /// relaxation: 24 per phase pair; Dalton force with the closed-form face integral: 96 per
-  /// gas pair). An upper bound of the model, not a measurement.
-  static constexpr std::size_t operation_count =
-      32 + 48 * n + 24 * (n * (n - 1) / 2) + 96 * (n >= 3 ? (n - 1) * (n - 2) / 2 : 0);
+  /// of PLAN.md D17 (the SystemLaw member read by SystemSlab, which adds its pipeline count):
+  /// an upper bound by inspection of the longest chain, a library function counting as one
+  /// operation (D27 ruling 10): conservative -> primitive with one EOS evaluation: 48 per
+  /// phase; flux, interface, wall and gravity terms: 32; relaxation: 24 per phase pair;
+  /// Dalton force with the closed-form face integral: 96 per gas pair. n = 3: 344. Checked
+  /// against the measured rounding error of the kernel entries (test_bn_rounding).
+  static constexpr long pointwise_operation_count = static_cast<long>(
+      32 + 48 * n + 24 * (n * (n - 1) / 2) + 96 * (n >= 3 ? (n - 1) * (n - 2) / 2 : 0));
 
   using vec = std::array<real, m>;
   using mat = std::array<std::array<real, m>, m>;
@@ -92,6 +98,9 @@ public:
   relaxation<n> relax{};
 
   constexpr law() = default;
+  /// The relaxation input is checked where it is used: every source evaluation throws
+  /// stdg::contract_violation for an input error (relaxation::validate; e.g. n >= 3 without a
+  /// declared tau_star or an explicit lock_off, or alpha_min <= 0).
   explicit constexpr law(eos_set<E...> e, model_options o = {}, relaxation<n> r = {})
       : eos(std::move(e)), options(o), relax(r) {}
 
@@ -165,12 +174,13 @@ public:
   [[nodiscard]] fluctuation_pair<m> fluctuations(const vec& ql, const vec& qr, const aux& al,
                                                  const aux& ar) const {
     const auto r = fluctuations_t<real>(ql, qr, al, ar);
-    return {r.dm, r.dp};
+    return {r.dm, r.dp, r.status != eos_status::invalid};
   }
   [[nodiscard]] fluctuation_jacobians<m> fluctuation_jacobian(const vec& ql, const vec& qr, const aux& al,
                                                               const aux& ar) const {
     const auto r = fluctuations_t(seed<2 * m>(ql, 0), seed<2 * m>(qr, m), al, ar);
     fluctuation_jacobians<m> j{};
+    j.valid = r.status != eos_status::invalid;
     for (std::size_t i = 0; i < m; ++i) {
       j.dm[i] = r.dm[i].v;
       j.dp[i] = r.dp[i].v;
@@ -181,6 +191,11 @@ public:
     j.dp_dqr = block(r.dp, m);
     return j;
   }
+  /// Bound max_k |u_k| + c_k of the spectral radius WITHOUT the Dalton terms (T2 Prop. 5.2).
+  /// For n >= 3 with Dalton forces the true spectral radius can exceed it: the gas acoustic
+  /// speed with Dalton forces is above c_k (729 against 598 m/s in T2 Prop. 3.7). So this is
+  /// not an upper bound there, and neither the `rusanov` dissipation nor any consumer that
+  /// needs an upper bound (CFL estimates) is covered for n >= 3 with Dalton forces (D27).
   [[nodiscard]] real max_speed(const vec& q, const aux& a) const {
     const state<real, n> w = to_primitive(eos, q, a[0]);
     return w.valid() ? bn::max_speed(w) : 0.0;
@@ -191,11 +206,14 @@ public:
   [[nodiscard]] eos_status face_status(const vec& ql, const vec& qr, const aux& al, const aux& ar) const {
     return worst(status(ql, al), status(qr, ar));
   }
-  /// Magnitudes of the unknowns for the D17 solver scaling (zeros for an invalid state).
+  /// Magnitudes of the unknowns for the D17 solver scaling (zeros for an invalid state):
+  /// A alpha_k rho_k (1, c_k, c_k^2) per phase, alpha_l for the volume fractions (D27 ruling 9).
   [[nodiscard]] vec unknown_magnitude(const vec& q, const aux& a) const {
     const state<real, n> w = to_primitive(eos, q, a[0]);
     return w.valid() ? bn::unknown_magnitude(w) : vec{};
   }
+  /// The SystemLaw member for the D17 scaling (same as unknown_magnitude).
+  [[nodiscard]] vec magnitude(const vec& q, const aux& a) const { return unknown_magnitude(q, a); }
 
   template <std::size_t nd>
   [[nodiscard]] static qvec<dual<nd>, n> seed(const vec& q, std::size_t offset) {

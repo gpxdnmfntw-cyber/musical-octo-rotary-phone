@@ -24,7 +24,8 @@
 // verification closure of PLAN.md D5; correlations are L5b). For gas pairs:
 //  * Maxwell-Stefan drag K^U += (sum_G alpha_k p_k) x_j x_j' / D_jj' when a binary
 //    diffusivity D_jj' > 0 is given (velocity part of (M1));
-//  * the trace-liquid lock (T2 Def. 2.9, part of the model for n >= 3):
+//  * the trace-liquid lock (T2 Def. 2.9, part of the model for n >= 3; mandatory unless
+//    switched off explicitly, D27):
 //      K^P += alpha_j alpha_j' omega / (tau_star Z),  Z = alpha_j' rho_j c_j^2 + alpha_j rho_j' c_j'^2,
 //      K^U += omega m_j m_j' / (tau_star (m_j + m_j')),
 //      omega = (alpha_star / abar) exp(-abar / alpha_star),
@@ -34,6 +35,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 
 #include "stdg/bn/scalar.hpp"
 #include "stdg/bn/state.hpp"
@@ -51,12 +53,37 @@ struct relaxation {
   table kappa_t{};      ///< heat, W/(m^3 K)
   real kappa_g = 0;     ///< water/steam mass transfer, kg^2 K/(J m^3 s)
   table diffusivity{};  ///< gas-gas binary diffusivity D_jj', m^2/s; 0: no Maxwell-Stefan drag
-  /// Trace-liquid lock (n >= 3), active iff tau_star > 0. alpha_star: liquid fraction below
-  /// which the liquid no longer separates the gases (T2 default 1e-2); tau_star: lock time by
-  /// the design rule (M4); alpha_min: residual volume fraction (model parameter, T2 Remark 7.4).
+  /// Trace-liquid lock (T2 Def. 2.9), part of the model for n >= 3 (D27, ADR 0027 ruling 5).
+  /// alpha_star: liquid fraction below which the liquid no longer separates the gases (T2
+  /// default 1e-2). tau_star: lock time, a declared model input, ONE value per case (not per
+  /// slab), set by the case setup from the design rule (M4) with equality, e.g. with
+  /// trace_liquid_frequency. For n >= 3, tau_star <= 0 is an input error unless the lock is
+  /// switched off explicitly with lock_off, which is then written to the result
+  /// (source_result::lock_off, monitor::lock_off). lock_off together with tau_star > 0 is an
+  /// input error as well (ambiguous). No effect for n <= 2.
   real alpha_star = 1e-2;
   real tau_star = 0;
-  real alpha_min = 0;
+  bool lock_off = false;
+  /// alpha_min: residual volume fraction, a declared model input (PLAN.md D19, ADR 0019 §4)
+  /// with default u^(1/3) = cbrt(machine epsilon) ~ 6.06e-6; used by the smooth floor of the
+  /// lock weight and reported by monitors(w, rel). alpha_min <= 0 is an input error.
+  real alpha_min = std::cbrt(std::numeric_limits<real>::epsilon());
+
+  /// True iff the lock acts: n >= 3 and not switched off.
+  [[nodiscard]] constexpr bool lock_active() const noexcept { return n >= 3 && !lock_off; }
+
+  /// Throws stdg::contract_violation for an input error (D27 rulings 5 and 2 of "what this PR
+  /// must change"): alpha_min <= 0 or not finite, alpha_star <= 0, and for n >= 3 a lock
+  /// that is neither declared (tau_star > 0) nor explicitly switched off (lock_off), or both.
+  void validate() const {
+    expects(std::isfinite(alpha_min) && alpha_min > 0, "bn::relaxation: alpha_min must be > 0 (D19)");
+    expects(std::isfinite(alpha_star) && alpha_star > 0, "bn::relaxation: alpha_star must be > 0");
+    if constexpr (n >= 3) {
+      expects(lock_off || (std::isfinite(tau_star) && tau_star > 0),
+              "bn::relaxation: n >= 3 needs tau_star > 0 (one value per case, rule (M4)) or lock_off");
+      expects(!(lock_off && tau_star > 0), "bn::relaxation: lock_off and tau_star > 0 both set");
+    }
+  }
 
   /// The same coefficient for every pair.
   static constexpr table uniform(real v) {
@@ -67,7 +94,8 @@ struct relaxation {
   }
 };
 
-/// omega(alpha_0) of the lock (T2 Def. 2.9); positive for every real alpha_0 if alpha_min > 0.
+/// omega(alpha_0) of the lock (T2 Def. 2.9); positive for every real alpha_0 if alpha_min > 0,
+/// and bounded by about alpha_star / alpha_min (alpha_0 -> -inf: abar -> alpha_min).
 template <class T>
 [[nodiscard]] T lock_weight(const T& alpha0, real alpha_star, real alpha_min) {
   const T d = alpha0 - alpha_min;
@@ -77,6 +105,7 @@ template <class T>
 
 /// Frequency of the trace-liquid mode at alpha_0 = alpha_star for the composition gradient
 /// g_max (T2 Prop. 2.8(b)); the design rule (M4) asks tau_star <= min(D_h / c_g, 1 / this).
+/// For the case setup: tau_star is one value per case (D27), not recomputed per slab.
 template <std::size_t n>
 [[nodiscard]] real trace_liquid_frequency(const state<real, n>& w, real g_max, real alpha_star) {
   real sum = 0;
@@ -135,12 +164,16 @@ template <class T, std::size_t n>
 struct source_result {
   qvec<T, n> s{};   ///< S(q)
   T production{};   ///< entropy production per unit length, sum of rate x affinity (>= 0)
+  bool lock_off = false;  ///< n >= 3 and the trace-liquid lock switched off by the input option
 };
 
-/// Relaxation source and its entropy production. No EOS evaluation.
+/// Relaxation source and its entropy production. No EOS evaluation. Throws for an invalid
+/// relaxation input (relaxation::validate).
 template <class T, std::size_t n>
 [[nodiscard]] source_result<T, n> relaxation_source(const state<T, n>& w, const relaxation<n>& rel) {
+  rel.validate();
   source_result<T, n> out{};
+  out.lock_off = n >= 3 && rel.lock_off;
   for (auto& x : out.s) x = T(0.0);
   out.production = T(0.0);
   if (n < 2) return out;
@@ -149,7 +182,7 @@ template <class T, std::size_t n>
   for (std::size_t k = 0; k < n; ++k) dalpha[k] = dmass[k] = dmom[k] = den[k] = T(0.0);
   T prod(0.0);
 
-  const bool lock = n >= 3 && rel.tau_star > 0;
+  const bool lock = rel.lock_active();
   T omega(0.0);
   if (lock) omega = lock_weight(w.ph[0].alpha, rel.alpha_star, rel.alpha_min);
   const composition<T, n> comp = gas_composition(w);

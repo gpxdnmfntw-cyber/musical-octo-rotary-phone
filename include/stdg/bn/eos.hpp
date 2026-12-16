@@ -92,7 +92,8 @@ struct stiffened_gas {
   real q = 0;       ///< reference energy, J/kg
   real s_ref = 0;   ///< reference entropy, J/(kg K)
 
-  /// Domain: rho > 0, p + p_inf > 0 (T > 0, c^2 > 0).
+  /// Domain: rho > 0, p + p_inf > 0 (T > 0, c^2 > 0). Negative p is inside the domain for
+  /// p_inf > 0 (D19: no condition on the sign of p).
   [[nodiscard]] eos_point pressure(real rho, real e) const noexcept {
     const real g1 = gamma - 1;
     const real p = g1 * rho * (e - q) - gamma * p_inf;
@@ -142,9 +143,9 @@ inline constexpr real molar_mass_n2 = 2 * 14.007e-3;
 
 /// Nitrogen as a calorically perfect ideal gas. R = R_u / W(N2); gamma = 7/5 is the
 /// rigid-rotor value c_v = (5/2) R (three translational and two rotational degrees of
-/// freedom, vibration not excited), a derived constant, not a fit. The neglected
-/// vibrational heat capacity grows with temperature (PLAN.md D4 foresees c_v(T) fits; see
-/// docs/bn.md, decisions requested).
+/// freedom, vibration not excited), a derived constant, not a fit: a verification EOS (D4,
+/// D27 ruling 3). The neglected vibrational heat capacity grows with temperature; the
+/// Chebyshev c_v(T) fit from public data is an L4 deliverable.
 [[nodiscard]] constexpr stiffened_gas nitrogen() noexcept {
   return ideal_gas(molar_gas_constant / molar_mass_n2, 1.4);
 }

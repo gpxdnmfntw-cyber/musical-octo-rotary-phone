@@ -45,7 +45,11 @@
 // of the liquid coupling, mapped to conservative variables with d q / d w at the midpoint.
 // The area and the potential are never diffused. For n = 1 this is the stdg::euler
 // fluctuation. The modification of the gas acoustic speeds by the Dalton forces (T2 Remark
-// 5.8) is not included in the dissipation (decision requested, docs/bn.md).
+// 5.8) is not included in the dissipation: form (a) of D27 ruling 1, a recorded deviation
+// from T2 Remark 5.8(1) for n >= 3 (docs/bn.md). In particular the `rusanov` kind uses
+// max_speed, which excludes the Dalton terms: for n >= 3 with Dalton forces its speed is
+// below the gas acoustic speed (729 against 598 m/s in T2 Prop. 3.7), so it is not the
+// spectral-radius bound a Rusanov flux assumes there.
 
 #include <array>
 #include <cmath>
@@ -105,8 +109,10 @@ template <class F>
 /// in t' and J_k = int_0^1 t^k / (1 - eps t) dt. J_k is evaluated by
 ///  * the series sum_j eps^j / (k + j + 1) (positive terms) truncated after n_series terms
 ///    for eps <= eps_c, where eps_c^n_series = unit round-off, or
-///  * J_0 = -log(1 - eps)/eps and the recurrence J_k = (J_{k-1} - 1/k)/eps for eps > eps_c,
-///    whose error amplification eps_c^-K is bounded.
+///  * J_0 = log(x_max / x_min)/eps and the recurrence J_k = (J_{k-1} - 1/k)/eps for
+///    eps > eps_c, whose error amplification eps_c^-K is bounded. The logarithm is taken of the
+///    ratio of the end values, not of 1 - eps formed by subtraction, which would lose all
+///    digits of x_min / x_max when that ratio is below the unit round-off (review N1 of #121).
 template <class T, std::size_t K>
 [[nodiscard]] T log_path_integral(const std::array<detail::lin<T>, K>& factors, const T& xl, const T& xr) {
   constexpr std::size_t n_series = 32;
@@ -134,7 +140,7 @@ template <class T, std::size_t K>
       J[k] = sum;
     }
   } else {
-    J[0] = -log1p_of(-eps) / eps;
+    J[0] = (flip ? log_of(xr / xl) : log_of(xl / xr)) / eps;
     for (std::size_t k = 1; k <= K; ++k) J[k] = (J[k - 1] - 1.0 / static_cast<real>(k)) / eps;
   }
   T sum(0.0);

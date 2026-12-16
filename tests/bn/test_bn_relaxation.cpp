@@ -22,6 +22,8 @@ relaxation<n> rates(bool p, bool u, bool t, bool g, bool lock, bool ms) {
   if (lock) {
     r.tau_star = 1e-4;
     r.alpha_min = 1e-8;
+  } else {
+    r.lock_off = n >= 3;
   }
   return r;
 }
@@ -229,7 +231,7 @@ STDG_TEST(maxwell_stefan_drag_has_the_binary_diffusion_rate) {
   rng r{95};
   real worst = 0;
   for (int it = 0; it < 20; ++it) {
-    relaxation<3> rel{};
+    relaxation<3> rel = no_lock<3>();
     const real D = r(1e-6, 1e-4);
     rel.diffusivity[1][2] = D;
     const real A = r(0.5, 2.0);

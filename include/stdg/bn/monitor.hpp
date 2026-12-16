@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <limits>
 
+#include "stdg/bn/source.hpp"
 #include "stdg/bn/state.hpp"
 #include "stdg/core.hpp"
 
@@ -26,6 +27,12 @@ struct monitor {
   real gas_slip = 0;
   /// max over gas pairs of |p_j - p_i| / max(p_j, p_i); 0 for n <= 2.
   real gas_pressure_imbalance = 0;
+  /// With the relaxation input (monitors(w, rel)): the declared alpha_min (D19), the number
+  /// of phases with alpha_k < alpha_min (one of the three D19 indicators), and whether the
+  /// trace-liquid lock is switched off by the input option (n >= 3, D27).
+  real declared_alpha_min = 0;
+  int phases_below_alpha_min = 0;
+  bool lock_off = false;
 };
 
 template <std::size_t n>
@@ -48,6 +55,17 @@ template <std::size_t n>
       mo.gas_pressure_imbalance = std::max(
           mo.gas_pressure_imbalance, std::abs(w.ph[j].p - w.ph[i].p) / std::max(w.ph[j].p, w.ph[i].p));
     }
+  return mo;
+}
+
+/// monitors(w) plus the indicators that need the relaxation input.
+template <std::size_t n>
+[[nodiscard]] monitor monitors(const state<real, n>& w, const relaxation<n>& rel) {
+  monitor mo = monitors(w);
+  mo.declared_alpha_min = rel.alpha_min;
+  for (std::size_t k = 0; k < n; ++k)
+    if (w.ph[k].alpha < rel.alpha_min) ++mo.phases_below_alpha_min;
+  mo.lock_off = n >= 3 && rel.lock_off;
   return mo;
 }
 
