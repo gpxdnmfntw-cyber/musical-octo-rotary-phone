@@ -1,6 +1,6 @@
 # Space-time Chebyshev DG system code for area-averaged n-phase Baer–Nunziato flow
 
-Status: **planning agreed, L0 not started.** This document is owned by the lead and is binding for all subagents.
+Status: **L0 in progress.** This document is owned by the lead and is binding for all subagents.
 
 ## 1. Agreed decisions
 
@@ -18,7 +18,7 @@ Status: **planning agreed, L0 not started.** This document is owned by the lead 
 | D10 | Target | Reproduce **APR1400 DCD** analyses, layer by layer (§3). DCD comparison is code-to-code; internal verification and separate-effect validation gates remain mandatory. Redacted DCD inputs documented as assumptions. |
 | D11 | Parallelism | **Serial v1**, contiguous element-blocked layout. |
 | D12 | Language/build | C++23 (GCC 13, Clang 18), CMake ≥ 3.25; SUNDIALS (latest release, pinned at first build) is the only third-party dependency; own minimal test harness + CTest. |
-| D13 | Process | Subagents work in **separate git worktrees/branches**; lead reviews, tests, merges to `claude/serene-cray-nyaihk`; **user approves each layer's gate report** before dependent layers start. Independent review agent per layer. |
+| D13 | Process | **Autonomous team on GitHub.** Subagents work in separate git worktrees, one branch + issue + PR per work package; lead reviews, tests, merges into `claude/serene-cray-nyaihk`; independent review agent per layer; lead approves layer gates via a gate issue. All notes, design discussion and decisions are recorded on GitHub (issues, PR descriptions/reviews, `docs/`), which is where the user follows progress and may intervene. |
 
 ## 2. Governing equations (reference form)
 
@@ -55,7 +55,7 @@ $-\tfrac{2}{\Delta s}[\widehat{\partial_\xi\mathcal I_Nf}+\widehat{\mathcal I_N(
 | L7 | Pumps (homologous), pressurizer, two-sided SG, SITs with N₂, trips/control | Component tests | partly |
 | L8 | APR1400 DCD: Ch.15 non-LOCA (15.1–15.3) → SGTR (15.6.3) → SBLOCA → LBLOCA (15.6.5) → Ch.6 containment | Trends/timings vs DCD with documented discrepancies | — |
 
-Every layer: unit tests, verification report (`docs/gates/Lx.md`), independent review agent, user approval.
+Every layer: unit tests, verification report (`docs/gates/Lx.md`), independent review agent, gate issue closed by the lead.
 
 ## 4. Open benchmark items (decided by data, not upfront)
 
