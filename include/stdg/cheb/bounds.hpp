@@ -26,14 +26,23 @@
 // (each restriction is a matrix product with entries of size O(1)). This is an estimate,
 // not interval arithmetic: "certified" below means certified up to this estimate.
 //
-// Path parameters (they decide how much work is done, never what is certified; PLAN.md
-// D24): `max_depth` = 48 and `max_boxes`. A box that is not decided when either limit is
-// reached ends the search with `undecided` (enclosure: `resolved = false`, lo stays a lower
-// bound). Callers must count `undecided` separately from `refuted` and resolve it to the
-// safe side; dg::SubcellScalarSlab switches such an element to the subcell fallback and
-// reports the count. A cap derived from the rounding level bounds nothing useful: by
-// Prop. 3.2 of the note a minimum attained along a curve within a margin of the order of
-// rnd needs O(sqrt(variation / rnd)) ~ 1e7 boxes (note section 3).
+// Resource limits (PLAN.md D25, ADR 0025 decision 3): `max_depth` = 48 and `max_boxes` =
+// 4096. They are resource limits with a safe resolution, not path parameters in the sense
+// of D24 section 2: an undecided certificate can change the flag pattern and with it the
+// discrete problem, but it can never let an inadmissible state be accepted. A box that is
+// not decided when either limit is reached ends the search with `undecided` (enclosure:
+// `resolved = false`, lo stays a lower bound). Callers must count `undecided` separately
+// from `refuted` and resolve it to the safe side; dg::SubcellScalarSlab switches such an
+// element to the subcell fallback, where admissibility is checked exactly at every subcell
+// value, and reports the count. The three conditions of D24 section 2 apply (listed with
+// their values, every use reported, no test asserts a tuned value), and two more:
+//   * a gate that measures an order or an identity reports the number of undecided
+//     certificates, and its evidence is valid only if that number is zero;
+//   * a test that exercises the cap sets `max_boxes` explicitly and does not rely on the
+//     default.
+// A cap derived from the rounding level bounds nothing useful: by Prop. 3.2 of the note a
+// minimum attained along a curve within a margin of the order of rnd needs
+// O(sqrt(variation / rnd)) ~ 1e7 boxes (note section 3).
 //
 // Layout: c[k * n0 + j], j = xi-degree (fastest, extent n0), k = tau-degree (extent n1),
 // as for the space-time element arrays of stdg::dg. n1 = 1 gives the 1D case.
@@ -92,10 +101,11 @@ inline std::vector<real> half_restriction_matrix(std::size_t n, bool upper) {
 class RangeCertifier {
 public:
   static constexpr int max_depth = 48;
-  /// Cost cap (path parameter): after this many boxes no box is split any more, so a
-  /// certificate that was not reached reads `undecided` and an enclosure is returned
-  /// unresolved (lo stays a lower bound). Callers count `undecided` separately and resolve
-  /// it to the safe side.
+  /// Cost cap (resource limit with a safe resolution, D25 / ADR 0025; not a path
+  /// parameter): after this many boxes no box is split any more, so a certificate that was
+  /// not reached reads `undecided` and an enclosure is returned unresolved (lo stays a lower
+  /// bound). Callers count `undecided` separately and resolve it to the safe side. A test
+  /// that exercises the cap sets it explicitly.
   long max_boxes = 4096;
 
   RangeCertifier(std::size_t n0, std::size_t n1 = 1)

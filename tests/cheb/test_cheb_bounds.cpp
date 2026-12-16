@@ -104,6 +104,8 @@ STDG_TEST(certify_thresholds) {
   const auto c = cheb::apply_axis<1, N + 1, N + 1>(W, t);
   std::copy(c.begin(), c.end(), p.begin());
   RangeCertifier cert(N + 1, N + 1);
+  // the cap is exercised below: set it explicitly, do not rely on the default (D25 / ADR 0025)
+  cert.max_boxes = 4096;
   STDG_CHECK(RangeCertifier::l1_lower(p) < -0.5);  // the one-pass bound is useless here
   for (real s : {1e-1, 1e-3, 1e-6}) {
     auto ps = p;
@@ -113,7 +115,7 @@ STDG_TEST(certify_thresholds) {
     const auto cs = cert.certify_above(ps, 0.0);
     STDG_CHECK(s >= 1e-3 ? cs == Certificate::certified : cs != Certificate::refuted);
     if (s < 1e-3) {
-      // the cap is a path parameter: it decides cost and `undecided`, never a wrong answer
+      // the cap is a resource limit (D25): it decides cost and `undecided`, never a wrong answer
       RangeCertifier big(N + 1, N + 1);
       big.max_boxes = 1L << 22;
       const auto cb = big.certify_above(ps, 0.0);

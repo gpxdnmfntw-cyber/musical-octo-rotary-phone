@@ -17,6 +17,11 @@ candidates are checked at every subcell value and a defined recovery follows D24
 L0-D scaling hook (§6); the proofs are restricted to exact solutions with $\rho\ge\rho_0$ along the branch
 as an assumption (§5.3–5.4). The Python prototype was not changed and keeps the earlier detector (§7).
 
+Revision after the rulings of the decision authority (PLAN.md D25, `docs/decisions/0025-l1d-detection-floor-certificate-cap.md`):
+the four questions this note had left open are decided (§0.1) and the note follows them: the density floor
+$\rho_0=u^{1/3}U_\rho$ (§5.4, §8), the certificate cap as a resource limit (§3), the D15 exception (§1.4),
+the oscillation indicator for systems (§4.3, §9). The detection code is unchanged.
+
 ## 0. Decision
 
 **Chosen: a-posteriori detection after the Newton solve, and re-solution of the slab with the troubled
@@ -36,6 +41,31 @@ discretization. Reasons in §2; summary:
 | (c) scaling limiter on the space-time polynomial | exact (mean preserved) | needs admissible element means, which implicit DG($N\ge1$) does not guarantee (T4 Thm. 5.11; Qin & Shu 2018 need a *lower* CFL bound); only the slab-end trace is repaired | acts after the solve: does not remove the Newton failure at CFL 4 (numerical, §7) | negligible |
 | (d) KKT / constrained Newton (van der Vegt, Xia & Xu 2019) | exact (constraint on the mean) | by construction | semismooth Newton, changes the Jacobian structure | deferred in PLAN §5 |
 
+### 0.1 Decisions of the decision authority (D25, ADR 0025)
+
+1. **Oscillation indicator: PAD only.** The triggers of record are the exact admissibility conditions of
+   D19 only (as implemented, §4): a refuted or undecided certificate on a DG element, an inadmissible
+   subcell value on an FV element, a non-finite value. The DMP stays a reported indicator (count,
+   undecided count, largest excess); as a trigger, exact or on Riemann invariants or entropy, it is
+   rejected: an exact DMP flags every smooth extremum (39–42 violations per run at CFL 1 against 20–25
+   refuted certificates, §7), and a relaxed DMP needs a constant that D16 excludes. A discrete
+   entropy-inequality indicator is the candidate for a second trigger and is **not adopted yet** (§9,
+   item 2). A labelled heuristic is allowed as an opt-in study option, never a default; a result that uses
+   it says so and is not gate evidence. Until the entropy indicator is decided, every gate case with a
+   discontinuity reports the DMP count and the largest excess relative to the data range; the question is
+   put again before the L3 gate.
+2. **Density floor of the extension: $\rho_0=u^{1/3}U_\rho$** by default, with $U_\rho$ the D17 magnitude of
+   the density of that element and field in that slab; a declared value is the override. The hard
+   condition stays $A\rho>0$; accepted values below $\rho_0$ are counted and reported, and a non-zero count
+   in a gate case triggers a repeat at $u^{1/4}U_\rho$ (§5.4). Rejected: the EOS table floor (analytic EOS
+   have none; below an IF97 table floor the status is already `invalid`).
+3. **Certificate cap: `max_boxes` = 4096 and `max_depth` = 48 stay**, classified as a resource limit with a
+   safe resolution, not a path parameter in the sense of D24 §2, with two additional conditions (§3).
+   Raising or removing the cap is rejected (the cost near the rounding level is unbounded); interval
+   arithmetic is not adopted (it does not reduce the number of boxes, and D19 needs admissibility only
+   where the residual evaluates the state).
+4. **D15 exception: accepted** and recorded in PLAN.md D15 and ADR 0015 (§1.4).
+
 ## 1. Constraints specific to implicit slabs
 
 1. **Smoothness within a Newton solve (T1 C10).** Troubled-cell switching only between Newton solves; any
@@ -52,12 +82,16 @@ discretization. Reasons in §2; summary:
    maps of the coefficients, so the CGL$(N+1)$ subcells are consistent with D15's storage rule. **Exception:**
    the FV rows and the mixed faces evaluate the flux $f$ at subcell averages, not at (padded) CGL nodes as
    D15 requires for nonlinear terms. This is inherent in a first-order finite-volume fallback and is
-   confined to `SubcellScalarSlab`'s FV rows. Recording it in PLAN.md D15 / ADR 0015 is a decision of the
-   decision authority (D20) and is requested in the PR.
+   confined to `SubcellScalarSlab`'s FV rows. The exception is recorded in PLAN.md D15 and ADR 0015 by D25
+   (ADR 0025, decision 4): in elements switched to the subcell fallback of D6, the FV rows and the mixed
+   faces evaluate the flux at subcell averages, obtained from the stored Chebyshev series by the exact
+   operator of `stdg/cheb/subcell.hpp`; stored and exchanged data remain Chebyshev series. There is no
+   other exception and no allowlist entry in `tools/ci/check_chebyshev_only.py`.
 5. **No tuned thresholds (D16), exact admissibility (D19).** A troubled flag or a rejection comes only from
    an exact condition (§4); indicators without a derived constant are reported or removed. The solver runs
-   with KINSOL's default tolerances and the scaling hook of L0-D (§6). Path parameters (certificate cost
-   cap, PTC parameters, subdivision depth) are listed and reported when used (D24).
+   with KINSOL's default tolerances and the scaling hook of L0-D (§6). Path parameters (PTC parameters,
+   subdivision depth) are listed and reported when used (D24); the certificate cost cap is a resource limit
+   with a safe resolution under the same conditions plus two more (D25, §3).
 
 ## 2. The three options
 
@@ -145,17 +179,24 @@ $10^{-8}$: $\le3000$ boxes. If $p$ approaches the threshold along a curve with m
 $O(s^{-1/2})$ boxes ($p=q^2+10^{-3}$: 1789). The one-pass bound alone is useless as a trigger (it is
 $<-0.5$ for $q^2\ge0$), in agreement with T5 Prop. 5.3.
 
-*The cost cap `max_boxes` = 4096 is a path parameter, not a derived constant.* It cannot be derived from the
-rounding level: at a margin of the order of the round-off estimate, a minimum attained along a curve
-needs $O(\sqrt{\text{variation}/\text{rnd}})\approx10^{7}$ boxes, so a cap tied to the rounding level
-bounds nothing useful. It changes the cost and whether the answer is *certified* or *undecided*, never
-which answer is given: in `test_cheb_bounds` the margin $10^{-6}$ on a curve is *undecided* with the cap
-4096 and *certified* with $2^{22}$; the reviewer's case $p=m+(\xi-0.3\tau-0.1)^2(1+\tau^2/4)$, $N=5$, is
-undecided for $m\le10^{-6}$ and certified with 4.19M boxes. Callers therefore count *undecided* separately
-from *refuted* and resolve it to the safe side: `SubcellScalarSlab` switches the element to the fallback
-(whose admissibility is then checked exactly at its subcell values) and reports the count in `Detection`
-and `SubcellMarchStats::undecided`. Whether the cap should be raised, removed or replaced is listed under
-"Decisions requested" in the PR.
+*The cost cap `max_boxes` = 4096 (and `max_depth` = 48) is a resource limit with a safe resolution (D25,
+ADR 0025 decision 3), not a derived constant and not a path parameter in the sense of D24 §2.* It cannot be
+derived from the rounding level: at a margin of the order of the round-off estimate, a minimum attained
+along a curve needs $O(\sqrt{\text{variation}/\text{rnd}})\approx10^{7}$ boxes, so a cap tied to the rounding
+level bounds nothing useful. It changes the cost and whether the answer is *certified* or *undecided*,
+never which of *certified* and *refuted* is given: in `test_cheb_bounds` (cap set explicitly) the margin
+$10^{-6}$ on a curve is *undecided* with the cap 4096 and *certified* with $2^{22}$; the reviewer's case
+$p=m+(\xi-0.3\tau-0.1)^2(1+\tau^2/4)$, $N=5$, is undecided for $m\le10^{-6}$ and certified with 4.19M boxes.
+Because an undecided element is switched to the fallback, the cap **can change the flag pattern and with it
+the discrete problem**; this is why it is not a path parameter. It can never make an inadmissible state
+accepted: the safe resolution is the FV rows, whose admissibility is checked exactly at every subcell value.
+Callers therefore count *undecided* separately from *refuted* and resolve it to the safe side:
+`SubcellScalarSlab` switches the element to the fallback and reports the count in `Detection` and
+`SubcellMarchStats::undecided`. The three conditions of D24 §2 apply (listed with its value, every use
+reported, no test asserts a tuned value), and two more:
+* a gate that measures an order or an identity reports the number of undecided certificates, and its
+  evidence is valid only if that number is zero;
+* a test that exercises the cap sets it explicitly and does not rely on the default value.
 
 *Floating point.* No directed rounding, and the restriction matrices are themselves rounded. Every lower
 bound is reduced by the first-order estimate $8\epsilon(d+1)\,n_0n_1\sum|c|$ ($d$ = depth); this is an
@@ -232,8 +273,8 @@ bound for a single polynomial:
 
 Oscillations inside the admissible set are therefore not flagged. For the Burgers shock this costs little
 (the Gibbs overshoot of the unlimited DG exceeds the invariant region and is caught by PAD, §7), but no
-oscillation indicator remains for systems; the options are listed under "Decisions requested" in the PR
-and in §9. The Python prototype (§7, §10) still uses the old conjunction PAD ∨ (DMP ∧ rough) with
+oscillation indicator remains for systems. By D25 (ADR 0025, decision 1) PAD is the only trigger of record,
+the DMP stays reported, and a discrete entropy-inequality indicator is the open candidate (§0.1, §9). The Python prototype (§7, §10) still uses the old conjunction PAD ∨ (DMP ∧ rough) with
 $\delta=\lVert\mathcal R\rVert$ and is labelled as such.
 
 **4.4 Release (sticky flags).** A flagged element is released in the next slab iff its slab-end polynomial
@@ -339,11 +380,29 @@ is requirement 1 of the #43 comment: the residual never fails inside Newton or i
 KINSOL constraint is needed for the FV rows. The extension only defines the residual on the Newton path; it
 does not make a state admissible: an accepted candidate is checked against D19 (§4).
 
-**$\rho_0$ is not derived.** The prototype uses $\rho_0=10^{-8}$ (hand-set). $\rho_0$ is a regularization
-constant that also bounds where Prop. 5.6 can be applied, so it must be fixed before Euler enters C++. A
-candidate derivation, by the argument that gives $\alpha_{\min}=u^{1/3}$ in ADR 0019, is the resolution
-floor of the density under D16/D17: $\rho_0=u^{1/3}\,\rho_{\rm scale}$ with $\rho_{\rm scale}$ the D17
-magnitude of the density unknown. It is listed under "Decisions requested" in the PR, not adopted here.
+**Density floor $\rho_0$ (D25, ADR 0025 decision 2).** $\rho_0$ is a regularization constant that also
+bounds where Prop. 5.6 can be applied. It is
+$$\rho_0=u^{1/3}\,U_\rho,\qquad u=2^{-52},$$
+with $U_\rho$ the D17 magnitude of the density of that element and field in that slab: the magnitude of the
+unknown $A\rho$ divided by $A$ (for a BN phase, of $A\alpha_k\rho_k$ divided by $A\alpha_k$). It is recomputed
+with the D17 scaling for every slab and frozen within a solve (T1 C10). *Derivation* (the argument of ADR
+0019 §4 for $\alpha_{\min}$): with D17 the density unknown is scaled by $U_\rho$ and Newton cannot separate
+iterates closer than the step tolerance $u^{2/3}$ in scaled units (D16), so a subcell density is known to
+$u^{2/3}U_\rho$ absolutely, and to the residual tolerance $u^{1/3}$ relatively exactly at $\rho=u^{1/3}U_\rho$.
+Below that value the solver does not resolve the density, so the extension acts only where the result is
+not resolved anyway.
+* *Override.* $\rho_0$ may be given as a declared model input instead. A declared value is written to the
+  result; a value below $u^{1/3}U_\rho$ is reported as below the resolution floor.
+* *Hard condition unchanged.* The hard condition is $A\rho>0$ (D19). An accepted subcell value with
+  $0<\rho<\rho_0$ is admissible. It was computed with the extended flux, so it is **counted per slab and
+  reported** (a reported indicator in the sense of ADR 0019 §1); it never rejects a slab and never flags an
+  element.
+* *Sensitivity.* A gate case in which that count is non-zero in an accepted slab is repeated with
+  $\rho_0=u^{1/4}U_\rho$ and reports the change of its figures of merit. No pass threshold is set.
+* *Cor. 5.7.* The assumption $\rho\ge\rho_0$ of Cor. 5.7 holds for an accepted slab **exactly when that count
+  is zero**; the count thereby checks it for every accepted slab.
+
+The Python prototype keeps the hand-set $\rho_0=10^{-8}$ (§7); it is labelled and is not gate evidence.
 
 **Proposition 5.5 (density, proved for exact solutions; unconditional in $\Delta t$).** Every exact solution
 of the FV rows (all-FV, periodic, or a troubled patch whose DG interface states have $\rho>0$) with
@@ -371,7 +430,9 @@ $d_iw_i\ge w_i^{\rm old}+\tfrac{\nu_i}{2}(\kappa^-_{i+1}w_{i+1}+\kappa^+_{i-1}w_
 of the all-FV rows with $U(0)=U^{n}$ along which $\rho\ge\rho_0$ holds. Then $p>0$ along the branch.
 *Proof.* If $p$ became non-positive there would be a first $\Delta t^*$ with $\min w=0$, where $w\ge0$
 everywhere, contradicting Prop. 5.6. $\square$
-*What is not proved:* the assumption $\rho\ge\rho_0$ along the branch (Prop. 5.5 gives only $\rho>0$),
+*What is not proved:* the assumption $\rho\ge\rho_0$ along the branch (Prop. 5.5 gives only $\rho>0$; for an
+accepted slab it is checked a posteriori by the count of values below $\rho_0$, which is zero exactly when it
+holds at the accepted state),
 existence of the branch for all $\Delta t$, uniqueness for large $\Delta t$, and that Newton, PTC or the
 $\Delta t$ continuation returns a point on it. Hence the "$p>0$" of earlier versions is a statement about
 exact solutions on an assumed branch, not about the accepted candidate; the candidate is checked (§4).
@@ -428,7 +489,8 @@ accept: slab-end trace -> start data; encoding = flags; release test (§4.4)
   the hook (earlier versions of this branch) KINSOL measured the residual absolutely, $\lVert\mathcal
   R\rVert\approx5\cdot10^{-6}$, above the data near vacuum: the review found 437 negative FV subcell values
   accepted on the background 0. Path parameters: KINSOL iteration and Krylov limits, PTC parameters,
-  `max_boxes`, `max_subdivisions` (D24: listed, reported when used, not asserted in tests).
+  `max_subdivisions` (D24: listed, reported when used, not asserted in tests). Resource limit with a safe
+  resolution: `max_boxes` (D25, §3).
 * **Conservation.** Prop. 5.3 is an identity for any iterate; the accepted slab conserves mass to its
   residual mean. With the scaling hook the residual mean of the accepted slabs is $\le4\cdot10^{-16}$ (line
   preconditioner) and $\le1.3\cdot10^{-15}$ (block-Jacobi), and the identity holds to $\le8\cdot10^{-16}$ (§7).
@@ -508,15 +570,25 @@ namespace stdg::dg {
 template <class P> concept RobustSystem = requires(const P& p) {
   { P::components } -> std::convertible_to<std::size_t>;
   // extended pointwise kernels, defined for every real state (section 5.4); T = real or dual
-  // vec<T> flux(const vec<T>& q, const geometry&);  T max_speed(const vec<T>& q, const geometry&);
+  // vec<T> flux(const vec<T>& q, const geometry&, real rho0);
+  // T max_speed(const vec<T>& q, const geometry&, real rho0);
+  // rho0 per element and slab (D25): u^(1/3) * U_rho from the D17 magnitudes, frozen within a
+  // solve, or a declared override (written to the result; flagged if below u^(1/3) * U_rho)
   // admissibility functionals as exact Chebyshev series of the element coefficients:
   //   count, degree factor (1 for rho, 2 for rho*E - m^2/2), and
   //   void admissibility(std::size_t i, std::span<const real> elem_coeffs, std::span<real> out);
   // components monitored by the DMP (default: all conserved ones)
 };
 template <RobustSystem P, std::size_t N> class SubcellSlab;   // SubcellScalarSlab with [c][k][j]
+// SubcellMarchStats for systems adds to refuted / undecided / DMP count and excess:
+//   below_rho0  accepted FV subcell values with 0 < rho < rho0, per slab (reported, never a trigger)
+//   rho0_declared, rho0_below_floor  the override and whether it is below u^(1/3) * U_rho
 }
 ```
+
+* $\rho_0$ (D25): default $u^{1/3}U_\rho$, declared override. The count `below_rho0` is reported; a gate case
+  with a non-zero count in an accepted slab is repeated at $u^{1/4}U_\rho$ and reports the change. Cor. 5.7's
+  assumption holds for an accepted slab exactly when the count is zero.
 
 * Rows: the scalar kernel carries over component-wise; the path-conservative terms of L1-A
   ($-p\,\partial_sA$, gravity) enter the FV rows as subcell fluctuations $D^\pm$ of the same path (C7), with
@@ -538,19 +610,25 @@ template <RobustSystem P, std::size_t N> class SubcellSlab;   // SubcellScalarSl
    of the scaling-limited DG where the latter works (§2.3, prototype). A second-order subcell scheme loses the
    unconditional proofs (order barrier). Possible next step: cascade "PAD fails but element means
    admissible ⇒ scaling limiter on the slab; else FV", to be benchmarked.
-2. **No oscillation indicator** (§4.3). Oscillations inside the admissible set are reported (DMP count and
-   excess) but not flagged. For systems the DMP on conserved variables is not a valid principle (density
-   leaves the data range in a rarefaction; prototype: 62–75 % FV in §7). Options for the decision authority
-   (PR, "Decisions requested"): PAD only (current); DMP on Riemann invariants or specific entropy over the
-   domain of dependence as an exact-quantity trigger; a discrete entropy-inequality indicator to be
-   derived; a stated heuristic as an opt-in study option.
+2. **No oscillation indicator for systems** (§4.3). Oscillations inside the admissible set are reported (DMP
+   count and excess) but not flagged. For systems the DMP on conserved variables is not a valid principle
+   (density leaves the data range in a rarefaction; prototype: 62–75 % FV in §7). **Open under D25 item
+   (d)** (ADR 0025 decision 1): a discrete entropy-inequality indicator becomes a trigger only by a recorded
+   decision, after (i) a derivation of an element-wise entropy inequality for the space-time DG scheme with
+   the numerical entropy flux it uses, with the statement of what is proved; (ii) the measurement that it
+   flags no element in the smooth order tests of L1; (iii) the measured change of the DMP excess and of the
+   error on the Burgers and shock-tube cases. Until then every gate case with a discontinuity reports the
+   DMP count and the largest excess relative to the data range; the question is put again before the L3
+   gate.
 3. **Accepted DMP violations are not bounded a priori**; measured up to $5.8\cdot10^{-2}$ inside the
    invariant region (§7).
-4. **$\rho_0$** of the Euler extension is not derived (§5.4); prototype value $10^{-8}$.
+4. **$\rho_0$** of the Euler extension: $u^{1/3}U_\rho$ by D25 (§5.4), not yet in C++ (Euler is not in C++);
+   the prototype keeps the hand-set $10^{-8}$.
 5. **Round-off** of the certificates is estimated, not enclosed (§3); interval arithmetic would make
    "certified" unconditional.
-6. **Certificate cost cap** `max_boxes` = 4096 is a path parameter; undecided certificates are flagged and
-   reported (§3).
+6. **Certificate cost cap** `max_boxes` = 4096 is a resource limit with a safe resolution (D25, §3);
+   undecided certificates are flagged and reported, and gate evidence for an order or an identity is valid
+   only with zero undecided certificates.
 7. **Newton on the all-FV slab at very large CFL near vacuum** needs continuation (Cor. 5.7); in C++ the PTC
    fallback, the PTC retry and the opt-in subdivision of §4.5 (D24) apply, not yet exercised on Euler.
 8. **Boundaries, non-uniform meshes, $A(s)$, sources, well-balancing of the FV rows:** not implemented
@@ -558,7 +636,8 @@ template <RobustSystem P, std::size_t N> class SubcellSlab;   // SubcellScalarSl
 9. **Cost of re-solves:** each added flag set costs a full slab solve; a warm start from the rejected
    candidate (projected into the new encoding) is not used yet.
 10. **`detail::Dual`** duplicates `euler::dual<n>` of L1-A; unify when the system version is written.
-11. **D15 exception** for the flux at subcell averages (§1.4) is to be recorded in PLAN.md / ADR 0015.
+11. **D15 exception** for the flux at subcell averages (§1.4): recorded in PLAN.md D15 and ADR 0015 by D25
+   (ADR 0025).
 
 ## 10. Check scripts (`docs/theory/checks/`, `OMP_NUM_THREADS=1`)
 

@@ -19,10 +19,12 @@
 // therefore single valued, and Delta mass = residual mass is an exact identity for any flag
 // pattern and any iterate; the accepted slab conserves mass to its residual mean.
 //
-// D15 exception (note section 1.4): the FV rows and mixed faces evaluate the flux f at
-// subcell averages, not at (padded) CGL nodes. The unknowns, the stored data and the maps
-// A, E, P stay Chebyshev; only this first-order flux evaluation deviates from D15's rule for
-// nonlinear terms.
+// D15 exception (note section 1.4; recorded in PLAN.md D15 and ADR 0015 by D25, ADR 0025
+// decision 4): the FV rows and mixed faces evaluate the flux f at subcell averages, not at
+// (padded) CGL nodes. The averages come from the stored Chebyshev series by the exact
+// operator of stdg/cheb/subcell.hpp and are internal to the residual. The unknowns, the
+// stored and exchanged data and the maps A, E, P stay Chebyshev; only this first-order flux
+// evaluation deviates from D15's rule for nonlinear terms.
 //
 // Admissibility (PLAN.md D19, note section 4): only exact conditions act. A DG element whose
 // admissibility certificate fails is switched to FV rows; an FV element with an inadmissible
