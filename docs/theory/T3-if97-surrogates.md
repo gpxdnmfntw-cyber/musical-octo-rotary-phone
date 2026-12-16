@@ -458,7 +458,7 @@ Measured (`t3_extension.py`):
 * *Every exit direction.* For all 12 patches (six per candidate), rays through the four edges and four corners out to the declared lengths, including the band-normal direction: every state inside the declared intervals has a finite 3-jet; $|S_{ext}|/\ell_1\le1$; value and all derivatives up to order 3 in $(\rho,z)$ are continuous across every edge and corner (largest relative jump over $2\times10^{-7}d_{max}$: $1.1\times10^{-4}$); past $1.02\,d_{max}$ every state is `invalid`. Of 6912 sampled extension states 6641 are `extended` and 271 are `invalid` because $T\le0$ or $c^2\le0$ there (mostly region-3 patches, where the extension reaches into the loop).
 * *Accuracy of the extension* (single region-1 patch 430–623.15 K, against region 1 continued): 1–7 K above the patch $|\delta T|\le0.38$ K (A), $0.47$ K (B); 1–20 K below, $\le0.06$ K; 30 K and more below: `invalid`. The extension is a smooth, bounded continuation for Newton iterates, not a property table.
 
-**Admissibility policy.** A converged slab solution containing `extended` states is reported (run-time policy belongs to L3/D6); `extended` states during Newton iterations are normal; `invalid` states are handled by the mechanism below.
+**Admissibility policy.** A converged slab solution containing `extended` states is accepted, and the states are counted and reported (`PLAN.md` D19, ADR 0019); `extended` states during Newton iterations are normal; `invalid` states are handled by the mechanism below.
 
 **Backstop mechanism (lead ruling 8).** KINSOL's inequality constraints act on the unknowns only and cannot express $T(\rho,e)>0$ or "inside the declared table". The mechanism is rejection at the residual level, and it exists in this repository:
 
