@@ -271,6 +271,29 @@ $\le2\cdot10^{-9}$ relative; the differences are the two codes' nonlinear stoppi
 (P0: rms residual $10^{-12}$ on nodal values; here $\|F\|_\infty\le10^{-12}$ on coefficients).
 `test_dg_burgers.reproduces_p0` asserts the eight cases above to $10^{-7}$.
 
+### 4.6 Coverage of T1 §9 (tests for L0-D)
+
+| T1 test | where | result |
+|---|---|---|
+| 1 lifting | `tests/cheb/test_cheb_legendre` (L0-A) | exact |
+| 2 ODE $y'=\lambda y$, Padé, L-stability | `tests/cheb/test_cheb_time_dg` (L0-A) | $R_{N,N+1}$, order $2N+1$ |
+| 3 $y'=-y^2$ | `test_dg_theory.riccati_exact_product_vs_collocation` | slab-end orders $\Pi_N$: 2.99, 5.91, 7.74, 9.20 ($N=1..4$; $\ge2N+1$); $\mathcal I_N$: 1.99, 3.98, 3.96, 5.78 ($N+1$ odd / $N+2$ even) |
+| 4 energy identity | `test_dg_advection` | $\le7\cdot10^{-14}$, CFL 0.3 and 10 |
+| 5 advection orders | `test_dg_advection` | §4.1 |
+| 6 slab-end map $=R_{N,N+1}(\Delta tL_h)$ | `test_dg_theory.slab_end_map_is_subdiagonal_pade` | $\|QM-P\|/(\|Q\|\|M\|+\|P\|)\le2.2\cdot10^{-16}$, $N=1..4$, $K=4$, CFL 0.25, 1 |
+| 7 strong = weak moments | `test_dg_theory.strong_form_moments_equal_weak_form` | random state, $N=1..8$, Burgers and advection: $\le5.4\cdot10^{-15}$ relative |
+| 8 conservation | `test_dg_burgers` (+ discontinuous data, §4.3) | round-off |
+| 9 Burgers orders | `test_dg_burgers` | §4.2 |
+| 10 BJ iterations vs CFL | `test_dg_solver`, `dg_study iterations` | §4.4 |
+| 11 face-Jacobian rank | `test_dg_jacobian.coupling_block_rank` | advection: $N+1$ / 0 (upwind); Burgers: $N+1$ / $N+1$ |
+
+Test 7 evaluates the weak form independently: the moments against $T_a(\xi)T_b(\tau)$, with
+65-point CGL quadrature that is exact for these integrands, and the Rusanov flux recomputed
+in the test. In test 6, $L_h$ is read off the residual of time-constant states, and the
+slab map comes from a dense solve with the exact Jacobian; no nonlinear solver is involved.
+In test 3 the $N=4$ mesh pair is $n=2\to4$ slabs: at $n=4\to8$ the $\Pi_N$ error reaches
+$3\cdot10^{-16}$ (round-off).
+
 ## 5. Files
 
 | File | Content |
@@ -281,7 +304,7 @@ $\le2\cdot10^{-9}$ relative; the differences are the two codes' nonlinear stoppi
 | `include/stdg/dg/slab_system.hpp`, `src/dg/slab_system.cpp` | `SlabComponent`, `SlabState`, `SlabSystem` → `NonlinearProblem` |
 | `include/stdg/dg/block_tridiagonal.hpp`, `src/dg/block_tridiagonal.cpp` | (cyclic) block-tridiagonal factorization (line preconditioner) |
 | `include/stdg/dg/march.hpp` | `march()`: slab-by-slab driver with statistics and conservation diagnostics |
-| `tests/dg/test_dg_*.cpp` | CTest (label `dg`, ≈12 s total) |
+| `tests/dg/test_dg_*.cpp` | CTest (label `dg`, ≈12 s total); `test_dg_theory`: T1 §9 tests 3, 6, 7 |
 | `tests/dg/dg_study.cpp` | the tables above: `dg_study {advection,burgers,compare,iterations,p0,all} [fnorm_tol]` |
 
 ## 6. Deviations and limitations

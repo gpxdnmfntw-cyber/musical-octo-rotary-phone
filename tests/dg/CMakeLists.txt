@@ -6,6 +6,7 @@ if(TARGET stdg::sundials)
   stdg_add_test(test_dg_advection SOURCES test_dg_advection.cpp LIBS stdg::dg LABELS dg)
   stdg_add_test(test_dg_burgers SOURCES test_dg_burgers.cpp LIBS stdg::dg LABELS dg)
   stdg_add_test(test_dg_solver SOURCES test_dg_solver.cpp LIBS stdg::dg LABELS dg)
+  stdg_add_test(test_dg_theory SOURCES test_dg_theory.cpp LIBS stdg::dg LABELS dg)
 
   # Verification study (tables of docs/dg.md); not run by CTest.
   add_executable(dg_study dg_study.cpp)
