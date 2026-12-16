@@ -1,6 +1,6 @@
 # Architecture decision records
 
-Each record documents one decision from [PLAN.md](../../PLAN.md) §1 (D1–D13, D15–D22) or the mathematics track in PLAN.md §3b. Content is taken from PLAN.md; where PLAN.md records no alternatives, the record says so. ADR 0017 also draws on the assessment in issue #76. D14 (licence) has no record; see LICENSE and CONTRIBUTING.md.
+Each record documents one decision from [PLAN.md](../../PLAN.md) §1 (D1–D13, D15–D29) or the mathematics track in PLAN.md §3b. Content is taken from PLAN.md; where PLAN.md records no alternatives, the record says so. ADR 0017 also draws on the assessment in issue #76. D14 (licence) has no record; see LICENSE and CONTRIBUTING.md.
 
 Format: Title, Status, Context, Decision, Alternatives considered, Consequences.
 
@@ -29,5 +29,11 @@ Format: Title, Status, Context, Decision, Alternatives considered, Consequences.
 | [0021](0021-dcd-steady-state-target.md) | Target: APR1400 DCD steady state and the 1 % acceptance metric | Accepted | PLAN.md D21 |
 | [0022](0022-path-to-dcd-steady-state.md) | Path to the DCD steady state: two gates, steady solve with calibration equations | Accepted | PLAN.md D22 |
 | [0023](0023-apr1400-public-data-gaps.md) | APR1400 public-data gaps: modelling assumptions and their effect on the 1 % claim | Accepted | PLAN.md D23, PR #98 |
+| [0024](0024-kinsol-convergence-recovery-steady-certificate.md) | KINSOL: what converged means, recovery, pseudo-transient continuation and the steady-state certificate | Accepted | PLAN.md D24, PRs #99 and #110, issue #101 |
+| [0025](0025-l1d-detection-floor-certificate-cap.md) | L1-D robustness: trouble triggers, density floor of the extension, certificate cap, D15 exception | Accepted | PLAN.md D25, PR #75 |
+| [0026](0026-steady-state-algorithm-of-record.md) | Steady state: staged calibration, null-transient slab size, unshifted linear solve, continuation algorithm | Accepted | PLAN.md D26, PR #123 |
+| [0027](0027-nphase-bn-kernels.md) | n-phase BN kernels: dissipation, Dalton face term, lock and drag parameters, status channel, scaling declarations, $\alpha_{\min}$ and conditioning | Accepted | PLAN.md D27, PR #121 |
+| [0028](0028-acceptance-checker-rules.md) | Acceptance checker: class C targets, classes, parameter registry, pressure scale, evidence for §4.4 | Accepted | PLAN.md D28, PR #111 |
+| [0029](0029-algebraic-accuracy-of-slab-solves.md) | Algebraic accuracy of a slab solve, the round-off solve level, what order tests assert | Accepted | PLAN.md D29, PR #67 |
 
-Records 0020–0023 are written by the decision authority (D20) and carry their own alternatives and evidence; PLAN.md holds the summary row.
+Records 0020–0029 are written by the decision authority and carry their own alternatives and evidence; PLAN.md holds the summary row.
