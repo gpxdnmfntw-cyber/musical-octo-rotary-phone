@@ -20,7 +20,7 @@ PROBLEMS = ("advection", "burgers")
 
 def job(args):
     problem, N, Ne, cfl, pad = args
-    r = S.run(problem, N, Ne, cfl, pad=pad)
+    r = S.run(problem, N, Ne, cfl, pad=pad, linear="sparse")
     st = r["stats"]
     return dict(problem=problem, N=N, Ne=Ne, cfl=cfl, pad=pad, err=r["err"], nsteps=r["nsteps"], mass_err=r["mass_err"],
                 energy_change=r["energy_change"], newton_mean=float(np.mean(st.newton_its)), newton_max=int(max(st.newton_its)),
@@ -70,7 +70,13 @@ if __name__ == "__main__":
     a = ap.parse_args()
     J = jobs((False, True) if a.pad else (False,))
     J.sort(key=lambda j: -(j[1] + 1) ** 2 * j[2])  # long jobs first
+    import sys
+    import time
+    res, t0 = [], time.time()
     with Pool(a.workers) as p:
-        res = p.map(job, J, chunksize=1)
-    json.dump(res, open(a.out, "w"), indent=1)
+        for i, r in enumerate(p.imap_unordered(job, J, chunksize=1)):
+            res.append(r)
+            print(f"[{i+1}/{len(J)} {time.time()-t0:.0f}s] {r['problem']} N={r['N']} Ne={r['Ne']} cfl={r['cfl']} pad={r['pad']} err={r['err']:.2e}",
+                  file=sys.stderr, flush=True)
+            json.dump(res, open(a.out, "w"), indent=1)
     print(markdown(res))

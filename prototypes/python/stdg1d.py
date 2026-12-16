@@ -269,6 +269,21 @@ class SpaceTimeDG:
                     J[r * m : (r + 1) * m, col] = resp[r]
         return J
 
+    def jacobian_sparse(self, qf, Qprev, dt):
+        """Same exact Jacobian as jacobian_dense, assembled as a sparse (CSC) matrix."""
+        import scipy.sparse as sp
+        Ne, m = self.Ne, self.m_loc
+        rows, cols, vals = [], [], []
+        ar = np.arange(m)
+        for c, loc, resp in self._colored_responses(qf, Qprev, dt):
+            for e in range(c, Ne, self.ncol):
+                for de in (-1, 0, 1):
+                    r = (e + de) % Ne
+                    rows.append(r * m + ar)
+                    cols.append(np.full(m, e * m + loc))
+                    vals.append(resp[r])
+        return sp.csc_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))), shape=(self.ndof,) * 2)
+
     def jacobian_blocks(self, qf, Qprev, dt):
         Ne, m = self.Ne, self.m_loc
         B = np.zeros((Ne, m, m))
@@ -315,7 +330,7 @@ class SolveStats:
 class SlabSolver:
     """Newton solver for the slab residual.
 
-    linear: 'dense' (LU of exact J) or 'gmres'; precond: None or 'bj' (element-block Jacobi).
+    linear: 'dense' (LU of exact J), 'sparse' (sparse LU of the same J) or 'gmres'; precond: None or 'bj' (element-block Jacobi).
     """
 
     def __init__(self, dg: SpaceTimeDG, linear="dense", precond=None, newton_tol=1e-12,
@@ -335,6 +350,8 @@ class SlabSolver:
                     self._lu_cache[key] = lu_factor(dg.jacobian_dense(qf, Qprev, dt))
                 return lu_solve(self._lu_cache[key], rhs), 0
             return np.linalg.solve(dg.jacobian_dense(qf, Qprev, dt), rhs), 0
+        if self.linear == "sparse":  # same J, sparse direct LU (used for large convergence studies)
+            return spla.splu(dg.jacobian_sparse(qf, Qprev, dt)).solve(rhs), 0
         op = spla.LinearOperator((dg.ndof,) * 2, matvec=lambda v: dg.jvp(qf, Qprev, dt, v), dtype=float)
         M = None
         if self.precond == "bj":
