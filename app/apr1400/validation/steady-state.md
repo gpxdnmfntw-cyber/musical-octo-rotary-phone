@@ -279,14 +279,14 @@ A failure of a class P quantity is recorded with its value in the gate report. I
 
 ## 5. Assumptions for unpublished data (decision D23)
 
-An assumption is a value that the DCD does not publish and that is not calibrated. The decisions behind this list, with the evidence and the rejected alternatives, are in ADR 0023.
+An assumption is a value that the DCD does not publish and that is not calibrated. The decisions behind this list, with the evidence and the rejected alternatives, are in ADR 0023. U4 was amended and U30 to U33 were added by D31, D32 and D36 (ADRs 0031, 0032, 0036); the numbers U12 to U29 are left free for a parallel batch of decisions.
 
 | ID | Assumption | Value | Range for the sensitivity test |
 |---|---|---|---|
 | U1 | Layout; surge nozzle position; pressure boundary at M1 | Pipes in a vertical plane with tabulated lengths and elevations; nozzle at mid-length of the Loop 2 hot leg; pressurizer pressure applied at the liquid level 14.14 m above a stagnant column of saturated liquid | Nozzle at either end of the hot leg |
 | U2 | Wall roughness | Steam generator tubes and fuel rods smooth; reactor coolant pipes 0.05 mm (assumed, no source read) | 0 to 0.1 mm |
 | U3 | Pipe bends | ζ = A₁B₁ plus bend friction, Idel'chik Diagram 6-2 (ADAMS ML12209A041), B₁ = 0.171 at R/D = 1.5; hot leg one 35° elbow; suction leg two 90°, one 50° and one 44°10′ elbow; discharge leg none | One 44°10′ elbow moved to the discharge leg; ζ ± 50 % |
-| U4 | Pump curve shape | Generic public homologous set with the source specific speed closest to 5,020 (rpm, gpm, ft), through the rated point D1–D3; named in the gate report | A second public set, if one is available |
+| U4 | Pump curve shape (amended by D31, ADR 0031) | Homologous tables of Veloso and de Mattos, INAC 2015 (generic PWR pump; origin and specific speed not stated by the source; not APR1400 data), through the rated point D1–D3; read from a user-supplied file that is not in the repository, with its SHA-256 in the gate report | Head ratio at the operating flow from 1 (flat characteristic) to 1 + 2(h − 1), h the value of the set (1.074: 1.000 to 1.148); torque ratio moved by the same factor |
 | U5 | Pump rated efficiency (hydraulic power over shaft power) | 0.825, from the rated hydraulic power 6.15 MW and the rated brake horsepower D4 | 0.75 to 0.90 |
 | U6 | Bypass channel | Lower plenum to upper plenum, unheated, flow area 3 % of the core flow area | Area × 0.5 and × 2 |
 | U7 | Volumes the DCD does not itemize | Vessel: 65.3 m³ assigned to the elevation gaps of Ch4 Table 4.4-8 (−6.28 to −5.36 m, −1.55 to −0.83 m, 0.58 to 3.87 m) in proportion to their height. Steam generator: 1.39 m³ added to the plenums. Surge line area 0.0520 m² | Not varied; no steady-state quantity depends on it |
@@ -294,6 +294,10 @@ An assumption is a value that the DCD does not publish and that is not calibrate
 | U9 | Axial power shape | q′(z)/q̄′ = 1.26 cos(2.3003 (z/L − ½)), L = 3.81 m; 2.5 % of the power deposited in the core coolant with the same shape, none in the bypass | Uniform shape |
 | U10 | Equivalent U-tube | Flow path 20.7 m, apex 11.54 m: two legs of 7.98 m and a semicircle of radius 1.507 m; heated length 19.391 m | Not varied |
 | U11 | DCD inconsistencies | Core flow area 5.825 m²; steam nozzle inside diameter 0.72662 m; secondary inventory 98,895 kg | Not varied |
+| U30 | Steam generator tube wall conductivity (D32, ADR 0032) | Alloy 690 series of `stdg::heat`, linear fit to the manufacturer datasheet SMC-079 (17.3 W/(m K) at 300 °C) | ± 5 % |
+| U31 | Single-phase convection correlation (D32, ADR 0032) | Dittus–Boelter, exponent 0.4 on the fuel rods and 0.3 on the tube side of the steam generator; laminar value 48/11 and transition bounds 2300 and 10⁴ | Gnielinski |
+| U32 | Fuel rod gap conductance (D32, ADR 0032) | Constant; the DCD value if Chapter 4 publishes one, otherwise an assumed value named in the gate report | × 0.5 and × 2; affects reported fuel temperatures only |
+| U33 | Two-phase wall friction multiplier Φ in the steam generator bundle, M2 (D36, ADR 0036) | 1 | 1 to 2 |
 
 Sensitivity rule. The gate report shows, for each assumption with a range, the change of every class P quantity when the assumption is moved across its range. A class P quantity that moves by more than half its tolerance depends on the assumption and not on the model; it is moved to class R by a recorded decision before the gate is evaluated. An assumption is not changed after a gate result is known, except by a recorded decision.
 
