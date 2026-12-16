@@ -92,6 +92,8 @@ def main():
         check(f"{problem} block-Jacobi does not increase GMRES iterations", 0 < bi <= gi, f"{gi:.1f} -> {bi:.1f}")
         check(f"{problem} no Newton/GMRES failures", rd["stats"].failures == rg["stats"].failures == rb["stats"].failures == 0
               and min(rg["stats"].gmres_its + rb["stats"].gmres_its) > 0)
+    rd, rs = S.run("burgers", 3, 16, 2.0), S.run("burgers", 3, 16, 2.0, linear="sparse")
+    check("sparse LU of J equals dense LU of J", np.abs(rd["trace"] - rs["trace"]).max() < 1e-12)
     r = S.run("advection", 3, 16, 2.0)
     check("linear problem: one Newton step per slab", max(r["stats"].newton_its) == 1)
     print(f"\n{len(FAILS)} failure(s)")

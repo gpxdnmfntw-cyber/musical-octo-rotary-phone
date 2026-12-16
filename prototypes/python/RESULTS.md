@@ -34,11 +34,10 @@ DCT round trip, spectral derivative, complex-step Jacobian vs finite differences
 * Jacobian: exact, by complex-step differentiation of the residual (|.| and max in Rusanov are written analytically for
   complex arguments), assembled by graph colouring (an element influences only itself and its two neighbours; `ncol`
   = smallest divisor of Ne that is >= 3), `(N+1)^2 * ncol` batched residual evaluations.
-* Newton: initial guess = previous end trace extended constant in tau; backtracking line search (never active
-  in the runs reported here); stop when RMS residual < 1e-12.
+* Newton: initial guess = previous end trace extended constant in tau; backtracking line search (not instrumented, so I cannot say how often it triggered); stop when RMS residual < 1e-12.
 * Linear solvers for the Newton step: `dense` (LU of the exact Jacobian; small cases), `sparse` (sparse LU of the *same* matrix;
   used for the large convergence runs because dense LU of 1600+ unknowns was too slow on the shared machine; agreement
-  with `dense` to 3e-16 is checked in `selfcheck.py`), and `gmres` (scipy, matrix-free exact J v by complex step,
+  with `dense` to round-off is checked in `selfcheck.py`), and `gmres` (scipy, matrix-free exact J v by complex step,
   relative tolerance 1e-10 on the (left-)preconditioned residual, restart 60) optionally with the element-block-Jacobi preconditioner
   (inverse of the (N+1)^2 x (N+1)^2 diagonal element blocks of J, recomputed every Newton step).
 * Problems: advection a=1, u0 = sin(2 pi x) + 0.3 cos(4 pi x), T=1, amax=1;
@@ -89,7 +88,7 @@ tabulated errors are still pre-asymptotic for N >= 3 and hit round-off at ~1e-14
 
 Columns give `Ne: error (observed order from the previous mesh)`; last column = number of slabs on the finest mesh.
 All 216 runs converged (0 Newton failures, at most 5 Newton steps per slab; Newton steps per slab: advection 1,
-Burgers 3 at CFL 0.5 and 4 at CFL 2 and 10).
+Burgers 2-3 at CFL 0.5 and 3-4 at CFL 2 and 10).
 
 **advection, CFL 0.5, CGL collocation**
 
@@ -241,7 +240,7 @@ or ~N+2 (N=2: 4.1, N=4: 5.97), exactly as in the ODE; padded nonlinearity gives 
 
 Counts are linear-solver iterations per Newton step (mean / max over all Newton steps in the run), tolerance 1e-10 relative, restart 60 (so counts can exceed the
 dimension, which is 64 .. 784 here; a count is the total over restart cycles); no solve hit the iteration cap. The last column is the max abs difference of the final trace from the
-dense-LU solution (so inexact solves do not change the answer beyond 1e-11).
+dense-LU solution (so inexact solves do not change the answer beyond 1.2e-11).
 
 | problem | N | Ne | CFL | slabs | Newton its/slab | GMRES its/Newton step (mean / max), no precond | with block-Jacobi | max abs diff vs dense (none / BJ) |
 |---|---|---|---|---|---|---|---|---|
@@ -297,12 +296,12 @@ dense-LU solution (so inexact solves do not change the answer beyond 1e-11).
 Observations:
 
 * Without preconditioning the count grows roughly linearly in the CFL and in N (advection N=6: 104 / 330 / 1653 at CFL 0.5 / 2 / 10) and for Burgers at CFL 10 it
-  grows with Ne (136, 472 -> 538, 576 for N=3, Ne = 8, 16, 32, 64): information has to travel through ~CFL elements per slab, one element per Krylov
+  grows with Ne (136, 268, 538, 576 for N=3, Ne = 8, 16, 32, 64): information has to travel through ~CFL elements per slab, one element per Krylov
   iteration.
-* The element-block-Jacobi preconditioner removes the dependence on N and cuts the counts by 10-100x: 8.5-13 iterations for CFL 0.5-2 independent of N and of the mesh (advection,
-  Burgers); at CFL 10 it needs 13-38 (advection N=3: 17, 27, 33, 37 for Ne = 8, 16, 32, 64; it still grows with the number of elements a signal crosses in one slab).
+* The element-block-Jacobi preconditioner removes the dependence on N and cuts the counts by 2x (N=1, CFL 0.5) to 50x (advection N=6, CFL 10: 1653 -> 31): 8.5-16 iterations for CFL 0.5-2 independent of N and of the mesh (advection,
+  Burgers); at CFL 10 it needs 10-38 (advection N=3: 17, 27, 33, 37 for Ne = 8, 16, 32, 64; it still grows with the number of elements a signal crosses in one slab).
   This is consistent with the growth with CFL reported in T1 Rem. 5.3; the preconditioner is a baseline, a block-tridiagonal line solve (lead decision in #6) is the cure for CFL >> 1.
-* Newton: 1 step for linear advection (J constant, one sparse/dense factorisation per dt), 3 (CFL 0.5), 4 (CFL 2, 10) for Burgers, independent of N, with quadratic final convergence (not tabulated).
+* Newton: 1 step for linear advection (J constant, one sparse/dense factorisation per dt), 3 (CFL 0.5), 4 (CFL 2, 10) for Burgers, independent of N (means below 3 mean that some slabs needed only 2).
 
 ## 6. Findings relevant to T1 and L0-D
 
@@ -323,6 +322,6 @@ Observations:
 * Use nodal CGL storage with node 0 = +1 (as here) or document the opposite ordering; faces are `k=0` and `k=N`, time traces `j=N` (tau=-1) and `j=0` (tau=+1).
 * Provide the exact (complex-step or hand-coded) Jacobian with 3-colouring of elements for the dense/sparse path and element-block extraction; implement the
   quadrature-free exact-product + Pi_N path for polynomial flux (needed for 2N+1) with M >= (3N+1)/2 Gauss points.
-* Newton with constant-in-time initial guess converged in <= 5 steps without globalisation on smooth data; keep the line search for later shocks.
+* Newton with constant-in-time initial guess converged in <= 5 steps (with the backtracking safeguard) on smooth data; shock formation within a slab was not tested here (T1 reports plain-Newton divergence there).
 * Block-Jacobi is cheap and removes the N-dependence, but plan for a line (block-tridiagonal) solve for CFL > ~2.
 * GMRES counts above are for restart 60; a small `maxl` (as in KINSOL SPGMR) will stagnate earlier for unpreconditioned runs.
