@@ -5,15 +5,16 @@ Needed by: L1 (n = 1 limit, area term), L3 (n = 2), L4 (n ≥ 3). Spec: issue #7
 
 **Summary of results.**
 
-1. The wall-pressure term $\alpha_kp_k\partial_sA$ is the *unique* entropy-neutral distribution of the wall force among phases (Prop. 1.2).
+1. Within the family $\alpha^w_kp_k\partial_sA$ of wall forces without wall work, $\alpha_kp_k\partial_sA$ is the *unique* entropy-neutral distribution of the wall force among phases (Prop. 1.2).
 2. The saturation constraint forces a *single* interface velocity $u_I$ for all $n$ phases (Prop. 1.3).
-3. Given $u_I=\sum_k\beta_ku_k$, the interfacial pressures are *uniquely* determined by entropy neutrality and momentum conservation (Prop. 2.3). The recommended closure **C1** is $u_I=u_1$ (liquid), with each gas phase feeling its own pressure, $M_k=p_k\partial_s\alpha_k$ for $k\ge2$ (§2.6).
-4. With non-condensables (NCG) as separate BN phases, the relaxed gas–gas limit is a liquid / Amagat-gas-mixture BN model (Prop. 3.2). The entropy must include the ideal **mixing entropy** of the gas phases. Without it, condensation equilibrates at $T_{\rm sat}$ of the *total* pressure instead of the steam partial pressure (Prop. 3.3). **`PLAN.md` D5 must be amended for this.**
-5. Relaxation is entropy-consistent for every elementary process when its rate is proportional to its own affinity. With $\alpha$-scaled rates, positivity holds and trace phases are slaved (Props. 4.3–4.5). Rate closures that vanish more slowly than $O(\alpha_k)$ can annihilate a phase in finite time.
-6. Eigenvalues are $\lbrace 0,u_I^{(n-1)},u_k,u_k\pm c_k\rbrace$. Hyperbolicity is lost only at resonance $u_I=u_k\pm c_k$ or $u_k\pm c_k=0$. The $u_I$-field is linearly degenerate (LD) for every centre-of-mass-type $u_I$, independently of the interfacial pressures. Explicit Riemann invariants are given for C1 (Props. 5.2–5.5).
-7. In conservative variables the Jacobian and its eigenvector matrix stay bounded as $\alpha_k\to0$. Primitive-variable eigenvectors blow up like $1/\alpha_k$ (Prop. 7.1).
-8. Low-Mach structure: an exact identity gives the mixture-volume-flux divergence constraint (Prop. 8.1). §8.3 lists the solver requirements that follow.
-9. §9 is the implementation reference. §9.9 analyses the primitive linear path for the fluctuations: with C1 it gives exact, EOS-free (polynomial) integrals and exactly preserves rest states and contacts without slip. §9.10 lists the corrections to `PLAN.md` §2.
+3. Within the class of Remarks 2.5–2.6 (velocity-independent $\tilde\Pi$ and $\beta$, no extra interfacial work $W_k=0$), the interfacial pressures are *uniquely* determined by $u_I=\sum_k\beta_ku_k$, entropy neutrality and momentum conservation (Prop. 2.3). The only closures in this class that need no EOS evaluation are the fixed-carrier closures $u_I=u_c$ (Prop. 2.7). The baseline **C1** is $u_I=u_1$ (liquid), with each gas phase feeling its own pressure (§2.6).
+4. **Trace liquid, $n\ge3$ (§2.7).** Under C1 a trace liquid between two gases at different pressures is singular: the liquid acceleration is $\propto1/\alpha_1$, the frozen-gradient operator has an undamped mode of frequency $\omega_{\rm tl}\propto|\partial_s\alpha|\alpha_1^{-1/2}$, and zero-slip contacts have no admissible liquid state (Prop. 2.8). Every fixed carrier has the same defect in some APR1400-relevant regime. The adopted fix is the **trace-liquid lock** (Def. 2.9): gas–gas pressure and velocity relaxation at rate $\omega(\alpha_1)/\tau_\star\propto1/\alpha_1$ where the liquid is trace. It is a relaxation source: it produces entropy, keeps positivity, leaves the polynomial path integral of #29 untouched, and lets the gases keep their own temperatures and compositions. What D1 represents in dry regions is therefore gases with different $T$ and composition, **not** different pressures.
+5. With non-condensables (NCG) as separate BN phases, the relaxed gas–gas limit is a liquid / Amagat-gas-mixture BN model (Prop. 3.2), specified in §3.6 as the **verification reference** for L4. The entropy must include the ideal **mixing entropy** $S_{\rm mix}$ of the gas phases; without it, condensation equilibrates at $T_{\rm sat}$ of the *total* pressure instead of the steam partial pressure (Prop. 3.3). **`PLAN.md` D5 must be amended for this.**
+6. **Entropy statement.** The relaxation ODE is entropy-consistent for every elementary process when its rate is proportional to its own affinity (Props. 4.3–4.5). The *PDE system* with $S_{\rm mix}$ has an entropy inequality only (i) in the gas–gas velocity-equilibrium limit, or (ii) with the **Dalton forces** $F_j=T_jm_j\partial_s\sigma_j$ (Prop. 3.6). Without them the production is sign-indefinite (Prop. 3.4). With them, finite gas–gas drag is Maxwell–Stefan diffusion. C1 with Dalton forces is hyperbolic near gas–gas equilibrium and only conditionally hyperbolic far from it (Prop. 3.7). With $\alpha$-scaled rates, positivity holds and trace phases are slaved. Rate closures that vanish more slowly than $O(\alpha_k)$ can annihilate a phase in finite time.
+7. Eigenvalues are $\lbrace 0,u_I^{(n-1)},u_k,u_k\pm c_k\rbrace$. Hyperbolicity is lost only at resonance $u_I=u_k\pm c_k$ or $u_k\pm c_k=0$. The $u_I$-field is linearly degenerate (LD) for every centre-of-mass-type $u_I$, independently of the interfacial pressures. Explicit Riemann invariants are given for C1 (Props. 5.2–5.5).
+8. In conservative variables the Jacobian and its eigenvector matrix stay bounded as $\alpha_k\to0$. Primitive-variable eigenvectors blow up like $1/\alpha_k$, including the liquid pressure of a trace liquid (Prop. 7.1).
+9. Low-Mach structure: an exact identity gives the mixture-volume-flux divergence constraint (Prop. 8.1). §8.3 lists the solver requirements that follow.
+10. §9 is the implementation reference. §9.9: with C1 the primitive linear path gives exact, EOS-free (polynomial) face integrals. With a dissipation $\tfrac12\partial_wq(\bar w)\Phi(\mathsf J(\bar w))\Delta w$, $\Phi(0)=0$, a first-order scheme preserves rest states (any EOS), $\alpha$-contacts (any EOS) and zero-slip contacts exactly; density contacts are exact only for cone EOS (stiffened gas, NASG), with an unavoidable error $\propto\nu(1-\nu)(\partial^2(\rho e)/\partial\rho^2)_p(\Delta\rho)^2$ otherwise (Prop. 9.5). §9.10 lists the corrections to `PLAN.md` §2.
 
 ---
 
@@ -156,7 +157,7 @@ $$\tilde\Pi_{kl}=p_k(\delta_{kl}-\delta_{k1})-\theta_k(p_l-p_1)\quad(k\in\mathca
 - **C1** ($\beta=e_1$): $u_I=u_1$; $M_k=p_k\partial_s\alpha_k$ for $k\in\mathcal G$; $M_1=-\sum_{k\in\mathcal G}p_k\partial_s\alpha_k$. Thus $\tilde\Pi_{kl}=p_k\delta_{kl}$ for $k\in\mathcal G$ and $\tilde\Pi_{1l}=-p_l$.
 - **C2** ($\beta_k=m_k/\rho$, $\rho=\sum m$): $u_I$ is the mixture centre-of-mass velocity and $\theta_k=m_kT_k/\sum_lm_lT_l$.
 - **Cg** ($\beta_k=m_k/\sum_{\mathcal G}m$ on $\mathcal G$, $\beta_1=0$): $u_I$ is the centre-of-mass velocity of the gases.
-- For $n=2$, C2 gives $M_1=p_I\partial_s\alpha_1$ with $p_I=(m_2T_2\,p_1+m_1T_1\,p_2)/(m_1T_1+m_2T_2)$. This is the entropy-consistent two-phase pair of [CGHS02], [GHS04]. C1 gives $(u_I,p_I)=(u_{\rm liq},p_{\rm gas})$, the analogue of the original choice $(u_s,p_g)$ of [BN86].
+- For $n=2$, C2 gives $M_1=p_I\partial_s\alpha_1$ with $p_I=(m_2T_2\,p_1+m_1T_1\,p_2)/(m_1T_1+m_2T_2)$. This is the entropy-neutral two-phase pair of [CGHS02], [GHS04]. C1 gives $(u_I,p_I)=(u_{\rm liq},p_{\rm gas})$, the analogue of the original choice $(u_s,p_g)$ of [BN86].
 
 **Remark 2.5 (interfacial work; `PLAN.md`'s $V_{kl}$).** In Definition 1.5 the interfacial work in phase $k$ is $u_IM_k$. A general Galilean-invariant energy term $u_IM_k+W_k$ with $\sum_kW_k=0$ (PLAN's $P_{kl}V_{kl}$ with $V_{kl}\ne u_I$) changes $(\star)$ to $\sum_k[W_k+(u_k-u_I)F_k]/T_k=0$. That admits further solutions, e.g. $W_k\propto\partial_s\alpha$ weighted by $1/T_k$ differences. But they represent an energy transfer proportional to a gradient, with no dissipative structure. They modify the energy rows of $J$ and hence the eigenstructure, and we know of no physical basis for them. We therefore fix $W_k=0$, i.e. **$V_{kl}\equiv u_I$** (§9.10, item P2).
 
@@ -165,10 +166,11 @@ $$\tilde\Pi_{kl}=p_k(\delta_{kl}-\delta_{k1})-\theta_k(p_l-p_1)\quad(k\in\mathca
 ### 2.4 Literature
 
 - [BN86]: two-phase granular DDT model, $u_I=u_{\rm solid}$, $p_I=p_{\rm gas}$. [EB92] analysed hyperbolicity. [BMSKS99] critically examined the modelling issues, and [K01] derived the reduced (pressure- and velocity-equilibrium) equations.
-- [SA99] introduced the model into compressible multifluid CFD with $u_I=\sum m_ku_k/\sum m_k$ and $p_I=\sum\alpha_kp_k$ [closure attribution to verify]. This pair is *not* entropy-neutral by Prop. 2.3; it is the negative control `BAD_SA` in `t2_entropy.py`.
+- [R11] F. Rieper, A low-Mach number fix for Roe's approximate Riemann solver, *J. Comput. Phys.* 230 (2011) 5263–5287. doi:10.1016/j.jcp.2011.03.025
+- [SA99] introduced the model into compressible multifluid CFD with $u_I=\sum m_ku_k/\sum m_k$ and $p_I=\sum\alpha_kp_k$ [closure attribution to verify]. This pair is *not* entropy-neutral by Prop. 2.3; it is the negative control `BAD_SA` in `t2_entropy.py`. doi:10.1006/jcph.1999.6187
 - [CGHS02], [GHS04]: for two phases, the $u_I$-field is LD for $u_I=\beta u_1+(1-\beta)u_2$ with $\beta=\chi m_1/(\chi m_1+(1-\chi)m_2)$, $\chi\in\lbrace0,\tfrac12,1\rbrace$, and they give the matching entropy-consistent $p_I$. Prop. 2.3 is the $n$-phase generalisation; Prop. 5.4 generalises the LD statement.
 - [AW04], [SWK06], [DP07]: exact Riemann solutions of the two-phase model; [TT10]: HLLC-type solver; [ACR12]: Godunov-type method for the seven-equation model.
-- [H07]: three-phase extension with a single interfacial velocity equal to one phase's velocity, and interfacial pressures built from the other phases' pressures. As far as we can reconstruct it, this agrees with C1 for $n=3$ [to verify exact correspondence]. [H16] treats a class of $n$-phase models [to verify]. [BH19]: relaxation and simulation of a barotropic three-phase model [to verify].
+- [H07]: three-phase extension with a single interfacial velocity equal to one phase's velocity, and interfacial pressures built from the other phases' pressures. As far as we can reconstruct it, this agrees with C1 for $n=3$ [to verify exact correspondence]. [H16] treats a class of *barotropic* multiphase models. [BH19]: relaxation and simulation of a barotropic three-phase model. [HM19] proposes a three-phase flow model with two miscible phases, i.e. the question of §3; its closures have not been compared with §3 here.
 - [MHR16]: sufficient conditions on interfacial pressures, interfacial velocity and relaxation terms for non-negative entropy production, Galilean invariance and symmetry in multi-component non-equilibrium models [details of their final closure to verify]. Prop. 2.3 is consistent with, but derived independently of, that work.
 - Relaxation hierarchies and subcharacteristic conditions: [FL11], [Lund12], [CLL94].
 
@@ -180,17 +182,86 @@ $$\tilde\Pi_{kl}=p_k(\delta_{kl}-\delta_{k1})-\theta_k(p_l-p_1)\quad(k\in\mathca
 
 ### 2.6 Recommendation
 
-**Adopt C1 ($u_I=u_1$, liquid) as the baseline for L3/L4 and keep C2 as the benchmark alternative.** This fills in the PLAN §4 open item "N-phase closures". Reasons:
+**Adopt C1 ($u_I=u_1$, liquid) as the baseline for L3, and for L4 together with the trace-liquid lock of §2.7. Keep C2 as the accuracy benchmark and as the fallback candidate for liquid-poor regions.** This fills in the PLAN §4 open item "N-phase closures". Reasons:
 1. Entropy-neutral and unique given $u_I=u_1$ (Prop. 2.3). $\tilde\Pi$ contains no temperatures, so the Jacobian of $B$ needs only pressure derivatives. C2's $\theta_k$ couples $B$ to $T_k$ and its derivatives.
-   C1 is the only kind of entropy-neutral closure whose $P_{kl}$ ($=\tilde\Pi$) and $V_{kl}$ ($=u_I$) are polynomial, indeed at most bilinear, in the primitive variables. With the primitive linear DLM path this makes the fluctuation integral exact and EOS-free (Prop. 9.2). The entropy requirement makes every alternative with $u_I$ not a single-phase velocity non-polynomial.
+   With the liquid as carrier, C1 is the only entropy-neutral closure whose $P_{kl}$ ($=\tilde\Pi$) and $V_{kl}$ ($=u_I$) are polynomial, indeed at most bilinear, in the primitive variables; $u_I=u_c$ for any other single phase $c$ is equally polynomial (Prop. 2.7). With the primitive linear DLM path this makes the face integral exact and EOS-free (Prop. 9.2). The entropy requirement makes every alternative with $u_I$ not a single-phase velocity non-polynomial.
 2. The $u_I$-field is LD with explicit Riemann invariants (Prop. 5.5), which supports Riemann-invariant-consistent fluctuations and exact/approximate Riemann solvers.
 3. Resonance $u_I=u_k\pm c_k$ is possible only for gas phases ($|u_k-u_1|=c_k$), never with the liquid acoustics (Prop. 5.3).
 4. Physically, the liquid is the least compressible and, in most of the RCS, the continuous phase. Original BN rationale: the interface moves with the less compressible phase.
 5. The relaxed gas–gas limit is the classical two-phase BN model (Prop. 3.2).
 
-*Drawback.* When the liquid vanishes, $u_I$ is the velocity of a trace phase. This is harmless only if the trace liquid is slaved to the gas by $\alpha$-scaled velocity and pressure relaxation (Prop. 4.5, Remark 7.3). C2 has no such asymmetry, but carries $T$-dependent weights and resonance with every phase.
+*Drawback.* When the liquid vanishes, $u_I$ is the velocity of a trace phase. For $n=2$ this is harmless if the trace liquid is slaved to the gas by $\alpha$-scaled velocity and pressure relaxation (Prop. 4.5, Remark 7.3). **For $n\ge3$ it is not**: a trace liquid between two gases at different pressures is singular (Prop. 2.8). C1 is therefore adopted for $n\ge3$ only together with the trace-liquid lock of §2.7 (Def. 2.9), which is part of the model. C2 has no such asymmetry, but it is not polynomial, carries $T$-dependent weights and is resonant with every phase; it is the fallback candidate for liquid-poor regions and the accuracy benchmark, not the baseline (§2.7, option (iii)).
 
 **Which phase is $u_I$:** the liquid, independently of the number of gas phases (Prop. 1.3).
+
+### 2.7 Trace liquid with $n\ge3$: the singularity and the lock
+
+**Proposition 2.7 (proved here; EOS-free closures are fixed-carrier).** In the class of Prop. 2.3, suppose $\beta$ and $\theta$ are functions of the primitive state $w$ alone, so that $B$ needs no EOS evaluation, and that the closure is entropy-neutral for every EOS. Then $\beta=e_c$ for a single phase $c$: $u_I=u_c$, $\theta=e_c$ and $\tilde\Pi_{kl}=p_k(\delta_{kl}-\delta_{k1})-\delta_{kc}(p_l-p_1)$. A state-dependent choice of $c$ is necessarily discontinuous.
+
+*Proof.* At fixed $w$ the temperatures $T_1,\dots,T_n>0$ can be changed independently by changing the EOS. So $\theta_k\sum_m\beta_mT_m=\beta_kT_k$ must hold identically in $T$, i.e. $\theta_k\beta_m=\delta_{km}\beta_k$ for all $k,m$. If $\beta_m\ne0$ this gives $\theta_k=\delta_{km}$ for every $k$, which is impossible for two different $m$. With $\sum\beta=1$, $\beta=e_c$. A continuous map into the finite set $\lbrace e_1,\dots,e_n\rbrace$ is constant on connected sets. ∎
+*Checked:* `t2_traceliquid.py` §4 (symbolic, $n=3$: the only solutions are $e_1,e_2,e_3$).
+
+So C1 is the only polynomial choice *with the liquid as carrier*; $u_I=u_c$ for any single phase $c$ is equally polynomial. For stiffened gas $m_kT_k$ is polynomial in $w$ and C2 is rational; for IF97 it is not rational.
+
+**Proposition 2.8 (proved here, with numerical confirmation; trace-carrier singularity).** Take the fixed-carrier closure with carrier $c$. Then the non-carrier phases have $F_k=0$, $m_kD_ku_k=-\alpha_k\partial_sp_k$, and the carrier has
+$$m_cD_cu_c=-\alpha_c\partial_sp_c-F_c,\qquad F_c=\sum_{l\ne c}(p_l-p_c)\,\partial_s\alpha_l .$$
+(a) *Forces.* For any $\bar p$, $F_c=-(\bar p-p_c)\partial_s\alpha_c+\sum_{l\ne c}(p_l-\bar p)\partial_s\alpha_l$. For $n=2$ the sum vanishes, and $F_c/(\alpha_c\rho_c)=-(p_l-p_c)\partial_s\ln\alpha_c/\rho_c$ stays bounded once the trace carrier is pressure-slaved. For $n\ge3$, if $c$ is trace and two non-carriers $l,l'$ with $\partial_s\alpha_l\ne0$ have $p_l\ne p_{l'}$, then $F_c=O(1)$ and the carrier acceleration is $\propto1/\alpha_c$. Relaxation of $p_c$ cannot remove this: one pressure cannot be slaved to two.
+(b) *Trace-liquid mode.* Under C1 at a composition front with a trace liquid ($\partial_s\alpha_2=-\partial_s\alpha_3=g$, zero slip, equal pressures), the zero-order (frozen-gradient) part of the linearised system couples $\delta u_1$ and $\delta(p_2-p_3)$:
+$$\tfrac{d}{dt}\delta u_1=-\frac{g}{\alpha_1\rho_1}\,\delta(p_2-p_3),\qquad \tfrac{d}{dt}\delta(p_2-p_3)=g\Big(\frac{\rho_2c_2^2}{\alpha_2}+\frac{\rho_3c_3^2}{\alpha_3}\Big)\delta u_1 .$$
+This is an undamped oscillation of frequency
+$$\omega_{\rm tl}=|g|\Big(\frac{1}{\alpha_1\rho_1}\sum_{k\in\mathcal G}\frac{\rho_kc_k^2}{\alpha_k}\Big)^{1/2}\propto\alpha_1^{-1/2},$$
+which is not bounded by any acoustic CFL condition. $\alpha$-scaled relaxation (Prop. 4.5) damps at rates bounded in $\alpha_1$ and cannot remove it.
+(c) *Contacts.* Across a zero-slip $u_I$-contact, $\alpha_1\Delta p_1=-\sum_{\mathcal G}(p_k-p_1)\Delta\alpha_k$ (Prop. 5.5(b)). With $\Delta\alpha_1=0$ and $p_2\ne p_3$ this is $\Delta p_1=-(p_2-p_3)\Delta\alpha_2/\alpha_1$; one orientation has $p_1+p_{\infty,1}<0$, so no admissible contact exists unless $|p_2-p_3|\lesssim\alpha_1(p_1+p_{\infty,1})/|\Delta\alpha_2|$ (about 10 Pa at $\alpha_1=10^{-8}$).
+
+*Proof.* (a) Lemma 5.1 with $\tilde\Pi$ of Prop. 2.7 and $\sum_l\partial_s\alpha_l=0$. (b) Linearise Lemma 5.1 about the front with $\partial_sW$ frozen: the $u_1$-row contributes $-F_1/(\alpha_1\rho_1)$ with $F_1=(p_2-p_3)g$, and the gas pressure rows contribute $-\rho_kc_k^2d_k\partial_s\alpha_k/\alpha_k$ with $d_k=-\delta u_1$. (c) Prop. 5.5(b) with $\Delta u=0$ and the gas pressures invariant. ∎
+
+*Checked* (`t2_traceliquid.py`; $n=3$, stiffened gas):
+- §1 reproduces the review probe ($p_2-p_3=10^5$ Pa, $g=1$/m): C1 liquid acceleration $-1.43\times10^{4},\dots,-1.43\times10^{10}$ m/s² for $\alpha_1=10^{-2},\dots,10^{-8}$ (slope $-1$), gases unaccelerated. C2: $-3.0\times10^3$ (liquid) and $-2.0\times10^3$ m/s² (gases), independent of $\alpha_1$.
+- §5: for each fixed carrier $c\in\lbrace1,2,3\rbrace$ the forces are singular exactly when $c$ is trace. The three regimes are all relevant to APR1400 transients: dry steam + N₂ (carrier liquid), SIT water + N₂ without steam (carrier steam), water + steam without N₂ (carrier N₂). C2 is bounded in all three.
+- §8: $\omega_{\rm tl}$ matches the formula to $1\%$ and scales as $\alpha_1^{-1/2}$ ($5.3\times10^5$ s⁻¹ at $\alpha_1=10^{-6}$, $g=1/0.15$ m⁻¹, 1 MPa).
+- §3: the contact of (c) with $\Delta\alpha_2=0.8$ at $\alpha_1=10^{-8}$ has $\Delta p_1=\mp8\times10^{12}$ Pa, inadmissible.
+- §10: an N₂ slug front at $\alpha_1=10^{-6}$ with a 1 Pa gas–gas imbalance destroys the trace liquid of an explicit first-order scheme within 10 steps ($\Delta t\,\omega_{\rm tl}\approx6$).
+
+**Options.**
+
+| Option | Removes (a) | Removes (b) | Removes (c) | Entropy | Polynomial path (#29) | Smooth for Newton |
+|---|---|---|---|---|---|---|
+| (i) gas–gas $p,u$ equilibrium where $\alpha_1$ is trace (lock, Def. 2.9) | yes | yes | yes | production $\ge0$ | unchanged (source term) | yes |
+| (ii) non-$\alpha_1$-scaled liquid drag $K^U_{1l}=\kappa\alpha_l$ | bounds slip only | yes if $\kappa$ large | **no** | production $\ge0$ | unchanged | yes, stiff $\propto1/\alpha_1$ |
+| (iii) C2 where the liquid is poor (switch or blend) | yes | yes | yes | neutral | **no** | switch: no; blend: yes |
+| (iv) EOS-free entropy-neutral closure regular as $\alpha_1\to0$ | — | — | — | — | — | does not exist (Props. 2.7, 2.8) |
+
+Notes on the table:
+- (ii) The contact relation (c) belongs to the homogeneous system, so no source term can repair it unless it removes the gas–gas imbalance itself. The steady slip becomes $F_1/(\kappa\alpha_g)$, bounded, but the per-mass drag rate $\kappa\alpha_g/(\alpha_1\rho_1)$ is stiff. If the drag dissipation is assigned to the gas ($V_{1l}=u_1$), the trace-liquid energy stays bounded. Useful as a complement, not sufficient.
+- (iii) Cost against #29, measured in `t2_traceliquid.py` §7: the C2 face integral needs 7 Gauss–Legendre points for $10^{-12}$ on a bulk face and 15 on a liquid-poor face ($\alpha_1:10^{-6}\to0.3$), each with $n$ EOS temperatures (an inner Newton solve per point for IF97 surrogates). C1 is exact with 2 points and no EOS call. A switch C1↔C2 is discontinuous. A smooth blend $\beta=(1-\chi)e_1+\chi\,m/\sum m$ is not of centre-of-mass type: its $u_I$-field is **not** linearly degenerate (§6), so nonconservative products act inside genuinely nonlinear waves, the worst case of [CLMP08], and the Riemann invariants of Prop. 5.5 are lost.
+- (iv) Outside the class of Prop. 2.3 there are regular closures, e.g. $u_I=u_1$ with gas forces $\bar p_g\partial_s\alpha_k$, $\bar p_g=\sum_{\mathcal G}\alpha_kp_k/\alpha_g$. They are not entropy-neutral: the production $-\sum_{\mathcal G}d_k(p_k-\bar p_g)\partial_s\alpha_k/T_k$ has no sign. Rejected.
+
+**Recommendation: (i).** In a dry cross-section the gases touch each other directly. Their pressures equalise on the transverse acoustic time $D_h/c_g\sim10^{-3}$ s, and their velocities through gas–gas drag, which for molecularly mixed gases is the Maxwell–Stefan friction (§3.5) and is extremely strong. The lock enforces what the liquid no longer mediates. It costs only gas–gas pressure and velocity disequilibrium in dry regions; temperatures and compositions stay free.
+
+**Definition 2.9 (trace-liquid lock; part of the model for $n\ge3$).** For every gas pair $j\ne j'\in\mathcal G$, add to the rate coefficients of the $\mathsf P$ and $\mathsf U$ processes of Definition 4.1
+$$K^P_{jj'}\mathrel{+}=\frac{\alpha_j\alpha_{j'}\,\omega(\alpha_1)}{\tau_\star Z_{jj'}},\quad Z_{jj'}=\alpha_{j'}\rho_jc_j^2+\alpha_j\rho_{j'}c_{j'}^2,\qquad K^U_{jj'}\mathrel{+}=\frac{\omega(\alpha_1)\,m_jm_{j'}}{\tau_\star(m_j+m_{j'})},$$
+$$\omega(\alpha_1)=\frac{\alpha_\star}{\alpha_1}\,e^{-\alpha_1/\alpha_\star}.$$
+The interface values are the T-weighted $\pi_{jj'}$, $V_{jj'}$ of §4.1. There is no temperature lock and no gas–gas mass transfer. Parameters: $\alpha_\star$, the liquid fraction below which the liquid no longer separates the gases (default $10^{-2}$), and $\tau_\star$ (design rule (M4) below).
+
+**Proposition 2.10 (proved here, with numerical confirmation; properties of the lock).**
+1. *Rates.* Linearised about gas–gas equilibrium, $p_j-p_{j'}$ and $u_j-u_{j'}$ relax at the rate $\omega(\alpha_1)/\tau_\star$.
+2. *Entropy.* The added production is $K^P(p_j-p_{j'})^2\,2/(T_j+T_{j'})+K^U(u_j-u_{j'})^2\,2/(T_j+T_{j'})\ge0$ (Prop. 4.3). Conservation (Prop. 4.2) is unchanged.
+3. *Positivity.* Gas–gas processes do not change $\alpha_1$, and $|\dot\alpha_j|=K^P|p_j-p_{j'}|\le C\alpha_j$ with $C$ bounded by $\omega(\alpha_{\min})/\tau_\star$ times a bounded function of the intensive state. So Prop. 4.5(2) holds, with a stiff but finite constant.
+4. *Smoothness.* $\omega\in C^\infty(0,1]$, $\omega'=-\omega(1/\alpha_1+1/\alpha_\star)$. The lock is pointwise, so its Jacobian is node-block-diagonal and enters the preconditioner exactly (R5). In wet regions it is negligible ($\omega(1)=\alpha_\star e^{-1/\alpha_\star}\approx4\times10^{-46}$ for $\alpha_\star=10^{-2}$), so gas bubbles separated by liquid keep their own pressures.
+5. *Path.* It is a source term. $B$, the C1 face integral of Prop. 9.2 and the exactness statements of §9.9 are unchanged.
+6. *Trace-liquid mode.* With lock rate $\lambda=\omega/\tau_\star$ and liquid velocity-slaving rate $\mu$, the system of Prop. 2.8(b) becomes $\dot x=\begin{pmatrix}-\mu&-H\\ G&-\lambda\end{pmatrix}x$ with $GH=\omega_{\rm tl}^2$. Its trace is negative and its determinant $\lambda\mu+\omega_{\rm tl}^2$ positive, so it is damped. It is non-oscillatory once $(\lambda-\mu)^2\ge4\omega_{\rm tl}^2$, which holds as $\alpha_1\to0$ because $\lambda\propto\alpha_1^{-1}$ while $\omega_{\rm tl}\propto\alpha_1^{-1/2}$. The slow eigenvalue is $\approx-(\mu+\omega_{\rm tl}^2/\lambda)$, and $\omega_{\rm tl}^2/\lambda=g^2\tau_\star e^{\alpha_1/\alpha_\star}\sum_{\mathcal G}(\rho_kc_k^2/\alpha_k)/(\alpha_\star\rho_1)$ is bounded independently of $\alpha_1$. The largest remaining frequency occurs near $\alpha_1\sim\alpha_\star$ and is $O(\omega_{\rm tl}(\alpha_\star))$, **independent of $\alpha_{\min}$**.
+7. *Quasi-steady imbalance.* If the hyperbolic part generates gas–gas pressure differences at rate $S_p$ (e.g. $|\rho_jc_j^2-\rho_{j'}c_{j'}^2||\partial_su|$ plus slip terms), the locked imbalance is $|p_j-p_{j'}|\approx S_p\tau_\star\alpha_1e^{\alpha_1/\alpha_\star}/\alpha_\star=O(\alpha_1)$. The liquid force $F_1/(\alpha_1\rho_1)\approx S_p\tau_\star|\partial_s\alpha|/(\alpha_\star\rho_1)$ and the contact jump $|\Delta p_1|\approx S_p\tau_\star|\Delta\alpha|/\alpha_\star$ are then independent of $\alpha_1$, which removes (a) and (c).
+
+*Proof.* 1. For the $\mathsf P$ process, $\dot p_k=-(\xi_k/\alpha_k)\big(\rho_kc_k^2-\rho_k\Upsilon_k(p_k-\pi)\big)$, because $\dot\rho_k=-\rho_k\dot\alpha_k/\alpha_k$ and $\dot e_k=-\pi\dot\alpha_k/m_k$. So $\tfrac{d}{dt}(p_j-p_{j'})=-K^P(\rho_jc_j^2/\alpha_j+\rho_{j'}c_{j'}^2/\alpha_{j'})(p_j-p_{j'})+O(\Delta p^2)$, and $Z_{jj'}$ normalises the bracket. For $\mathsf U$, $\tfrac{d}{dt}(u_j-u_{j'})=-K^U(1/m_j+1/m_{j'})(u_j-u_{j'})$. 2.–5. As stated. 6. Elementary $2\times2$ algebra. 7. Balance $S_p=\lambda|p_j-p_{j'}|$ and Prop. 2.8. ∎
+
+*Checked* (`t2_traceliquid.py`):
+- §9: rates equal $\omega/\tau_\star$ to $10^{-4}$ at $\alpha_1=10^{-3},10^{-6}$. One implicit step reduces a $10^4$ Pa imbalance to 10 Pa, while steam and N₂ keep 500 K and 303 K.
+- §8 ($\alpha_\star=10^{-2}$, $\tau_\star=10^{-4}$ s): for $\alpha_1\le10^{-6}$ the mode is non-oscillatory and damped. Over $\alpha_1\in[3\times10^{-4},0.3]$ the largest frequency is $1.1\times10^4$ s⁻¹, against $\omega_{\rm tl}(\alpha_\star)=5.3\times10^3$ s⁻¹.
+- §10 (N₂ slug into steam at $\alpha_1=10^{-6}$, 1 Pa seed, 30 steps): admissible throughout, liquid slip $10^{-5}$ m/s, $|p_2-p_3|\le10^{-2}$ Pa, bulk temperatures 500/300 K preserved.
+
+**(M4) Lock design rule.** Choose $\alpha_\star\approx10^{-2}$, and
+$$\tau_\star\le\min\Big(\frac{D_h}{c_g},\ \frac{1}{\omega_{\rm tl}(\alpha_\star)}\Big),\qquad \omega_{\rm tl}(\alpha_\star)=g_{\max}\Big(\frac{1}{\alpha_\star\rho_1}\sum_{\mathcal G}\frac{\rho_kc_k^2}{\alpha_k}\Big)^{1/2},$$
+where $g_{\max}$ is the steepest composition gradient the discretisation can carry ($\sim1/h_{\rm eff}$). Example: $g_{\max}=1/0.15$ m⁻¹ at 1 MPa gives $\tau_\star\lesssim2\times10^{-4}$ s; a DG resolution of 1 cm gives $\tau_\star\lesssim10^{-5}$ s. The lock is stiff ($\lambda\le\alpha_\star/(\alpha_{\min}\tau_\star)$) and must be implicit, in the same residual as the other relaxation terms. The admissibility condition $|\Delta p_1|\ll p_1+p_{\infty,1}$ of item 7 is then satisfied with a large margin.
 
 ---
 
@@ -230,18 +301,14 @@ For ideal-gas steam this is $g_1(p,T)=g_2(x_2p,T)$: saturation at the steam part
 
 *Checked:* `t2_relaxation.py`. With stiffened-gas water, steam and N₂, the ODE equilibrium satisfies $|g_1(p,T)-g_2(x_2p,T)|/(R_2T)=2\times10^{-14}$, while $|g_1(p,T)-g_2(p,T)|/(R_2T)=1.64$.
 
-**Proposition 3.4 (proved here; transport and dissipation of $S_{\rm mix}$).**
+**Proposition 3.4 (proved here, with numerical confirmation; transport of $S_{\rm mix}$ and the missing entropy inequality).**
 (a) For smooth solutions without relaxation,
-$\partial_t(AS_{\rm mix})+\partial_s(A\sum_j\sigma_jm_ju_j)=A\sum_jm_j(u_j-u_{\rm ref})\partial_s\sigma_j$ for *any* $u_{\rm ref}$ (Gibbs–Duhem). The right-hand side is not sign-definite. It vanishes at gas–gas velocity equilibrium and is $O(1/\kappa^u_{gg})$ when gas–gas drag is strong.
-(b) For mass transfer, with the affinity (4.4) containing $\sigma_k-\sigma_l$, the production of $\eta+AS_{\rm mix}$ is $A\nu X^2\ge0$.
-(c) Under C1, add *Dalton forces* $F_j=T_jm_j\partial_s\sigma_j$ to gas $j$ (work $u_IF_j$) and $F_1=-\sum_{\mathcal G}F_j$ to the liquid. Then mixture momentum and energy are conserved and the defect of (a) is cancelled exactly. For ideal gases at common $T$, $F_j=-p\,\partial_sx_j$: the difference between the Dalton partial-pressure force $\partial_s(x_jp)$ and the Amagat force $\alpha_j\partial_sp$ in pure-gas regions.
+$\partial_t(AS_{\rm mix})+\partial_s(A\sum_j\sigma_jm_ju_j)=A\sum_jm_j(u_j-u_{\rm ref})\partial_s\sigma_j$ for *any* $u_{\rm ref}$ (Gibbs–Duhem). The right-hand side vanishes at gas–gas velocity equilibrium and is not sign-definite otherwise.
+(b) For mass transfer, with the affinity (4.4) containing $\sigma_k-\sigma_l$, the production of $\eta+AS_{\rm mix}$ by $\mathsf G$ is $A\nu X^2\ge0$. Measured with $\eta$ alone it would be $\nu X(X+R_2\ln x_2)$, which has no sign.
+(c) **Without Dalton forces the PDE system has no entropy inequality.** With finite gas–gas drag $K$, the quasi-steady slip is driven by $\partial_sp$ alone, and the total production of $\eta+AS_{\rm mix}$ is $K^{-1}\big[a(\partial_sp)^2+b\,\partial_sp\,\partial_s\ln x_2\big]$ with $a>0$, $b\ne0$ and no $(\partial_s\ln x_2)^2$ term. It is negative whenever $\partial_sp\,\partial_sx_2$ has the unfavourable sign and $|\partial_s\ln x_2|$ is large enough. Dropping $S_{\rm mix}$ does not help, by (b). So the system of (M1)–(M3) alone has neither $\eta$ nor $\eta+AS_{\rm mix}$ as an entropy. "Entropy-consistent" in this chapter therefore refers to the relaxation ODE (§4), and to the PDE only with the Dalton forces of §3.5 or in the gas–gas velocity-equilibrium limit.
 
-*Proof.*
-- (a) $\partial_tS=\sum\sigma_j\partial_tm_j$; insert the mass equations. Then $\sum_jm_ju_j\partial_s\sigma_j=\sum_jm_j(u_j-u_{\rm ref})\partial_s\sigma_j$ because $\sum m_j\partial_s\sigma_j=0$.
-- (b) Prop. 4.3.
-- (c) Momentum is conserved because $F_1=-\sum_{\mathcal G}F_j$. Energy is conserved because all the work is done at the common velocity $u_I$. By Lemma 2.1, gas $j$ gains entropy $-(u_j-u_I)F_j/T_j$, and the liquid gains none ($u_1=u_I$). With $u_{\rm ref}=u_I$ the sum with (a) vanishes. For ideal gases, $Tm_jR_j\partial_s\ln x_j=p\,\partial_sx_j$ because $p=T\sum m_iR_i$. ∎
-
-*Checked:* `t2_relaxation.py`, symbolic. The Dalton force changes the principal part (it contains $\partial_sm_j$). Its effect on hyperbolicity is **not analysed**; it is an open item, §11.
+*Proof.* (a) $\partial_tS=\sum\sigma_j\partial_tm_j$; insert the mass equations. Then $\sum_jm_ju_j\partial_s\sigma_j=\sum_jm_j(u_j-u_{\rm ref})\partial_s\sigma_j$ because $\sum m_j\partial_s\sigma_j=0$. (b) Prop. 4.3, and $\partial(AS_{\rm mix})/\partial(Am_2)=\sigma_2=-R_2\ln x_2$. (c) Two ideal gases at common $p,T$ in a dry region ($\alpha_j=x_j$), common acceleration $-\partial_sp/\rho_g$: $K(u_2-u_3)=\partial_sp\,(m_2/\rho_g-\alpha_2)$. The production is $K(u_2-u_3)^2/T+m_2(u_2-u_3)\partial_s\sigma_2$, linear in $\partial_s\ln x_2$ at fixed $\partial_sp$. ∎
+*Checked:* `t2_relaxation.py` (symbolic, (a), (b)); `t2_dalton.py` §1, (c): at $(\partial_sp,\partial_s\ln x_2)=(100\ {\rm Pa/m},\pm1\ {\rm m^{-1}})$ the production is $\pm1.26\times10^{-2}$ W/(K m³).
 
 ### 3.3 Gas-mixture acoustics
 
@@ -260,10 +327,10 @@ Then $\gamma_{pT}\le\gamma_W\le\gamma_f$.
 
 *Can:*
 1. In the relaxed limit, liquid plus an ideal gas mixture with the correct mixture density, energy and acoustics, provided the gas–gas $p,u,T$ rates are fast and $S_{\rm mix}$ is included.
-2. With finite gas–gas rates, gases that are *not* molecularly mixed within a cross-section, each with its own $p,T$ for a short time. An example is an N₂ slug from a safety injection tank (SIT) entering a steam-filled region. A single multicomponent gas phase cannot represent this.
+2. With finite gas–gas rates, gases that are *not* molecularly mixed within a cross-section, each with its own **temperature and composition**. An example is an N₂ slug from a safety injection tank (SIT) entering a steam-filled region. A single multicomponent gas phase cannot represent this. Own *pressures* (and velocities) are possible only where liquid separates the gases: in dry regions the trace-liquid lock (Def. 2.9) equalises them, as it must (Prop. 2.8).
 
 *Cannot:*
-1. Molecular diffusion of NCG relative to steam. There is no Fick/Maxwell–Stefan flux. The NCG layer at a condensing interface, which controls condensation degradation, is subgrid and must enter through the condensation rate closure, as D5 already states.
+1. Molecular diffusion of NCG relative to steam, *unless* the Dalton forces are included: with them, finite gas–gas drag is Maxwell–Stefan diffusion (Prop. 3.6). The NCG layer at a condensing interface, which controls condensation degradation, is subgrid and must enter through the condensation rate closure, as D5 already states.
 2. Partial-pressure saturation *without* the $S_{\rm mix}$ correction (Prop. 3.3).
 3. Non-ideal mixing. For real steam, Amagat ≠ Dalton, with deviations $O(1-Z)$ in the compressibility factor.
 4. Dissolved gas: D5 excludes NCG–water mass transfer, so N₂ dissolution or release from SIT water is absent.
@@ -271,15 +338,58 @@ Then $\gamma_{pT}\le\gamma_W\le\gamma_f$.
 
 *Spurious structure at finite gas–gas rates.* There are $2(n-1)$ gas acoustic eigenvalues instead of two, and one resonance condition per gas (Prop. 5.3). There are also $3(n-2)$ additional stiff PDEs compared with a "liquid + multicomponent gas" two-phase BN model with species masses.
 
-**Recommendation (decision requested on issue #7).** Keep D1, because it contains the reduced model as its relaxed limit and allows unmixed-gas transients. Make the following mandatory:
-- **(M1)** Gas–gas pressure, velocity *and* temperature relaxation near-instantaneous by default ($\mathrm{Da}\gg1$).
-- **(M2)** $S_{\rm mix}$ in the entropy, and the mixing-corrected Gibbs affinity (4.4) for water–steam mass transfer.
-- **(M3)** An L4 verification test comparing D1 at large gas–gas rates with the reduced liquid / Amagat-gas model (Prop. 3.2).
-- The Dalton force (Prop. 3.4(c)) stays a research item.
+**Decision (user, via the lead, on issue #7).** D1 is the **only production model** for L4: NCG are separate BN phases, with the trace-liquid fix of §2.7. The reduced liquid / gas-mixture model is used only as a verification reference (§3.6). Mandatory:
+- **(M1)** Gas–gas pressure, velocity *and* temperature relaxation fast by default ($\mathrm{Da}\gg1$), with $\alpha$-scaled rates (Prop. 4.5).
+- **(M2)** $S_{\rm mix}$ in the entropy, and the mixing-corrected Gibbs affinity (4.4) for water–steam mass transfer. With (M2) alone, only the relaxation ODE has an entropy inequality (Prop. 3.4(c)).
+- **(M3)** The L4 comparison tests of §3.6 against the reduced model.
+- **(M4)** The trace-liquid lock (Def. 2.9) with the design rule of §2.7. It is a well-posedness condition, not a rate default.
+- **(M5)** The Dalton forces of §3.5, so that the PDE system has an entropy inequality (Prop. 3.6), with the hyperbolicity monitoring of Prop. 3.7.
+
+What D1 buys over the reference model after (M1)–(M5): unmixed gases with different **temperatures and compositions**, not different pressures in dry regions.
+
+### 3.5 Dalton forces: entropy, Maxwell–Stefan form, hyperbolicity
+
+**Proposition 3.6 (proved here, with numerical confirmation; Dalton forces).** Under C1, add to gas $j\in\mathcal G$ the force $F_j=T_jm_j\partial_s\sigma_j$, with work $u_IF_j$, and to the liquid $F_1=-\sum_{\mathcal G}F_j$, also with work $u_IF_j$.
+(a) Mixture mass, momentum and energy are conserved.
+(b) Smooth solutions satisfy
+$$\partial_t(\eta+AS_{\rm mix})+\partial_s\Big(F_\eta+A\sum_{\mathcal G}\sigma_jm_ju_j\Big)=A\,\Pi_{\rm relax}\ge0,$$
+where $\Pi_{\rm relax}$ is the production of §4. This is the PDE entropy inequality that (M2) alone lacks.
+(c) For ideal gases at a common temperature, $F_j=-p\,\partial_sx_j$ ($p=T\sum_im_iR_i$). In a dry region at common $p,T$, the quasi-steady force balance with gas–gas drag $K_{jj'}$ is the Maxwell–Stefan relation
+$$\sum_{j'}K_{jj'}(u_j-u_{j'})=-p\,d_j,\qquad d_j=\partial_sx_j+(x_j-w_j)\,\partial_s\ln p,\qquad K_{jj'}=\frac{p\,x_jx_{j'}}{\mathcal D_{jj'}},$$
+with $w_j$ the mass fraction and $\mathcal D_{jj'}$ the binary diffusivity. Physical gas–gas drag in a molecular mixture is therefore $K\sim px_jx_{j'}/\mathcal D$. For steam–N₂ at 1 MPa ($\mathcal D$ of order $10^{-6}$–$10^{-5}$ m²/s) the velocity relaxation rate $K/m_j$ exceeds $10^9$ s⁻¹: the velocity part of (M1) is physics, and the residual slip is diffusion.
+
+*Proof.* (a) $\sum_kF_k=0$, and all work is done at $u_I$. (b) Lemma 2.1: gas $j$ gains entropy $-(u_j-u_I)F_j/T_j=-(u_j-u_I)m_j\partial_s\sigma_j$, and the liquid gains none ($u_1=u_I$). This cancels the right-hand side of Prop. 3.4(a) with $u_{\rm ref}=u_I$. (c) $T m_jR_j\partial_s\ln x_j=p\,\partial_sx_j$. With $\alpha_j=x_j$ and a common acceleration $-\partial_sp/\rho_g$, the force balance on gas $j$ is $-x_j\partial_sp-p\partial_sx_j+w_j\partial_sp=\sum_{j'}K_{jj'}(u_j-u_{j'})$. ∎
+*Checked:* `t2_relaxation.py` (cancellation of the defect, $F_j=-p\partial_sx_j$, symbolic); `t2_dalton.py` §1 (production $K(u_2-u_3)^2/T\ge0$ for both gradients of the counterexample; Maxwell–Stefan relation to $10^{-9}$).
+
+*Cost.* $F_j$ contains $\partial_sm_j$, so it changes the principal part. Its coefficient is rational in $w$ (ideal gases: $F_j=-(\alpha_jp_j/x_j)\partial_sx_j$, with $x_j$ rational in the partial densities), and $T_j$ appears for non-ideal gases. The exact polynomial face integral of Prop. 9.2 covers the C1 terms only. The Dalton term needs quadrature along the path or a dedicated treatment (T1 item).
+
+**Proposition 3.7 (numerical; hyperbolicity of C1 with Dalton forces).** $n=3$ (stiffened-gas water, ideal steam, ideal N₂), `t2_dalton.py` §2:
+(a) At gas–gas $p,T$ equilibrium ($p=7$ MPa, $T=560$ K, $\alpha_1=0.3$ and $10^{-6}$) all eigenvalues are real for gas–gas slips up to $2.28\,c_{g,\min}$ (first complex pair at about 1100 m/s). At zero slip the Dalton forces raise the gas acoustic speeds from $c_2,c_3=598,483$ m/s to $729,518$ m/s.
+(b) In 3000 random far-from-equilibrium states (densities $\times[0.3,3]$, pressures $\times[0.3,3]$, velocities in $[-200,200]$ m/s) there are complex pairs in 10. All of them have gas–gas slip $\ge175$ m/s, combined with gas–gas pressure ratios $1.1$–$4.5$ or temperature ratios up to 13; $|{\rm Im}\,\lambda|\le21$ m/s.
+
+So C1 with Dalton forces is hyperbolic in the operating region enforced by (M1) and (M4), and only conditionally hyperbolic far from gas–gas equilibrium. *Requirement:* monitor gas–gas slip relative to $c_{g,\min}$ together with the resonance monitor of Remark 5.7, and use the same fallback (D6). A proof of hyperbolicity near equilibrium, and the subcharacteristic ordering with Dalton forces (the frozen gas speeds rise), are open (§11).
+
+### 3.6 Reduced liquid / gas-mixture model (verification reference for L4)
+
+The reference model is the relaxed limit of Prop. 3.2, with species masses. It is a two-phase BN model (phases $1$ and $g$) with:
+- state $q^{\rm ref}=(\alpha_g\,|\,U_1\,|\,A m_j\ (j\in\mathcal G),\ A\alpha_g\rho_gu_g,\ A\alpha_g\rho_gE_g\,|\,A)$, where $m_j=\alpha_g\rho_gY_j$;
+- equations: Def. 1.5 with $n=2$ for $(\alpha_g,U_1,U_g,A)$, closure C1 ($u_I=u_1$, $p_I=p_g$), plus $\partial_t(Am_j)+\partial_s(Am_ju_g)=A\Gamma_j$ with $\Gamma_2=\Gamma_{12}$ and $\Gamma_j=0$ for NCG;
+- gas EOS (Amagat): $(\rho_g,e_g,Y)\mapsto(p_g,T_g)$ from $\sum_jY_jv_j(p_g,T_g)=1/\rho_g$ and $\sum_jY_je_j(p_g,T_g)=e_g$. For ideal gases this equals Dalton;
+- entropy $A\big(m_1s_1+\sum_jm_js_j(p_g,T_g)\big)+AS_{\rm mix}$, and water–steam affinity (4.4) with $\sigma_2=-R_2\ln x_2$;
+- liquid–gas relaxation as in §4 with the T-weighted interface values.
+
+It has no gas–gas modes, no trace-liquid singularity ($n=2$), and its gas acoustic speed is the $p,T$-relaxed one ($\gamma_{pT}$, Prop. 3.5).
+
+**Comparison tests L4 must pass** (D1 with gas–gas rates $\kappa_{gg}$ for $p$, $u$, $T$; lock and Dalton forces on):
+- **T-R1 relaxed limit.** Riemann problems and a pipe transient. The differences in $\alpha_g$, $p_g$, $u_g$, $T_g$ and $Y_j$ decrease monotonically as $\mathrm{Da}_{gg}=10^2\to10^6$; the expected first-order rate $O(\mathrm{Da}_{gg}^{-1})$ is to be measured.
+- **T-R2 partial-pressure saturation.** 0-D condensation with N₂ reaches $g_1(p,T)=g_2(x_2p,T)$ in both models (Prop. 3.3).
+- **T-R3 acoustics.** A small pulse in a well-mixed steam–N₂ region travels at the $\gamma_{pT}$ speed in both models at large $\mathrm{Da}_{gg}$, and at the frozen speed in D1 at small $\mathrm{Da}_{gg}$ (Prop. 3.5).
+- **T-R4 N₂ slug.** An N₂ slug into steam at $\alpha_1=\alpha_{\min}$. D1 with finite gas–gas $T$-rate keeps the separate temperatures and must stay admissible (Prop. 2.10). With large $T$-rate it converges to the reference.
+- **T-R5 invariants.** Species masses, total water mass, mixture momentum and energy conserved to round-off; positivity of $\alpha$ and $m$; a non-increasing discrete entropy.
 
 ---
 
-## 4. Entropy-consistent finite-rate relaxation
+## 4. Finite-rate relaxation (entropy-consistent ODE)
 
 ### 4.1 Elementary processes
 
@@ -330,7 +440,7 @@ $\dot\rho_k=(\Gamma_k-\rho_kR_k)/\alpha_k$, $\dot u_k=(\mathcal M_k-u_k\Gamma_k)
 1. The right-hand sides are bounded uniformly as $\alpha_k\to0$. Every exchange of phase $k$ is $O(\alpha_k)$, and dividing by $m_k=\alpha_k\rho_k$ leaves a bounded per-mass rate. The only exception is the $\ln x_j$ term of $\mathsf G$, which grows logarithmically and only in the direction of increasing $m_j$ (evaporation into dry gas).
 2. $|\dot\alpha_k|\le C\alpha_k$ and $\dot m_k\ge-Cm_k$. Hence, by Grönwall, $\alpha_k(t)\ge\alpha_k(0)e^{-Ct}>0$ and $m_k>0$. The faces $\lbrace\alpha_k=0\rbrace$ are invariant.
 3. The entropy production stays $\ge0$, because Prop. 4.3 is multiplied by non-negative factors.
-4. A trace phase's intensive state relaxes to the carrier's at rates $\kappa\alpha_l/\rho_k$ that do not depend on $\alpha_k$. The trace phase is *slaved*.
+4. A trace phase's intensive state relaxes to the carrier's at rates that do not depend on $\alpha_k$: velocity at $\kappa^U\alpha_l/\rho_k$, pressure at $\rho_kc_k^2\kappa^P\alpha_l$ (Prop. 2.10, proof of item 1), temperature at $\kappa^T\alpha_l/(\rho_kc_{v,k})$. The trace phase is *slaved*. For $n\ge3$ this does not make a trace *liquid* regular between two gases at different pressures (Prop. 2.8); that needs the lock of Def. 2.9.
 
 *Proof.* Direct from Definition 4.1 and the conservation form, $\dot m=\Gamma$, $(mu)^\cdot=\mathcal M$, $(mE)^\cdot=\mathcal E$. ∎
 
@@ -460,8 +570,11 @@ With $\alpha$-scaled drag, a trace gas in a liquid column drifts at the bounded 
 (c) In conservative variables the $u_I$-eigenvector of a trace gas phase is bounded:
 $\delta(Am_k)=A\rho_kc_k^2\delta\alpha_k/(c_k^2-d_k^2)$, $\delta(Am_ku_k)=A\rho_kc_k^2u_I\delta\alpha_k/(c_k^2-d_k^2)$.
 In primitive variables, $\delta\rho_k$, $\delta u_k$ and $\delta p_k$ scale like $1/\alpha_k$ (Prop. 5.3).
+Under C1 the $u_I$-eigenvector of a trace **liquid** has $\delta u_1=0$ and
+$$\delta p_1=-\frac1{\alpha_1}\sum_{k\in\mathcal G}(p_k-p_1)\,\delta\alpha_k ,$$
+bounded in conservative variables ($\alpha_1\delta p_1$ enters $\delta(A\alpha_1\rho_1e_1)$) but unbounded in $p_1$ unless the gas pressures are equal (Prop. 2.8(c)).
 
-*Proof.* (a), (b) by inspection of §9. (c) from Prop. 5.3 and $\delta(Am)=A(\rho\delta\alpha+\alpha\delta\rho)$. ∎
+*Proof.* (a), (b) by inspection of §9. (c) from Prop. 5.3 and $\delta(Am)=A(\rho\delta\alpha+\alpha\delta\rho)$; the liquid part from the liquid row in the proof of Prop. 5.5(b). ∎ The trace-liquid eigenvector is checked in `t2_traceliquid.py` §2 (residual $<10^{-12}$; $|Q_wr|$ constant between $\alpha_1=10^{-4}$ and $10^{-8}$).
 
 *Checked* (`t2_eigen.py`, $\alpha_3\in[10^{-12},10^{-2}]$): the eigenvalues are invariant, $\|J\|$ is constant, and the condition number of the conservative eigenvector matrix is constant (slope $\approx0$ in $\log$–$\log$). That conditioning, about $10^{9.4}$, comes from unscaled units; nondimensionalising (§8) removes it.
 
@@ -477,13 +590,16 @@ with $\varepsilon_k=(U_{k2}-U_{k1}^2/(2U_{k0}))/A=\alpha_k\rho_ke_k$ the interna
 
 Positivity-preserving limiting of Zhang–Shu type [ZS10] is therefore applicable to the DG nodal values (D6). For IF97 surrogates the lower boundary, which may be the metastable spinodal, must be represented convexly in $(\rho,\rho e)$ (T3).
 
-**Remark 7.3 (singular primitive terms; slaving requirements).** The primitive equations contain $(u_k-u_I)\partial_s\ln\alpha_k$ and $F_k/(\alpha_k\rho_k)$. For a trace phase these stay bounded only if:
+**Remark 7.3 (singular primitive terms; slaving requirements; corrected).** The primitive equations contain $(u_k-u_I)\partial_s\ln\alpha_k$ and $F_k/(\alpha_k\rho_k)$. For a trace phase these stay bounded only if:
 - (i) $u_k-u_I\to0$: velocity slaving of trace gases to the liquid. Under C1 with liquid trace, $u_1=u_I$ holds by definition.
-- (ii) $F_k\to0$: under C1, $F_1=\sum_{\mathcal G}(p_k-p_1)\partial_s\alpha_k$, so a trace liquid needs pressure slaving.
+- (ii) $F_k/\alpha_k$ bounded. Under C1, $F_1=\sum_{\mathcal G}(p_k-p_1)\partial_s\alpha_k$. For $n=2$, $F_1=-(p_2-p_1)\partial_s\alpha_1$ and pressure slaving of the trace liquid keeps $F_1/\alpha_1=O(\partial_s\ln\alpha_1)$. **For $n\ge3$ this is false**: where $\alpha_1$ is trace and $\partial_s\alpha_2\approx-\partial_s\alpha_3=O(1)$, $F_1\approx(p_2-p_3)\partial_s\alpha_2$ and no slaving of $p_1$ removes it. Bounded forces require $|p_2-p_3|=O(\alpha_1)$, which is what the lock of Def. 2.9 enforces (Props. 2.8, 2.10).
 
-With $\alpha$-scaled rates the slaving rates are $\alpha$-independent (Prop. 4.5 (4)), so these products remain $O(\text{relative gradient of }\alpha)$. Steep relative gradients of residual fractions (e.g. $10^{-8}\to10^{-2}$ in one element) still produce large intensive-state sources for trace phases. This argues for $\alpha$-transformed Newton variables (D6 benchmark) and for limiting $\partial_s\ln\alpha$ in the trace regime.
+With $\alpha$-scaled rates the slaving rates are $\alpha$-independent (Prop. 4.5 (4)), so with (ii) satisfied these products remain $O(\text{relative gradient of }\alpha)$. Steep relative gradients of residual fractions (e.g. $10^{-8}\to10^{-2}$ in one element) still produce large intensive-state sources for trace phases. This argues for $\alpha$-transformed Newton variables (D6 benchmark) and for limiting $\partial_s\ln\alpha$ in the trace regime.
 
-**Remark 7.4 ($\alpha_{\min}$).** Residual phases carry mass $\alpha_{\min}\rho_k$ and energy. With $\alpha$-scaled rates their intensive state is slaved, so $\alpha_{\min}$ affects conservation only through the actual residual masses, which are conserved exactly. The admissible set uses $\alpha_{\min}$ as the hard lower bound for limiting.
+**Remark 7.4 ($\alpha_{\min}$ is a model parameter).** Residual phases carry mass $\alpha_{\min}\rho_k$ and energy, which are conserved exactly; with $\alpha$-scaled rates their intensive state is slaved. But $\alpha_{\min}$ is not only a floor for limiting:
+- With $\nu=\kappa^G\alpha_1\alpha_2$, a phase can only grow exponentially from its seed, so the appearance time of a phase (flashing inception, evaporation into dry N₂) is $\propto\ln(1/\alpha_{\min})/(\kappa^G\,\cdot)$; results depend logarithmically on $\alpha_{\min}$.
+- Without the lock, trace-liquid forces scale like $1/\alpha_{\min}$ and $\omega_{\rm tl}$ like $\alpha_{\min}^{-1/2}$ (Prop. 2.8). With the lock they are independent of $\alpha_{\min}$ (Prop. 2.10), and the lock stiffness scales like $1/\alpha_{\min}$.
+$\alpha_{\min}$ must therefore be fixed as part of the model and reported with results, and sensitivity to it is an L4 verification item.
 
 ---
 
@@ -521,12 +637,13 @@ Here $\mathcal E^{\rm tot},\mathcal M^{\rm tot}$ include relaxation and wall ter
 
 *Proof.* Multiply the pressure equation of Lemma 5.1, with its source terms $c^2(\Gamma-\rho R)/\alpha+\rho\Upsilon\,T\,\dot s|_{\rm src}$, where $m T\dot s|_{\rm src}=\mathcal E-u\mathcal M+(\tfrac12u^2-h)\Gamma+pR$ (Lemma 2.1), by $\alpha_k/(\rho_kc_k^2)$ and sum. Use $\sum R_k=0$ and $\sum\partial_s\alpha_k=0$. Under C1, $F_k=0$ for $k\in\mathcal G$ and $d_1=0$. Under C2, $F_k=\theta_k\sum p_l\partial_s\alpha_l=0$ when all $p_l$ are equal. ∎ *Checked* (homogeneous part and source part) by `t2_subchar.py`.
 
-**Proposition 8.2 (formal asymptotics; sketch).** Let $M\to0$ with $\mathrm{Fr}=O(1)$, well-prepared data, and leading-order pressure equilibrium. Expand $p_k=P^{(0)}+MP^{(1)}+M^2p^{(2)}_k$. Then:
+**Proposition 8.2 (formal asymptotics; sketch).** Let $M\to0$ with well-prepared data and leading-order pressure equilibrium. The §8.1 table has hydrostatic $\gg$ dynamic pressure, i.e. $\mathrm{Fr}\sim10^{-2}$–$10^{-1}$, so the relevant distinguished limit puts the hydrostatic pressure at $O(M^2\mathrm{Fr}^{-2})$ (about $10^{-3}$ of $p_r$ at $M=10^{-3}$, $\mathrm{Fr}=0.03$), above the dynamic $O(M^2)$ level. Assume $M^2\mathrm{Fr}^{-2}\ll1$ and expand $p_k=P^{(0)}+MP^{(1)}+M^2\mathrm{Fr}^{-2}P_h+M^2p^{(2)}_k$. Then:
 - The $M^{-2}$ and $M^{-1}$ momentum balances give $\alpha_k\partial_sP^{(0,1)}=0$. So $P^{(0)}=P^{(1)}=P_0(t)$ is uniform on each connected component that has no open pressure boundary.
 - The leading-order velocities satisfy the divergence constraint of Prop. 8.1 with $D_kp_k\to P_0'(t)$:
 $$\frac1A\partial_s\Big(A\sum_k\alpha_ku_k\Big)=-\Big(\sum_k\frac{\alpha_k}{\rho_kc_k^2}\Big)P_0'(t)+(\text{phase-change and heating volume sources}).$$
 - $P_0(t)$ is fixed by the global volume budget. In the RCS it is set by the pressuriser, the system's compressibility reservoir; a liquid-solid system makes $P_0$ stiff.
-- Dynamic and hydrostatic pressures appear at $O(M^2)$.
+- The hydrostatic pressure $P_h(s,t)$ appears at $O(M^2\mathrm{Fr}^{-2})$ and satisfies the leading-order hydrostatic balance (with the drift caveat of Remark 6.3). It adds $\sum_k\alpha_ku_k\partial_sP_h/(\rho_kc_k^2)$, a relative $O(M^2\mathrm{Fr}^{-2})$ correction, to the divergence constraint; this term must be kept when $M^2\mathrm{Fr}^{-2}$ is not small (tall columns, low pressure).
+- Dynamic pressures appear at $O(M^2)$, below the hydrostatic level; well-balancing (R7) must therefore be accurate to better than $\mathrm{Fr}^2$ relative to $P_h$.
 
 This is the $n$-phase analogue of the Klainerman–Majda limit [KM82]. A rigorous proof is not attempted.
 
@@ -643,10 +760,12 @@ and only the entries of $B$ appear: $u_I$, $A\tilde\Pi_{kl}$, $u_IA\tilde\Pi_{kl
 
 *Checked:* `t2_paths.py` (symbolic, random end states, $n=2,3$). C1 gives degree $\le3$, or $\le2$ for $A_L=A_R$; C2 is not polynomial.
 
+*Scope for #29.* Only the **face** integral is exactly polynomial. The degree is 3 at area jumps (junctions), so "$\le2$" holds only for $A_L=A_R$. The collocated **volume** term $B(q)\partial_sq$ is polynomial in the DG unknowns only if the unknowns are the primitive variables $w$; with conservative unknowns, $B(q)$ contains $p_k(q)$ from the EOS and $\partial_sq$ is not a primitive gradient, so it is not polynomial. T1 must state which unknowns are used. The Dalton forces (§3.5) add a rational, not polynomial, term.
+
 **Proposition 9.3 (proved here; exact jump relations).** Take C1 and the primitive linear path. The generalised Rankine–Hugoniot relation $\sigma\Delta q=\Delta f+\int B(\Psi)\Psi'$ is satisfied *exactly* by the true discontinuities in the following cases:
 (a) rest states, Prop. 6.1(b): $u\equiv0$, uniform $p$, arbitrary jumps of $\alpha$, $\rho_k$ and **$A$**;
 (b) moving contacts with uniform $u$ and $p$, $\sigma=u$;
-(b′) $u_I$-contacts without gas–liquid slip ($u_k=u_1$), including gas–liquid **pressure disequilibrium**. The gas pressures are invariant across such a contact, and the liquid pressure jumps according to the mixture-momentum invariant of Prop. 5.5.
+(b′) $u_I$-contacts without gas–liquid slip ($u_k=u_1$), including gas–liquid **pressure disequilibrium**. The gas pressures are invariant across such a contact, and the liquid pressure jumps according to the mixture-momentum invariant of Prop. 5.5. For $n\ge3$ with a trace liquid such a contact is admissible only at gas–gas pressure equilibrium (Prop. 2.8(c)); with the lock (Def. 2.9) the imbalance is $O(\alpha_1)$ and the liquid jump is bounded (Prop. 2.10(7)).
 
 *Proof.* The mass rows reduce to $\sigma\Delta m_k=\Delta(m_ku_k)$, which holds for $u_k\equiv\sigma$. In the momentum and energy rows, the integrand involves only $u_1$, $A$ and the gas pressures $p_l$. These are constant across the discontinuity in each case; $A$ is constant in (b) and (b′), and $u=0$ in (a). Hence
 $\int Ap_l\,d\alpha_l=p_l\int A\,d\alpha_l$, $\int\alpha_kp\,dA=p\int\alpha_k\,dA$, and $\int(A\,d\alpha_k+\alpha_k\,dA)=\Delta(A\alpha_k)$ along *any* path that is linear in $(\alpha,A)$. Each row then reduces to the exact jump relation: Prop. 6.1(b) for (a), and Prop. 5.5 (uniform $u$, $\Sigma\alpha_kp_k$ invariant, $p_l$ invariant for $l\in\mathcal G$) for (b) and (b′). ∎
@@ -671,9 +790,28 @@ In the BN system the products act only across the LD $u_I$-field and the station
 - contact Riemann problems with slip and large $\Delta\alpha$, with mesh refinement of the intermediate states compared with the exact Riemann-invariant solution;
 - shock–contact interaction tests.
 
-**Remark 9.6 (the dissipative part).** Prop. 9.3 concerns the centred part $\Delta f+\int B\Psi'$. The full fluctuation $D^\pm$ also contains a dissipation term. Rusanov-type dissipation $\tfrac12s_{\max}(q_R-q_L)$ is path-free but acts on conservative jumps. With a non-cone EOS it destroys the exact preservation of (a), (b) and (b′) at rest and moving contacts: averaging conservative states does not keep $p$ uniform. To keep these states exact, the dissipation should act on primitive jumps through a matrix evaluated at an averaged primitive state, for example $\tfrac12\,\partial_wq(\bar w)\,\mathcal D(\bar w)\,\Delta w$. Here $\mathcal D$ must vanish on the contact directions or give zero momentum and energy contributions for uniform $u,p$; the low-Mach scaling of §8.3 R3 also applies. Osher/DOT-type dissipation $\int|J(\Psi)|\Psi'$ [DT11] needs EOS evaluations along the path and is not quadrature-free. Design and verification of the dissipative part belong to T1/L3.
+**Proposition 9.5 (proved here, with numerical confirmation; the dissipative part).** Write
+$$D^\pm=\tfrac12\Big[\Delta f+\int_0^1B(\Psi)\Psi'\,d\tau\Big]\pm\tfrac12\,\partial_wq(\bar w)\,\Phi\big(\mathsf J(\bar w)\big)\,\Delta w,\qquad \bar w=\tfrac12(w_L+w_R),$$
+with $\mathsf J$ the primitive matrix of Lemma 5.1 and $\Phi$ a matrix function with $\Phi(0)=0$: $|\mathsf J|$ (Roe-type), an HLLEM-type form, or an even polynomial without constant term, e.g. $\Phi(\mathsf J)=\mathsf J^2/s$ (no eigen-decomposition and no EOS call beyond $\bar w$). Then, with C1 and the primitive linear path:
+(a) *Rest states* (Prop. 6.1(b)) with arbitrary jumps of $\alpha$, $\rho_k$ and $A$ are preserved exactly, **for any EOS**: $\mathsf J(\bar w)\Delta w=0$ (every entry acting on these jumps carries $u$, $d_k$ or $F_k=0$), so the dissipation vanishes, and the centred part vanishes by Prop. 9.3(a).
+(b) The $A$-row of $\Phi(\mathsf J)$ is zero, because that of $\mathsf J$ is: **$A$ is never diffused.**
+(c) *Moving contacts with uniform $u,p$:* $\Delta w$ is an eigenvector, $\mathsf J(\bar w)\Delta w=u\Delta w$, so the dissipation is $\tfrac12\Phi(u)\partial_wq(\bar w)\Delta w$. Mass and momentum rows are exact. $\alpha$-only contacts are preserved for any EOS. Density (or temperature) contacts are preserved only if $\rho e$ is affine in $\rho$ along isobars (cone EOS: stiffened gas, NASG). Otherwise **no** conservative update can preserve them, even exact upwinding: the first downstream cell receives the convex combination $(1-\nu)q_R+\nu q_L$, and
+$$\delta p=\tfrac12\,\nu(1-\nu)\Big(\frac{\partial^2(\rho e)}{\partial\rho^2}\Big)_p\Big(\frac{\partial p}{\partial(\rho e)}\Big)_\rho(\Delta\rho)^2+O(\Delta\rho^3),$$
+which for $p=(\gamma-1)\rho e+K\rho^2-b$ is $-K\nu(1-\nu)(\Delta\rho)^2$.
+(d) *Zero-slip $u_I$-contacts with gas–liquid pressure disequilibrium* (Prop. 9.3(b′)): with stiffened gas, $u$, the gas pressures and $\sum_k\alpha_kp_k$ are preserved exactly.
+(e) *Rusanov* ($\Phi\equiv s_{\max}$ acting on $\Delta q$) fails (a) for every EOS: it smears the stationary contact and, with an $A$-jump, changes $p$ even for stiffened gas. It also diffuses $A$ unless masked, and its density-contact error is orders of magnitude larger than (c).
 
-**Recommendation.** Adopt the primitive linear path with closure C1. The resulting fluctuation integral is exact and EOS-free (Prop. 9.2). It preserves rest states with area jumps and contacts without slip exactly, including at pressure disequilibrium (Prop. 9.3). Its defect at slip contacts is $O(\Delta\alpha^3)$, of the same order as the conservative path (Prop. 9.4). Pair it with a contact-preserving dissipation (Remark 9.6), and quantify the convergence error of Remark 9.5 in L3.
+*Proof.* (a), (b) from Lemma 5.1 and $\Phi(\mathsf J)=p(\mathsf J)$ with an interpolating polynomial $p(0)=0$ on the spectrum (diagonalisable, Prop. 5.2). (c) The centred part equals $u\Delta q$ (Prop. 9.3(b)); with $\Phi=|\cdot|$ the update is exact upwinding, and for $g(\rho)=\rho e(\rho,p)$, $(1-\nu)g_R+\nu g_L-g((1-\nu)\rho_R+\nu\rho_L)=\tfrac12\nu(1-\nu)g''\Delta\rho^2+O(\Delta\rho^3)$. (d) For stiffened gas, $\alpha_1\rho_1e_1$ is affine in $(\alpha_1,\alpha_1p_1)$ and the invariants are affine in $q$. ∎
+
+*Checked* (`t2_scheme.py`; one explicit step on $[L,L,R,R]$, $n=2,3$, stiffened gas, NASG and the non-cone test EOS `mgp`):
+- (a) $|\mathsf J|$ and $\mathsf J^2/s$ leave $q$ unchanged to $10^{-13}$; Rusanov changes $p$ by a factor of order 1–10.
+- (b) zero $A$-row; Rusanov's $A$-row is $10^3$.
+- (c) the `mgp` density-contact error equals $-K\nu(1-\nu)\Delta\rho^2$ to $10^{-12}$: $-2\times10^7$ Pa for water with $\Delta\rho=200$ kg/m³, $\nu=0.5$. Rusanov gives $1.9\times10^{11}$ Pa.
+- (d) invariants to $10^{-12}$.
+
+*Low-Mach scaling and stability.* $\Phi$ acts on the acoustic eigenvalues $u_k\pm c_k$, so the low-Mach correction of R3 is applied inside $\Phi$: scale the acoustic part, e.g. replace $|u\pm c|$ by a Mach-weighted value in the velocity-jump dissipation ([Tur87], [D10], [R11]; the specific form is a T1 benchmark). $\Phi(x)=x^2/s$ satisfies $\Phi\ge x^2\Delta t/\Delta x$ for $s\Delta t/\Delta x\le1$, the Lax–Wendroff bound, so it is $L^2$-stable for linear advection, but not monotone at slow waves.
+
+**Recommendation.** Adopt the primitive linear path with closure C1 and the dissipation of Prop. 9.5 with $\Phi(0)=0$ ($|\mathsf J|$ or HLLEM-type; $\mathsf J^2/s$ as the cheap variant), low-Mach-scaled, with no diffusion of $A$. Then the face integral is exact and EOS-free (Prop. 9.2), and rest states (any EOS), $\alpha$-contacts (any EOS) and zero-slip contacts are preserved exactly; density contacts are exact only for cone EOS, and with IF97 surrogates the error of Prop. 9.5(c) must be measured in L3 (or a non-conservative energy treatment accepted, a D2-level decision). The jump-relation defect at slip contacts is $O(\Delta\alpha^3)$ only in the sense of local consistency: at a genuine contact $\Delta\alpha=O(1)$ and the defect is $O(1)$ (Prop. 9.4, Remark 9.5). Quantify the convergence error of Remark 9.5 in L3.
 
 ### 9.10 Corrections to `PLAN.md` §2 (and D5)
 
@@ -683,13 +821,16 @@ In the BN system the products act only across the LD $u_I$-field and the station
 | P2 | Energy term $-A\sum_lP_{kl}V_{kl}\partial_s\alpha_l$ | $V_{kl}\equiv u_I$: energy term $=-u_IA\sum_{l\in\mathcal G}\tilde\Pi_{kl}\partial_s\alpha_l$ | Remark 2.5 |
 | P3 | $\sum_lP_{kl}\partial_s\alpha_l$ over all $l$ | Write over $l\in\mathcal G$ with $\tilde\Pi$; $\tilde\Pi$ is not free: fixed by $u_I$ (Prop. 2.3) | Prop. 2.2, 2.3 |
 | P4 | "Closures $P_{kl},V_{kl}$ benchmarked against the entropy inequality" | The choice is only $u_I$ (C1 baseline, C2 alternative); both entropy-neutral by construction; benchmark C1 vs C2 on accuracy and robustness | §2.6 |
-| P5 | $\alpha_kp_k\partial_sA$ | **Confirmed**: unique entropy-neutral wall term | Prop. 1.2 |
+| P5 | $\alpha_kp_k\partial_sA$ | **Confirmed**: unique entropy-neutral wall term within the family $\alpha^w_kp_k\partial_sA$ without wall work; a real $\alpha^w_k\ne\alpha_k$ must be modelled as an interfacial force | Prop. 1.2 |
 | P6 | Sources $\mathcal R^\alpha_k,\Gamma_k,\mathcal M_k,\mathcal E_k$ unspecified | Onsager form of Definition 4.1 with interface values $\pi,V,U,e^I$ and $\alpha$-scaled rates; mass transfer carries momentum and energy | §4, §9.5 |
 | P7 | D5 Gibbs relaxation | With NCG: entropy includes $S_{\rm mix}$; water–steam affinity includes $R_2\ln x_2$ (partial-pressure saturation) | Prop. 3.3 |
 | P8 | D5 "gas–gas pairs near-instantaneous" | Must include $p$, $u$ **and** $T$ | Prop. 3.5 |
 | P9 | $\tau^w_k$, $q^w_k$ | Constraint $u_k\tau^w_k\le0$; no friction work in energy (PLAN is consistent) | Lemma 2.1 |
 | P10 | "Low-Mach-corrected fluctuations" | Reference Mach from equilibrium speed in multiphase cells | §8.3 R3 |
-| P11 | $D^-+D^+=\int_0^1A(\psi)\psi'ds$, path unspecified | Path linear in primitive $w=(\alpha_l,\rho_k,u_k,p_k,A)$. With C1 the nonconservative integral is an exact, EOS-free polynomial of degree $\le3$ (Simpson / 3-point Clenshaw–Curtis). Dissipation must be contact-preserving | §9.9 |
+| P11 | $D^-+D^+=\int_0^1A(\psi)\psi'ds$, path unspecified | Path linear in primitive $w=(\alpha_l,\rho_k,u_k,p_k,A)$. With C1 the face integral is an exact, EOS-free polynomial of degree $\le3$ ($\le2$ only without area jump); 2-point Gauss–Legendre or 3-point Clenshaw–Curtis. Dissipation $\tfrac12\partial_wq(\bar w)\Phi(\mathsf J(\bar w))\Delta w$, $\Phi(0)=0$, low-Mach-scaled, no $A$ diffusion: exact for rest states and $\alpha$-contacts (any EOS) and zero-slip contacts; density contacts exact only for cone EOS | §9.9, Prop. 9.5 |
+| P12 | L4 with NCG as BN phases | Mandatory trace-liquid lock (gas–gas $p,u$ relaxation at rate $\omega(\alpha_1)/\tau_\star$) with design rule (M4); $\alpha_{\min}$ is a reported model parameter | §2.7, Remark 7.4 |
+| P13 | D5 entropy with NCG | $S_{\rm mix}$ **and** Dalton forces (M5) for a PDE entropy inequality; monitor gas–gas slip for hyperbolicity | §3.5 |
+| P14 | L4 verification | Comparison tests T-R1–T-R5 against the reduced liquid / gas-mixture model (reference only, not a production layer) | §3.6 |
 
 ---
 
@@ -706,66 +847,72 @@ Setup: `python3 -m venv /tmp/t2venv && /tmp/t2venv/bin/pip install sympy mpmath 
 | `t2_relaxation.py` | Props. 3.3, 3.4, 4.2, 4.3, 4.5 | SymPy generic EOS ($n=3$); NumPy RK4 relaxation ODE (water/steam/N₂, trace phases) | 36/36 |
 | `t2_subchar.py` | Props. 3.5, 4.6, 8.1, Remark 4.7 | random sampling; SymPy | 8/8 |
 | `t2_paths.py` | Props. 9.2–9.4 | SymPy (polynomial degree); mpmath jump relations for primitive vs conservative paths, stiffened gas, NASG and a non-cone test EOS | 27/27 |
+| `t2_traceliquid.py` | Props. 2.7, 2.8, 2.10, 7.1(c); §2.7 options | review probe; symbolic fixed-carrier theorem; fixed-carrier regime table; LD loss of a C1/C2 blend (mpmath); C2 path-quadrature cost; frozen-gradient spectrum with and without lock; N₂-slug front with explicit step + implicit relaxation (NumPy) | 43/43 |
+| `t2_scheme.py` | Prop. 9.5 | first-order path-conservative step, $\Phi=|\mathsf J|$, $\mathsf J^2/s$, Rusanov; stiffened gas, NASG, non-cone EOS | 35/35 |
+| `t2_dalton.py` | Props. 3.4(c), 3.6, 3.7 | two-gradient counterexample; Maxwell–Stefan relation; eigenvalues with Dalton forces (equilibrium scans, 3000 random states) | 17/17 |
+| `t2_fv.py` | — | shared first-order scheme and implicit relaxation with the lock | — |
 
-Not checked by script: Remarks 9.5 and 9.6, Prop. 1.3, Prop. 3.2 (formal), Prop. 7.2, Prop. 8.2 (formal), Remarks 6.3 and 7.3.
+Not checked by script: Remark 9.5, Prop. 1.3, Prop. 3.2 (formal), Prop. 7.2, Prop. 8.2 (formal), Remarks 6.3 and 7.4.
 
 ---
 
 ## 11. Open questions and risks
 
-1. **Decision: NCG representation** (§3.4). Keep D1 with (M1)–(M3), or switch L4 to the reduced liquid / multicomponent-gas model. Recommendation: keep D1 plus the mandatory corrections; use the reduced model as the relaxed-limit test.
-2. **Decision: closure** C1 baseline / C2 benchmark (§2.6).
-3. Hyperbolicity with the Dalton force (Prop. 3.4(c)) is not analysed.
-4. Rigorous stiff limits (Prop. 3.2, Conjecture 4.9) are open.
-5. Path: primitive linear path recommended (§9.9). Open items are the convergence error at contacts with slip and in shock–contact interaction (Remark 9.5), and a contact-preserving dissipative part (Remark 9.6). Both are L3 benchmarks.
-6. Resonance and critical flow (Prop. 5.3) are deferred to T6. A detection and fallback strategy is needed at L3 for break flows.
-7. Low-Mach preconditioning at large acoustic CFL (R2) is the main solver-performance risk.
-8. Interfacial-area-based rate correlations must be regularised to $O(\alpha)$ (§4.2); this needs coordination with L5b.
-9. Gravity: decide between source form (PLAN) and the $\Phi$-augmentation of Remark 6.3, by benchmark.
+1. **Decided** (user, via the lead): D1 is the only production model for L4, with the trace-liquid lock; the reduced model is the verification reference (§3.4, §3.6).
+2. **Decision: closure** C1 baseline / C2 benchmark and fallback candidate (§2.6, §2.7).
+3. **Decision requested: Dalton forces (M5).** Recommended, because without them the PDE has no entropy inequality (Prop. 3.4(c)). Costs: a rational term in the face integral (§3.5) and conditional hyperbolicity far from gas–gas equilibrium (Prop. 3.7). A proof of hyperbolicity near equilibrium and the subcharacteristic ordering with Dalton forces are open.
+4. Lock parameters $(\alpha_\star,\tau_\star)$ and $\alpha_{\min}$: sensitivity study in L4 (Remark 7.4, (M4)).
+5. Rigorous stiff limits (Prop. 3.2, Conjecture 4.9) are open.
+6. Path and dissipation: the convergence error at contacts with slip and in shock–contact interaction (Remark 9.5) and the density-contact error with IF97 surrogates (Prop. 9.5(c)) are L3 benchmarks.
+7. Resonance and critical flow (Prop. 5.3) are deferred to T6. A detection and fallback strategy is needed at L3 for break flows.
+8. Low-Mach preconditioning at large acoustic CFL (R2) is the main solver-performance risk.
+9. Interfacial-area-based rate correlations must be regularised to $O(\alpha)$ (§4.2); this needs coordination with L5b.
+10. Gravity: decide between source form (PLAN) and the $\Phi$-augmentation of Remark 6.3, by benchmark.
 
 ---
 
 ## References
 
-Entries marked [to verify] have uncertain bibliographic details or content attribution. All others are given as known to the author.
+Bibliographic data of all journal articles were checked against Crossref/DOI metadata (and, for [DLM95] and [AK10], publisher or repository records) in December 2026. Books ([Cal85], [DP99], [IH11], [PLA99]) were not checked. Remaining [to verify] marks concern content attribution only.
 
-- [ACR12] A. Ambroso, C. Chalons, P.-A. Raviart, A Godunov-type method for the seven-equation model of compressible two-phase flow, *Computers & Fluids* 54 (2012) 67–91.
-- [AK10] R. Abgrall, S. Karni, A comment on the computation of non-conservative products, *J. Comput. Phys.* 229 (2010) 2759–2763.
-- [AW04] N. Andrianov, G. Warnecke, The Riemann problem for the Baer–Nunziato two-phase flow model, *J. Comput. Phys.* 195 (2004) 434–464.
-- [BH19] H. Boukili, J.-M. Hérard, Relaxation and simulation of a barotropic three-phase flow model, *ESAIM: M2AN* 53 (2019) 1031–1059. [to verify]
-- [BMSKS99] J.B. Bdzil, R. Menikoff, S.F. Son, A.K. Kapila, D.S. Stewart, Two-phase modeling of deflagration-to-detonation transition in granular materials: a critical examination of modeling issues, *Phys. Fluids* 11 (1999) 378–402.
-- [BN86] M.R. Baer, J.W. Nunziato, A two-phase mixture theory for the deflagration-to-detonation transition (DDT) in reactive granular materials, *Int. J. Multiphase Flow* 12 (1986) 861–889.
+- [ACR12] A. Ambroso, C. Chalons, P.-A. Raviart, A Godunov-type method for the seven-equation model of compressible two-phase flow, *Computers & Fluids* 54 (2012) 67–91. doi:10.1016/j.compfluid.2011.10.004
+- [AK10] R. Abgrall, S. Karni, A comment on the computation of non-conservative products, *J. Comput. Phys.* 229 (2010) 2759–2763. doi:10.1016/j.jcp.2009.12.015
+- [AW04] N. Andrianov, G. Warnecke, The Riemann problem for the Baer–Nunziato two-phase flow model, *J. Comput. Phys.* 195 (2004) 434–464. doi:10.1016/j.jcp.2003.10.006
+- [BH19] H. Boukili, J.-M. Hérard, Relaxation and simulation of a barotropic three-phase flow model, *ESAIM: M2AN* 53 (2019) 1031–1059. doi:10.1051/m2an/2019001
+- [BMSKS99] J.B. Bdzil, R. Menikoff, S.F. Son, A.K. Kapila, D.S. Stewart, Two-phase modeling of deflagration-to-detonation transition in granular materials: a critical examination of modeling issues, *Phys. Fluids* 11 (1999) 378–402. doi:10.1063/1.869887
+- [BN86] M.R. Baer, J.W. Nunziato, A two-phase mixture theory for the deflagration-to-detonation transition (DDT) in reactive granular materials, *Int. J. Multiphase Flow* 12 (1986) 861–889. doi:10.1016/0301-9322(86)90033-9
 - [Cal85] H.B. Callen, *Thermodynamics and an Introduction to Thermostatistics*, 2nd ed., Wiley, 1985.
-- [CGHS02] F. Coquel, T. Gallouët, J.-M. Hérard, N. Seguin, Closure laws for a two-fluid two-pressure model, *C. R. Acad. Sci. Paris, Sér. I* 334 (2002) 927–932.
-- [CLMP08] M.J. Castro, P.G. LeFloch, M.L. Muñoz-Ruiz, C. Parés, Why many theories of shock waves are necessary: convergence error in formally path-consistent schemes, *J. Comput. Phys.* 227 (2008) 8107–8129.
-- [CLL94] G.-Q. Chen, C.D. Levermore, T.-P. Liu, Hyperbolic conservation laws with stiff relaxation terms and entropy, *Comm. Pure Appl. Math.* 47 (1994) 787–830.
-- [D10] S. Dellacherie, Analysis of Godunov type schemes applied to the compressible Euler system at low Mach number, *J. Comput. Phys.* 229 (2010) 978–1016.
-- [DLM95] G. Dal Maso, P.G. LeFloch, F. Murat, Definition and weak stability of nonconservative products, *J. Math. Pures Appl.* 74 (1995) 483–548.
-- [DP07] V. Deledicque, M.V. Papalexandris, An exact Riemann solver for compressible two-phase flow models containing non-conservative products, *J. Comput. Phys.* 222 (2007) 217–245.
+- [CGHS02] F. Coquel, T. Gallouët, J.-M. Hérard, N. Seguin, Closure laws for a two-fluid two-pressure model, *C. R. Acad. Sci. Paris, Sér. I* 334 (2002) 927–932. doi:10.1016/S1631-073X(02)02366-X
+- [CLMP08] M.J. Castro, P.G. LeFloch, M.L. Muñoz-Ruiz, C. Parés, Why many theories of shock waves are necessary: convergence error in formally path-consistent schemes, *J. Comput. Phys.* 227 (2008) 8107–8129. doi:10.1016/j.jcp.2008.05.012
+- [CLL94] G.-Q. Chen, C.D. Levermore, T.-P. Liu, Hyperbolic conservation laws with stiff relaxation terms and entropy, *Comm. Pure Appl. Math.* 47 (1994) 787–830. doi:10.1002/cpa.3160470602
+- [D10] S. Dellacherie, Analysis of Godunov type schemes applied to the compressible Euler system at low Mach number, *J. Comput. Phys.* 229 (2010) 978–1016. doi:10.1016/j.jcp.2009.09.044
+- [DLM95] G. Dal Maso, P.G. LeFloch, F. Murat, Definition and weak stability of nonconservative products, *J. Math. Pures Appl.* 74 (1995) 483–548. (No DOI; confirmed against the SISSA repository record.)
+- [DP07] V. Deledicque, M.V. Papalexandris, An exact Riemann solver for compressible two-phase flow models containing non-conservative products, *J. Comput. Phys.* 222 (2007) 217–245. doi:10.1016/j.jcp.2006.07.025
 - [DP99] D.A. Drew, S.L. Passman, *Theory of Multicomponent Fluids*, Springer, 1999.
-- [DT11] M. Dumbser, E.F. Toro, A simple extension of the Osher Riemann solver to non-conservative hyperbolic systems, *J. Sci. Comput.* 48 (2011) 70–88. [to verify]
-- [EB92] P. Embid, M. Baer, Mathematical analysis of a two-phase continuum mixture theory, *Contin. Mech. Thermodyn.* 4 (1992) 279–312.
-- [FL11] T. Flåtten, H. Lund, Relaxation two-phase flow models and the subcharacteristic condition, *Math. Models Methods Appl. Sci.* 21 (2011) 2379–2407.
-- [GHS04] T. Gallouët, J.-M. Hérard, N. Seguin, Numerical modeling of two-phase flows using the two-fluid two-pressure approach, *Math. Models Methods Appl. Sci.* 14 (2004) 663–700.
-- [GL04] P. Goatin, P.G. LeFloch, The Riemann problem for a class of resonant hyperbolic systems of balance laws, *Ann. Inst. H. Poincaré Anal. Non Linéaire* 21 (2004) 881–902.
-- [GM04] H. Guillard, A. Murrone, On the behavior of upwind schemes in the low Mach number limit: II. Godunov type schemes, *Computers & Fluids* 33 (2004) 655–675.
-- [GV99] H. Guillard, C. Viozat, On the behaviour of upwind schemes in the low Mach number limit, *Computers & Fluids* 28 (1999) 63–86.
-- [H07] J.-M. Hérard, A three-phase flow model, *Math. Comput. Modelling* 45 (2007) 732–755. [pages and exact closure notation to verify]
-- [H16] J.-M. Hérard, A class of compressible multiphase flow models, *C. R. Math. Acad. Sci. Paris* 354 (2016) 954–959. [to verify]
+- [DT11] M. Dumbser, E.F. Toro, A simple extension of the Osher Riemann solver to non-conservative hyperbolic systems, *J. Sci. Comput.* 48 (2011; online 2010) 70–88. doi:10.1007/s10915-010-9400-3
+- [EB92] P. Embid, M. Baer, Mathematical analysis of a two-phase continuum mixture theory, *Contin. Mech. Thermodyn.* 4 (1992) 279–312. doi:10.1007/BF01129333
+- [FL11] T. Flåtten, H. Lund, Relaxation two-phase flow models and the subcharacteristic condition, *Math. Models Methods Appl. Sci.* 21 (2011) 2379–2407. doi:10.1142/S0218202511005775
+- [GHS04] T. Gallouët, J.-M. Hérard, N. Seguin, Numerical modeling of two-phase flows using the two-fluid two-pressure approach, *Math. Models Methods Appl. Sci.* 14 (2004) 663–700. doi:10.1142/S0218202504003404
+- [GL04] P. Goatin, P.G. LeFloch, The Riemann problem for a class of resonant hyperbolic systems of balance laws, *Ann. Inst. H. Poincaré Anal. Non Linéaire* 21 (2004) 881–902. doi:10.1016/j.anihpc.2004.02.002
+- [GM04] H. Guillard, A. Murrone, On the behavior of upwind schemes in the low Mach number limit: II. Godunov type schemes, *Computers & Fluids* 33 (2004) 655–675. doi:10.1016/j.compfluid.2003.07.001
+- [GV99] H. Guillard, C. Viozat, On the behaviour of upwind schemes in the low Mach number limit, *Computers & Fluids* 28 (1999) 63–86. doi:10.1016/S0045-7930(98)00017-6
+- [H07] J.-M. Hérard, A three-phase flow model, *Math. Comput. Modelling* 45 (2007) 732–755. Exact correspondence of its closure with C1 [to verify]. doi:10.1016/j.mcm.2006.07.018
+- [HM19] J.-M. Hérard, H. Mathis, A three-phase flow model with two miscible phases, *ESAIM: M2AN* 53 (2019) 1373–1389. doi:10.1051/m2an/2019028 (bibliographic data confirmed; content not reviewed here)
+- [H16] J.-M. Hérard, A class of compressible multiphase flow models, *C. R. Math. Acad. Sci. Paris* 354 (2016) 954–959. (Barotropic models.) doi:10.1016/j.crma.2016.07.004
 - [IH11] M. Ishii, T. Hibiki, *Thermo-Fluid Dynamics of Two-Phase Flow*, 2nd ed., Springer, 2011.
-- [IT92] E. Isaacson, B. Temple, Nonlinear resonance in systems of conservation laws, *SIAM J. Appl. Math.* 52 (1992) 1260–1278.
-- [K01] A.K. Kapila, R. Menikoff, J.B. Bdzil, S.F. Son, D.S. Stewart, Two-phase modeling of deflagration-to-detonation transition in granular materials: reduced equations, *Phys. Fluids* 13 (2001) 3002–3024.
-- [KM82] S. Klainerman, A. Majda, Compressible and incompressible fluids, *Comm. Pure Appl. Math.* 35 (1982) 629–651.
-- [KT05] D. Kröner, M.D. Thanh, Numerical solutions to compressible flows in a nozzle with variable cross-section, *SIAM J. Numer. Anal.* 43 (2005) 796–824.
-- [LMS04] O. Le Métayer, J. Massoni, R. Saurel, Elaborating equations of state of a liquid and its vapor for two-phase flow models, *Int. J. Therm. Sci.* 43 (2004) 265–276. [to verify; source of the stiffened-gas form only, the parameter values in the scripts are illustrative]
-- [LT03] P.G. LeFloch, M.D. Thanh, The Riemann problem for fluid flows in a nozzle with discontinuous cross-section, *Commun. Math. Sci.* 1 (2003) 763–797.
-- [Lund12] H. Lund, A hierarchy of relaxation models for two-phase flow, *SIAM J. Appl. Math.* 72 (2012) 1713–1741.
-- [MHR16] S. Müller, M. Hantke, P. Richter, Closure conditions for non-equilibrium multi-component models, *Continuum Mech. Thermodyn.* 28 (2016) 1157–1189. [pages and content details to verify]
-- [P06] C. Parés, Numerical methods for nonconservative hyperbolic systems: a theoretical framework, *SIAM J. Numer. Anal.* 44 (2006) 300–321.
+- [IT92] E. Isaacson, B. Temple, Nonlinear resonance in systems of conservation laws, *SIAM J. Appl. Math.* 52 (1992) 1260–1278. doi:10.1137/0152073
+- [K01] A.K. Kapila, R. Menikoff, J.B. Bdzil, S.F. Son, D.S. Stewart, Two-phase modeling of deflagration-to-detonation transition in granular materials: reduced equations, *Phys. Fluids* 13 (2001) 3002–3024. doi:10.1063/1.1398042
+- [KM82] S. Klainerman, A. Majda, Compressible and incompressible fluids, *Comm. Pure Appl. Math.* 35 (1982) 629–651. doi:10.1002/cpa.3160350503
+- [KT05] D. Kröner, M.D. Thanh, Numerical solutions to compressible flows in a nozzle with variable cross-section, *SIAM J. Numer. Anal.* 43 (2005) 796–824. doi:10.1137/040607460
+- [LMS04] O. Le Métayer, J. Massoni, R. Saurel, Elaborating equations of state of a liquid and its vapor for two-phase flow models, *Int. J. Therm. Sci.* 43 (2004) 265–276. In French (journal translation of the title); source of the stiffened-gas form only, the parameter values in the scripts are illustrative. doi:10.1016/j.ijthermalsci.2003.09.002
+- [LT03] P.G. LeFloch, M.D. Thanh, The Riemann problem for fluid flows in a nozzle with discontinuous cross-section, *Commun. Math. Sci.* 1 (2003) 763–797. doi:10.4310/CMS.2003.v1.n4.a6
+- [Lund12] H. Lund, A hierarchy of relaxation models for two-phase flow, *SIAM J. Appl. Math.* 72 (2012) 1713–1741. doi:10.1137/12086368X
+- [MHR16] S. Müller, M. Hantke, P. Richter, Closure conditions for non-equilibrium multi-component models, *Continuum Mech. Thermodyn.* 28 (2016; online 2015) 1157–1189. Details of the final closure [to verify]. doi:10.1007/s00161-015-0468-8
+- [P06] C. Parés, Numerical methods for nonconservative hyperbolic systems: a theoretical framework, *SIAM J. Numer. Anal.* 44 (2006) 300–321. doi:10.1137/050628052
 - [PLA99] J.M. Prausnitz, R.N. Lichtenthaler, E.G. de Azevedo, *Molecular Thermodynamics of Fluid-Phase Equilibria*, 3rd ed., Prentice Hall, 1999.
-- [SA99] R. Saurel, R. Abgrall, A multiphase Godunov method for compressible multifluid and multiphase flows, *J. Comput. Phys.* 150 (1999) 425–467.
-- [SPA08] R. Saurel, F. Petitpas, R. Abgrall, Modelling phase transition in metastable liquids: application to cavitating and flashing flows, *J. Fluid Mech.* 607 (2008) 313–350.
-- [SWK06] D.W. Schwendeman, C.W. Wahle, A.K. Kapila, The Riemann problem and a high-resolution Godunov method for a model of compressible two-phase flow, *J. Comput. Phys.* 212 (2006) 490–526.
-- [TT10] S.A. Tokareva, E.F. Toro, HLLC-type Riemann solver for the Baer–Nunziato equations of compressible two-phase flow, *J. Comput. Phys.* 229 (2010) 3573–3604.
-- [Tur87] E. Turkel, Preconditioned methods for solving the incompressible and low speed compressible equations, *J. Comput. Phys.* 72 (1987) 277–298.
-- [ZS10] X. Zhang, C.-W. Shu, On positivity-preserving high order discontinuous Galerkin schemes for compressible Euler equations on rectangular meshes, *J. Comput. Phys.* 229 (2010) 8918–8934.
+- [SA99] R. Saurel, R. Abgrall, A multiphase Godunov method for compressible multifluid and multiphase flows, *J. Comput. Phys.* 150 (1999) 425–467. doi:10.1006/jcph.1999.6187
+- [SPA08] R. Saurel, F. Petitpas, R. Abgrall, Modelling phase transition in metastable liquids: application to cavitating and flashing flows, *J. Fluid Mech.* 607 (2008) 313–350. doi:10.1017/S0022112008002061
+- [SWK06] D.W. Schwendeman, C.W. Wahle, A.K. Kapila, The Riemann problem and a high-resolution Godunov method for a model of compressible two-phase flow, *J. Comput. Phys.* 212 (2006) 490–526. doi:10.1016/j.jcp.2005.07.012
+- [TT10] S.A. Tokareva, E.F. Toro, HLLC-type Riemann solver for the Baer–Nunziato equations of compressible two-phase flow, *J. Comput. Phys.* 229 (2010) 3573–3604. doi:10.1016/j.jcp.2010.01.016
+- [Tur87] E. Turkel, Preconditioned methods for solving the incompressible and low speed compressible equations, *J. Comput. Phys.* 72 (1987) 277–298. doi:10.1016/0021-9991(87)90084-2
+- [ZS10] X. Zhang, C.-W. Shu, On positivity-preserving high order discontinuous Galerkin schemes for compressible Euler equations on rectangular meshes, *J. Comput. Phys.* 229 (2010) 8918–8934. doi:10.1016/j.jcp.2010.08.016
