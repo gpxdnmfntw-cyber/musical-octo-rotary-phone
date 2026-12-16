@@ -301,7 +301,7 @@ Mass transfer is taken at fixed $\alpha$ (no volume term). This is entropy-consi
 
 **Proposition 4.2 (proved here).** Every process conserves the total water mass ($m_1+m_2$), each NCG mass, the mixture momentum, the mixture energy and $\sum\alpha_k=1$. *Checked:* `t2_relaxation.py`.
 
-**Proposition 4.3 (proved here; entropy production).** The production of process $\pi$ is $J_\pi X_\pi$ (per unit volume). In particular:
+**Proposition 4.3 (proved here; entropy production).** A process with rate $J$ and affinity $X$ produces entropy $JX$ (per unit volume). In particular:
 - $\pi_{kl}=a\,p_k+(1-a)p_l$ and $\xi=K^P_{kl}(p_k-p_l)$ give $K^P(p_k-p_l)^2[(1-a)/T_k+a/T_l]$.
 - $V_{kl}=b\,u_k+(1-b)u_l$ and $f=K^U_{kl}(u_l-u_k)$ give $K^U(u_l-u_k)^2[(1-b)/T_k+b/T_l]$.
 - $Q=K^T_{kl}(T_l-T_k)$ gives $K^T(T_l-T_k)^2/(T_kT_l)$.
@@ -323,7 +323,7 @@ which is symmetric and reduces to $(g_l-g_k)/T+\sigma_k-\sigma_l$ at thermal equ
 
 ### 4.2 $\alpha$-scaled rates and vanishing phases
 
-**Proposition 4.5 (proved here, except the Lipschitz claim at $x_j\to0$, which is a sketch).** Take
+**Proposition 4.5 (proved here; the logarithmic exception in item 1 is treated only as a sketch).** Take
 $K^P_{kl}=\kappa^P_{kl}\alpha_k\alpha_l$, $K^U_{kl}=\kappa^U_{kl}\alpha_k\alpha_l$, $K^T_{kl}=\kappa^T_{kl}\alpha_k\alpha_l$ and $\nu_{kl}=\kappa^G_{kl}\alpha_k\alpha_l$, with $\kappa\ge0$ bounded and continuous in the intensive state. Consider the relaxation ODE in intensive variables:
 $\dot\rho_k=(\Gamma_k-\rho_kR_k)/\alpha_k$, $\dot u_k=(\mathcal M_k-u_k\Gamma_k)/m_k$, $\dot e_k=(\mathcal E_k-u_k\mathcal M_k+(\tfrac12u_k^2-e_k)\Gamma_k)/m_k$, together with $\dot\alpha_k=R_k$. Then:
 1. The right-hand sides are bounded uniformly as $\alpha_k\to0$. Every exchange of phase $k$ is $O(\alpha_k)$, and dividing by $m_k=\alpha_k\rho_k$ leaves a bounded per-mass rate. The only exception is the $\ln x_j$ term of $\mathsf G$, which grows logarithmically and only in the direction of increasing $m_j$ (evaporation into dry gas).
@@ -518,7 +518,7 @@ $$
 $$
 Here $\mathcal E^{\rm tot},\mathcal M^{\rm tot}$ include relaxation and wall terms; gravity cancels. The last sum vanishes identically under C1, and at pressure equilibrium under C2.
 
-*Proof.* Multiply the pressure equation of Lemma 5.1, with its source terms $c^2(\Gamma-\rho R)/\alpha+\rho\Upsilon\,T\,\dot s|_{\rm src}$, where $m T\dot s|_{\rm src}=\mathcal E-u\mathcal M+(\tfrac12u^2-h)\Gamma+pR$ (Lemma 2.1), by $\alpha_k/(\rho_kc_k^2)$ and sum. Use $\sum R_k=0$ and $\sum\partial_s\alpha_k=0$. Under C1, $F_k=0$ for $k\in\mathcal G$ and $d_1=0$. Under C2, $F_k=\theta_k\sum p_l\partial_s\alpha_l=0$ when all $p_l$ are equal. ∎ *Checked* (homogeneous part) by `t2_subchar.py`.
+*Proof.* Multiply the pressure equation of Lemma 5.1, with its source terms $c^2(\Gamma-\rho R)/\alpha+\rho\Upsilon\,T\,\dot s|_{\rm src}$, where $m T\dot s|_{\rm src}=\mathcal E-u\mathcal M+(\tfrac12u^2-h)\Gamma+pR$ (Lemma 2.1), by $\alpha_k/(\rho_kc_k^2)$ and sum. Use $\sum R_k=0$ and $\sum\partial_s\alpha_k=0$. Under C1, $F_k=0$ for $k\in\mathcal G$ and $d_1=0$. Under C2, $F_k=\theta_k\sum p_l\partial_s\alpha_l=0$ when all $p_l$ are equal. ∎ *Checked* (homogeneous part and source part) by `t2_subchar.py`.
 
 **Proposition 8.2 (formal asymptotics; sketch).** Let $M\to0$ with $\mathrm{Fr}=O(1)$, well-prepared data, and leading-order pressure equilibrium. Expand $p_k=P^{(0)}+MP^{(1)}+M^2p^{(2)}_k$. Then:
 - The $M^{-2}$ and $M^{-1}$ momentum balances give $\alpha_k\partial_sP^{(0,1)}=0$. So $P^{(0)}=P^{(1)}=P_0(t)$ is uniform on each connected component that has no open pressure boundary.
@@ -655,7 +655,7 @@ Setup: `python3 -m venv /tmp/t2venv && /tmp/t2venv/bin/pip install sympy mpmath 
 | `t2_eigen.py` | Lemma 5.1, Props. 5.2–5.5, 7.1 | mpmath (50 digits), stiffened gas, $n=2,3$, C1/C2/Cg | 91/91 |
 | `t2_wellbalanced.py` | Prop. 6.1, Remark 6.2 | mpmath, $n=1,2,3$ | 25/25 |
 | `t2_relaxation.py` | Props. 3.3, 3.4, 4.2, 4.3, 4.5 | SymPy generic EOS ($n=3$); NumPy RK4 relaxation ODE (water/steam/N₂, trace phases) | 36/36 |
-| `t2_subchar.py` | Props. 3.5, 4.6, 8.1, Remark 4.7 | random sampling; SymPy | 7/7 |
+| `t2_subchar.py` | Props. 3.5, 4.6, 8.1, Remark 4.7 | random sampling; SymPy | 8/8 |
 
 Not checked by script: Prop. 1.3, Prop. 3.2 (formal), Prop. 7.2, Prop. 8.2 (formal), Remarks 6.3 and 7.3.
 

@@ -4,7 +4,7 @@ Claims checked (T2 section numbers):
   Prop 4.6  Wood (pressure-relaxed, one velocity) speed <= frozen speed: rho c_W^2 <= sum alpha_k rho_k c_k^2.
   Remark 4.7  c_W can be far below every phase speed (water/steam example printed).
   Prop 3.5  ideal-gas mixture: p-T-relaxed speed <= p-relaxed (Wood) speed <= frozen speed.
-  Prop 8.1  sum_k alpha_k/(rho_k c_k^2) x (pressure equation of phase k) gives
+  Prop 8.1  (incl. relaxation source part) sum_k alpha_k/(rho_k c_k^2) x (pressure equation of phase k) gives
             (1/A) d_s(A sum_k alpha_k u_k) + sum_k alpha_k D_k p_k/(rho_k c_k^2) = sources, the
             closure term vanishing for C1 identically and for C2 at pressure equilibrium.
 """
@@ -81,5 +81,19 @@ for clo in ["C1", "C2"]:
     ok2 = sp.simplify(closure_term) == 0
     R.check(ok1, f"{clo}: weighted sum of pressure equations = divergence of A-weighted volume flux + sum alpha D_k p_k/(rho c^2) - closure term")
     R.check(ok2, f"{clo}: closure term vanishes ({'identically' if clo == 'C1' else 'at pressure equilibrium'})")
+
+# source part of Prop 8.1 (single phase, generic EOS p(rho,e)): alpha/(rho c^2) * dp/dt|_src
+a_, r_, u_, e_, p_, pr, pe = sp.symbols("alpha rho u e p p_rho p_e", positive=True)
+Gm, Rv, Mv, Ev = sp.symbols("Gamma R M E_src", real=True)
+m_ = a_ * r_
+rdot = (Gm - r_ * Rv) / a_
+edot = (Ev - u_ * Mv + (u_**2 / 2 - e_) * Gm) / m_
+c2 = pr + p_ * pe / r_**2
+Ups = pe / r_
+h_ = e_ + p_ / r_
+lhs = a_ / (r_ * c2) * (pr * rdot + pe * edot)
+rhs = Gm / r_ - Rv + Ups * (Ev - u_ * Mv + (u_**2 / 2 - h_) * Gm + p_ * Rv) / (r_ * c2)
+R.check(sp.simplify(lhs - rhs) == 0,
+        "Prop 8.1 source part: alpha p_dot/(rho c^2) = Gamma/rho - R + Ups (E - u M + (u^2/2 - h) Gamma + p R)/(rho c^2)")
 
 R.finish()
