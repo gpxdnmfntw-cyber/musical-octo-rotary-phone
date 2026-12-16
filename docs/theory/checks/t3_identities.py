@@ -86,6 +86,21 @@ chk.ok(zero(sp.diff(gA, e) - (v * sp.diff(pA, e) - S * sp.diff(TA, e)))
        and zero(sp.diff(gA, v) - (v * sp.diff(pA, v) - S * sp.diff(TA, v))),
        "P3.4  dg = v dp - s dT holds identically for (T, p, g) derived from any s(v, e)")
 
+# Hessians in other variables (P3.3): which function must be concave
+m_ = sp.Symbol("m", positive=True)                      # m = rho e
+Hve = sp.Matrix([[Svv, Sve], [Sve, See]])
+Scons = rho * S.subs({v: 1 / rho, e: m_ / rho}, simultaneous=True)   # rho s as function of (rho, m)
+Hcons = sp.hessian(Scons, (rho, m_))
+Bm = sp.Matrix([[-v, 0], [-e, 1]])
+rhs = (Bm.T * Hve * Bm / rho).subs({v: 1 / rho, e: m_ / rho}, simultaneous=True)
+chk.ok(all(zero(Hcons[i, j] - rhs[i, j]) for i in range(2) for j in range(2)),
+       "P3.3  Hess_(rho, rho e)(rho s) = (1/rho) B^T Hess_(v,e)(s) B,  B = [[-v,0],[-e,1]]  (congruence)")
+Hre = sp.Matrix([[srr, sre], [sre, see]])
+Cm = sp.diag(-1 / rho ** 2, 1)
+rhs2 = (Cm.T * Hve * Cm).subs(v, 1 / rho) + sp.diag(2 * Sv.subs(v, 1 / rho) / rho ** 3, 0)
+chk.ok(all(zero(Hre[i, j] - rhs2[i, j]) for i in range(2) for j in range(2)),
+       "P3.3  Hess_(rho,e)(s) = C^T Hess_(v,e)(s) C + diag(2 v^3 p/T, 0): NOT a congruence")
+
 # first-order sensitivity of c^2 (P7.1)
 dSv, dSe, dSvv, dSve, dSee, eps = sp.symbols("dSv dSe dSvv dSve dSee epsilon")
 jet = sp.symbols("j_v j_e j_vv j_ve j_ee")
@@ -202,6 +217,8 @@ def c2_rho_e(s):
         se_ ** 2 * sp.diff(s, rho, 2) - 2 * se_ * sr_ * sp.diff(s, rho, e) + sr_ ** 2 * sp.diff(s, e, 2))
 
 
+chk.ok(zero(sp.diff(s_ig, rho, 2) - Rg / rho ** 2),
+       "ideal gas: d2s/drho2 = R/rho^2 > 0, so s(rho, e) is not concave although the gas is stable")
 chk.ok(zero(T_ig - e / cv0) and zero(p_ig - rho * Rg * T_ig)
        and zero(c2_rho_e(s_ig) - (1 + Rg / cv0) * Rg * T_ig),
        "ideal gas: s = c_v ln e - R ln rho gives T = e/c_v, p = rho R T, c^2 = gamma R T")
