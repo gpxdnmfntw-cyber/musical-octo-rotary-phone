@@ -20,6 +20,10 @@ RunResult iters(const Law& law, const Problem& pr, real cfl, P pc, bool exact_jv
   MarchOptions mo;
   mo.preconditioner = pc;
   mo.exact_jv = exact_jv;
+  // Krylov space large enough for the unpreconditioned reference (a resource limit, not
+  // a tolerance; at CFL 16 it needs ~700 GMRES iterations per Newton step).
+  mo.kinsol.krylov_max_dim = 50;
+  mo.kinsol.krylov_max_restarts = 20;
   return run<Law, N>(ctx, law, pr, 64, cfl, {}, mo, Init::project, false, ns);
 }
 
@@ -77,8 +81,6 @@ STDG_TEST(multi_component_system) {
     const index_t ia = sys.add(a);
     const index_t ib = sys.add(b);
     solver::KinsolOptions ko;
-    ko.fnorm_tol = 1e-12;
-    ko.eta_constant = 1e-4;
     solver::KinsolSolver kin(ctx, sys.problem({pc, true}), ko);
     std::vector<real> U(static_cast<std::size_t>(sys.size()));
     a.initial_guess(sys.slice(std::span<real>(U), ia));

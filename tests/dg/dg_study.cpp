@@ -43,7 +43,6 @@ std::vector<index_t> meshes(std::size_t N, real cfl) {
   return {16, 32, 64, 128};
 }
 
-real fnorm_tol = 1e-12;
 
 std::vector<index_t> burgers_meshes(std::size_t N, real cfl) {
   if (cfl <= 1) return N == 1 ? std::vector<index_t>{8, 16, 32, 64, 128} : std::vector<index_t>{8, 16, 32, 64};
@@ -52,7 +51,7 @@ std::vector<index_t> burgers_meshes(std::size_t N, real cfl) {
 
 void advection_table() {
   solver::Context ctx;
-  std::printf("\n(KINSOL fnorm_tol = %.0e)\n", fnorm_tol);
+  std::printf("\n(KINSOL default tolerances, ScalarSlab scaling: PLAN.md D16)\n");
   std::printf("\n### Linear advection, a = 1, T = 1, projection (= interpolation for linear f)\n\n");
   std::printf("| N | CFL | K | slabs | L2(T) | ord | L2 space-time | ord | downwind | ord | means | ord | mass drift |\n");
   std::printf("|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
@@ -63,7 +62,6 @@ void advection_table() {
         bool first = true;
         for (index_t K : meshes(N, cfl)) {
           MarchOptions mo;
-          mo.fnorm_tol = fnorm_tol;
           const RunResult r =
               run<LinearAdvection, n>(ctx, LinearAdvection{1.0}, advection(), K, cfl, {}, mo,
                                       Init::project, true, 0, meshes(N, cfl).front());
@@ -116,7 +114,7 @@ void iterations_table() {
   solver::Context ctx;
   using P = SlabSystem::Preconditioner;
   constexpr index_t K = 64;
-  std::printf("\n### Newton / Krylov iterations (K = %ld elements, dt = CFL dx / a_max, 3 slabs (Burgers: as many as fit before t = 0.6), eta = 1e-4, fnorm_tol = 1e-12)\n\n", K);
+  std::printf("\n### Newton / Krylov iterations (K = %ld elements, dt = CFL dx / a_max, 3 slabs (Burgers: as many as fit before t = 0.6), KINSOL defaults (Eisenstat-Walker forcing), Krylov 50 x 21 restarts)\n\n", K);
   std::printf("| problem | N | CFL | slabs | precond | J v | Newton/slab | Krylov/Newton | max Krylov/slab | residual evals/slab | converged |\n");
   std::printf("|---|---|---|---|---|---|---|---|---|---|---|\n");
   for (int prob = 0; prob < 2; ++prob)
@@ -129,6 +127,8 @@ void iterations_table() {
               MarchOptions mo;
               mo.preconditioner = pc;
               mo.exact_jv = ex == 1;
+              mo.kinsol.krylov_max_dim = 50;  // study: room for unpreconditioned GMRES
+              mo.kinsol.krylov_max_restarts = 20;
               const Problem pr = prob == 0 ? advection() : burgers();
               const real dt = cfl / (static_cast<real>(K) * pr.amax);
               index_t ns = 3;
@@ -240,7 +240,6 @@ void p0_table() {
 int main(int argc, char** argv) {
   const std::string what = argc > 1 ? argv[1] : "all";
   const bool all = what == "all";
-  if (argc > 2) fnorm_tol = std::stod(argv[2]);
   if (all || what == "advection") advection_table();
   if (all || what == "burgers") {
     burgers_table(VolumeIntegration::projection, FaceSpeed::slab_max,

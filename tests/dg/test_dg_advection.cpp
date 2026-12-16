@@ -85,8 +85,7 @@ void energy_identity(real cfl, real a) {
     }
     worst = std::max(worst, std::abs(e_new + jt + js - e_old) / e_old);
   };
-  MarchOptions mo;
-  mo.fnorm_tol = 1e-13;
+  const MarchOptions mo;
   const MarchStats st = march(ctx, s, 4, dt, mo, cb);
   STDG_CHECK(st.converged);
   std::printf("  energy identity N=%zu CFL=%g a=%g: max relative defect %.1e\n", N, cfl, a, worst);

@@ -17,6 +17,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check representation rule (PLAN.md D15)
         run: python3 tools/ci/check_chebyshev_only.py
+  readme-sync:
+    name: README sync
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check README mentions every module, document and option
+        run: python3 tools/ci/check_readme_sync.py .
   build-test:
     name: ${{ matrix.compiler }}
     runs-on: ubuntu-24.04

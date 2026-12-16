@@ -29,6 +29,7 @@
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <limits>
 #include <span>
 #include <utility>
 #include <vector>
@@ -108,6 +109,11 @@ public:
   /// Degree of the grid on which the volume flux is formed: pN (projection), N (interp.).
   static constexpr std::size_t G = Law::flux_degree >= 1 ? Law::flux_degree * N : N;
   static constexpr std::size_t g1 = G + 1;
+  /// Degree of the padded tau-grid for NON-polynomial face terms (Godunov flux, pointwise
+  /// Rusanov dissipation) in projection mode, issue #29 amendment: Pi_N I_M with
+  /// M >= max(pN, 2N+1). In interpolation mode those terms use the N-grid (I_N).
+  static constexpr std::size_t Mf = G > 2 * N + 1 ? G : 2 * N + 1;
+  static constexpr std::size_t mf1 = Mf + 1;
 
   ScalarSlab(Law law, PeriodicMesh mesh, SlabOptions opt = {})
       : law_(law), mesh_(mesh), opt_(opt), prev_(static_cast<std::size_t>(mesh.elements) * n1) {
@@ -225,6 +231,42 @@ public:
                              std::span<real> jv) const override {
     tangent(u.of(self), v.of(self), jv);
     return true;
+  }
+  /// KINSOL scaling (PLAN.md D16: default tolerances, scaling from the discretization).
+  ///   u_scale = 1/s,  s = max(|u^n|, |U0|) over the slab (state magnitude; scsteptol =
+  ///                    uround^(2/3) is then a relative Newton step of 3.7e-11);
+  ///   f_scale_e = uround^(1/3) / rho_e,  rho_e = gamma_nb ||J_e||_inf s,
+  /// where J_e is the exact element block at U0, gamma_n = n u / (1 - n u), u = eps/2 the
+  /// unit roundoff and uround = eps KINSOL's constant.
+  /// rho_e is the standard a priori bound of the rounding error of evaluating a residual
+  /// with terms of size |J_e| |U| (inner dimension nb; N.J. Higham, "Accuracy and
+  /// Stability of Numerical Algorithms", 2nd ed., SIAM 2002, Ch. 3). The default
+  /// fnormtol = uround^(1/3) therefore stops exactly when |R_i| <= rho_e: the slab equations
+  /// hold to the accuracy with which they can be evaluated. No tolerance is chosen.
+  void scaling(const SlabState& u0, index_t self, std::span<real> u_scale,
+               std::span<real> f_scale) const override {
+    const auto U = u0.of(self);
+    real smag = 0;
+    for (const real x : prev_) smag = std::max(smag, std::abs(x));
+    for (const real x : U) smag = std::max(smag, std::abs(x));
+    if (!(smag > 0)) smag = 1;  // zero data: any scale; residual then measured absolutely
+    std::fill(u_scale.begin(), u_scale.end(), 1 / smag);
+    constexpr real u = std::numeric_limits<real>::epsilon() / 2;
+    constexpr real gamma = static_cast<real>(nb) * u / (1 - static_cast<real>(nb) * u);
+    // KINSOL's uround is the machine epsilon (SUN_UNIT_ROUNDOFF = DBL_EPSILON).
+    const real fnormtol = std::cbrt(std::numeric_limits<real>::epsilon());
+    std::vector<real> B(nb * nb);
+    for (index_t e = 0; e < elements(); ++e) {
+      element_jacobian(U, e, B);
+      real nrm = 0;
+      for (std::size_t r = 0; r < nb; ++r) {
+        real row = 0;
+        for (std::size_t c = 0; c < nb; ++c) row += std::abs(B[r * nb + c]);
+        nrm = std::max(nrm, row);
+      }
+      const real rho = gamma * nrm * smag;
+      std::fill_n(f_scale.begin() + static_cast<std::ptrdiff_t>(off(e)), nb, fnormtol / rho);
+    }
   }
 
   // ---------------------------------------------------------------- kernels
@@ -422,13 +464,16 @@ private:
     std::array<real, g1 * g1> df{};  ///< f'(u) on the G-grid
   };
   struct FaceLin {
-    std::array<real, g1> dfL{}, dfR{};  ///< f'(u_L), f'(u_R) on the tau G-grid
-    std::array<real, n1> uL{}, uR{};    ///< traces at the tau N-grid (CGL)
-    std::array<real, n1> s{}, ds_dL{}, ds_dR{};  ///< pointwise speed and derivatives
-    std::array<real, n1> gL{}, gR{};    ///< Godunov dG/du_L, dG/du_R at the N-grid
+    std::array<real, g1> dfL{}, dfR{};  ///< f'(u_L), f'(u_R) on the tau G-grid (flux traces)
+    std::array<real, n1> uL{}, uR{};    ///< traces at the tau N-grid (slab-max speed)
+    // non-polynomial terms, on the tau grid of nonpoly_values (Mf-grid or N-grid)
+    std::array<real, mf1> qL{}, qR{};            ///< traces
+    std::array<real, mf1> fqL{}, fqR{};          ///< f'(u_L), f'(u_R)
+    std::array<real, mf1> s{}, ds_dL{}, ds_dR{};  ///< pointwise speed and derivatives
+    std::array<real, mf1> gL{}, gR{};            ///< Godunov dG/du_L, dG/du_R
     series<N> du{};                     ///< u_R - u_L (series)
-    real smax = 0;                      ///< slab-max speed
-    std::size_t kmax = 0;               ///< node attaining smax
+    real smax = 0;                      ///< slab-max speed (over the tau N-grid)
+    std::size_t kmax = 0;               ///< N-grid node attaining smax
     bool max_left = true;               ///< ... on the left (true) or right state
   };
 
@@ -462,6 +507,8 @@ private:
     std::copy(lp.begin(), lp.end(), lp_.begin());
     std::copy(lm.begin(), lm.end(), lm_.begin());
     Vg_ = padded_vandermonde<N, G>();
+    Vf_ = padded_vandermonde<N, Mf>();
+    Pf_ = detail::mat_mul(l2_projection_matrix<Mf, N>(), cheb::values_to_coeffs_matrix<Mf>());
     // A_tau = Pi_{G->N} W_G (projection) or W_N (interpolation, G may still be > N when the
     // law is polynomial; then the grid is the N-grid).
     if (opt_.volume == VolumeIntegration::projection) {
@@ -568,34 +615,50 @@ private:
     }
   }
 
+  /// Values of a tau-series on the grid of the non-polynomial face terms: the padded
+  /// Mf-grid (projection) or the N-grid (interpolation); returns the number of nodes.
+  std::size_t nonpoly_values(const series<N>& t, std::array<real, mf1>& out) const noexcept {
+    out.fill(0);
+    if (projection()) {
+      out = cheb::matvec(Vf_, t);
+      return mf1;
+    }
+    const auto v = cheb::matvec(cheb::coeffs_to_values_matrix<N>(), t);
+    std::copy(v.begin(), v.end(), out.begin());
+    return n1;
+  }
+  /// Pi_N I_Mf (projection) or I_N (interpolation) of values on that grid.
+  [[nodiscard]] series<N> nonpoly_coeffs(const std::array<real, mf1>& v) const noexcept {
+    if (projection()) return cheb::matvec(Pf_, v);
+    std::array<real, n1> w{};
+    std::copy(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(n1), w.begin());
+    return cheb::matvec(cheb::values_to_coeffs_matrix<N>(), w);
+  }
+
   void face_residual(const series<N>& uL, const series<N>& uR, series<N>& Dm,
                      series<N>& Dp) const {
+    if (opt_.flux == NumericalFlux::godunov) {
+      if constexpr (ScalarLawWithGodunov<Law>) {
+        // D^- = P [G - f(u_L)], D^+ = P [f(u_R) - G] with P = Pi_N I_Mf (projection) or
+        // I_N. Pi_N I_Mf f(u_L) = Pi_N f(u_L) exactly (deg f(u_L) = pN <= Mf), so the flux
+        // traces keep the volume representation (H).
+        std::array<real, mf1> qL{}, qR{}, m{}, p{};
+        const std::size_t nq = nonpoly_values(uL, qL);
+        nonpoly_values(uR, qR);
+        for (std::size_t k = 0; k < nq; ++k) {
+          const real g = law_.godunov(qL[k], qR[k]).g;
+          m[k] = g - law_.flux(qL[k]);
+          p[k] = law_.flux(qR[k]) - g;
+        }
+        Dm = nonpoly_coeffs(m);
+        Dp = nonpoly_coeffs(p);
+      }
+      return;
+    }
     std::array<real, g1> fL{}, fR{};
     face_grid(uL, fL);
     face_grid(uR, fR);
     const std::size_t ng = projection() ? g1 : n1;
-    if (opt_.flux == NumericalFlux::godunov) {
-      if constexpr (ScalarLawWithGodunov<Law>) {
-        // D^- = I_N G - P f(u_L), D^+ = P f(u_R) - I_N G (P = Pi_N or I_N).
-        const auto& Vn = cheb::coeffs_to_values_matrix<N>();
-        const auto vL = cheb::matvec(Vn, uL);
-        const auto vR = cheb::matvec(Vn, uR);
-        std::array<real, n1> g{};
-        for (std::size_t k = 0; k < n1; ++k) g[k] = law_.godunov(vL[k], vR[k]).g;
-        const auto Gs = cheb::matvec(cheb::values_to_coeffs_matrix<N>(), g);
-        for (std::size_t k = 0; k < ng; ++k) {
-          fL[k] = law_.flux(fL[k]);
-          fR[k] = law_.flux(fR[k]);
-        }
-        const auto PfL = project_face(fL);
-        const auto PfR = project_face(fR);
-        for (std::size_t b = 0; b < n1; ++b) {
-          Dm[b] = Gs[b] - PfL[b];
-          Dp[b] = PfR[b] - Gs[b];
-        }
-      }
-      return;
-    }
     for (std::size_t k = 0; k < ng; ++k) {
       fL[k] = law_.flux(fL[k]);
       fR[k] = law_.flux(fR[k]);
@@ -603,19 +666,21 @@ private:
     series<N> c{};
     half_difference(fL, fR, c);
     series<N> diss{};  // (1/2) s (u_R - u_L)
-    const auto& Vn = cheb::coeffs_to_values_matrix<N>();
-    const auto vL = cheb::matvec(Vn, uL);
-    const auto vR = cheb::matvec(Vn, uR);
     if (opt_.speed == FaceSpeed::slab_max) {
+      const auto& Vn = cheb::coeffs_to_values_matrix<N>();
+      const auto vL = cheb::matvec(Vn, uL);
+      const auto vR = cheb::matvec(Vn, uR);
       real s = 0;
       for (std::size_t k = 0; k < n1; ++k)
         s = std::max({s, law_.max_speed(vL[k]), law_.max_speed(vR[k])});
       for (std::size_t b = 0; b < n1; ++b) diss[b] = 0.5 * s * (uR[b] - uL[b]);
     } else {
-      std::array<real, n1> d{};
-      for (std::size_t k = 0; k < n1; ++k)
-        d[k] = 0.5 * std::max(law_.max_speed(vL[k]), law_.max_speed(vR[k])) * (vR[k] - vL[k]);
-      diss = cheb::matvec(cheb::values_to_coeffs_matrix<N>(), d);
+      std::array<real, mf1> qL{}, qR{}, d{};
+      const std::size_t nq = nonpoly_values(uL, qL);
+      nonpoly_values(uR, qR);
+      for (std::size_t k = 0; k < nq; ++k)
+        d[k] = 0.5 * std::max(law_.max_speed(qL[k]), law_.max_speed(qR[k])) * (qR[k] - qL[k]);
+      diss = nonpoly_coeffs(d);
     }
     for (std::size_t b = 0; b < n1; ++b) {
       Dm[b] = c[b] - diss[b];
@@ -639,6 +704,8 @@ private:
       fl.dfL[k] = law_.flux_derivative(fl.dfL[k]);
       fl.dfR[k] = law_.flux_derivative(fl.dfR[k]);
     }
+    // slab-max speed over the tau N-grid; the tangent uses one element of the generalized
+    // Jacobian at ties (first arg-max node, left state preferred).
     const auto& Vn = cheb::coeffs_to_values_matrix<N>();
     fl.uL = cheb::matvec(Vn, uL);
     fl.uR = cheb::matvec(Vn, uR);
@@ -647,23 +714,34 @@ private:
     for (std::size_t k = 0; k < n1; ++k) {
       const real sl = law_.max_speed(fl.uL[k]);
       const real sr = law_.max_speed(fl.uR[k]);
+      const real sk = std::max(sl, sr);
+      if (sk > fl.smax) {
+        fl.smax = sk;
+        fl.kmax = k;
+        fl.max_left = sl >= sr;
+      }
+    }
+    // non-polynomial terms
+    const std::size_t nq = nonpoly_values(uL, fl.qL);
+    nonpoly_values(uR, fl.qR);
+    for (std::size_t k = 0; k < nq; ++k) {
+      const real ql = fl.qL[k], qr = fl.qR[k];
+      fl.fqL[k] = law_.flux_derivative(ql);
+      fl.fqR[k] = law_.flux_derivative(qr);
+      const real sl = law_.max_speed(ql);
+      const real sr = law_.max_speed(qr);
       if (sl >= sr) {
         fl.s[k] = sl;
-        fl.ds_dL[k] = law_.max_speed_derivative(fl.uL[k]);
+        fl.ds_dL[k] = law_.max_speed_derivative(ql);
         fl.ds_dR[k] = 0;
       } else {
         fl.s[k] = sr;
         fl.ds_dL[k] = 0;
-        fl.ds_dR[k] = law_.max_speed_derivative(fl.uR[k]);
-      }
-      if (fl.s[k] > fl.smax) {
-        fl.smax = fl.s[k];
-        fl.kmax = k;
-        fl.max_left = sl >= sr;
+        fl.ds_dR[k] = law_.max_speed_derivative(qr);
       }
       if constexpr (ScalarLawWithGodunov<Law>) {
         if (opt_.flux == NumericalFlux::godunov) {
-          const FluxValue g = law_.godunov(fl.uL[k], fl.uR[k]);
+          const FluxValue g = law_.godunov(ql, qr);
           fl.gL[k] = g.dg_duL;
           fl.gR[k] = g.dg_duR;
         }
@@ -673,6 +751,20 @@ private:
 
   void face_tangent(const FaceLin& fl, const series<N>& duL, const series<N>& duR,
                     series<N>& dDm, series<N>& dDp) const {
+    std::array<real, mf1> vL{}, vR{};
+    if (opt_.flux == NumericalFlux::godunov) {
+      const std::size_t nq = nonpoly_values(duL, vL);
+      nonpoly_values(duR, vR);
+      std::array<real, mf1> m{}, p{};
+      for (std::size_t k = 0; k < nq; ++k) {
+        const real dg = fl.gL[k] * vL[k] + fl.gR[k] * vR[k];
+        m[k] = dg - fl.fqL[k] * vL[k];
+        p[k] = fl.fqR[k] * vR[k] - dg;
+      }
+      dDm = nonpoly_coeffs(m);
+      dDp = nonpoly_coeffs(p);
+      return;
+    }
     std::array<real, g1> gL{}, gR{};
     face_grid(duL, gL);
     face_grid(duR, gR);
@@ -681,38 +773,27 @@ private:
       gL[k] *= fl.dfL[k];
       gR[k] *= fl.dfR[k];
     }
-    const auto& Vn = cheb::coeffs_to_values_matrix<N>();
-    const auto& Wn = cheb::values_to_coeffs_matrix<N>();
-    const auto vL = cheb::matvec(Vn, duL);
-    const auto vR = cheb::matvec(Vn, duR);
-    if (opt_.flux == NumericalFlux::godunov) {
-      std::array<real, n1> g{};
-      for (std::size_t k = 0; k < n1; ++k) g[k] = fl.gL[k] * vL[k] + fl.gR[k] * vR[k];
-      const auto dG = cheb::matvec(Wn, g);
-      const auto PfL = project_face(gL);
-      const auto PfR = project_face(gR);
-      for (std::size_t b = 0; b < n1; ++b) {
-        dDm[b] = dG[b] - PfL[b];
-        dDp[b] = PfR[b] - dG[b];
-      }
-      return;
-    }
     series<N> c{};
     half_difference(gL, gR, c);
     series<N> diss{};
     if (opt_.speed == FaceSpeed::slab_max) {
       const std::size_t k = fl.kmax;
-      const real ds = fl.max_left ? fl.ds_dL[k] * vL[k] : fl.ds_dR[k] * vR[k];
+      const auto& Vn = cheb::coeffs_to_values_matrix<N>();
+      const auto& row = fl.max_left ? duL : duR;
+      real dv = 0;
+      for (std::size_t b = 0; b < n1; ++b) dv += Vn(k, b) * row[b];
+      const real ds = law_.max_speed_derivative(fl.max_left ? fl.uL[k] : fl.uR[k]) * dv;
       for (std::size_t b = 0; b < n1; ++b)
         diss[b] = 0.5 * (ds * fl.du[b] + fl.smax * (duR[b] - duL[b]));
     } else {
-      const auto Du = cheb::matvec(Vn, fl.du);
-      std::array<real, n1> d{};
-      for (std::size_t k = 0; k < n1; ++k) {
+      const std::size_t nq = nonpoly_values(duL, vL);
+      nonpoly_values(duR, vR);
+      std::array<real, mf1> d{};
+      for (std::size_t k = 0; k < nq; ++k) {
         const real ds = fl.ds_dL[k] * vL[k] + fl.ds_dR[k] * vR[k];
-        d[k] = 0.5 * (ds * Du[k] + fl.s[k] * (vR[k] - vL[k]));
+        d[k] = 0.5 * (ds * (fl.qR[k] - fl.qL[k]) + fl.s[k] * (vR[k] - vL[k]));
       }
-      diss = cheb::matvec(Wn, d);
+      diss = nonpoly_coeffs(d);
     }
     for (std::size_t b = 0; b < n1; ++b) {
       dDm[b] = c[b] - diss[b];
@@ -729,6 +810,8 @@ private:
   series<N> lp_{}, lm_{};
   matrix<g1, n1> Vg_{};
   matrix<n1, g1> At_{}, Ax_{};
+  matrix<mf1, n1> Vf_{};
+  matrix<n1, mf1> Pf_{};
 };
 
 }  // namespace stdg::dg

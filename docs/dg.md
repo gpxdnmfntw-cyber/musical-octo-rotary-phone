@@ -50,10 +50,21 @@ Numerical fluxes (`SlabOptions::flux`, `::speed`):
 - Rusanov, `FaceSpeed::slab_max` (default): one speed per face and slab,
   $s=\max_k\max(|f'(q_L(\tau_k))|,|f'(q_R(\tau_k))|)$ over the $\tau$-CGL nodes; then
   $\hat F=\frac12(f_L+f_R)-\frac s2(q_R-q_L)$ is a polynomial in $\tau$ and the face term is exact.
-- Rusanov, `FaceSpeed::pointwise`: $s(\tau_k)$ per node, dissipation $\mathcal I^\tau_N[s\Delta q]$
-  (T1 Prop. 6.8; single-valued, so conservative); this is the P0 setting.
-- exact Godunov for convex flux (`NumericalFlux::godunov`): non-polynomial, $\mathcal I^\tau_N\hat F$
-  with exact flux traces (projection) or CGL values (interpolation).
+- Rusanov, `FaceSpeed::pointwise`: pointwise speed $s(\tau)$; the dissipation $\frac12 s\Delta q$
+  is not polynomial (T1 Prop. 6.8; single-valued, so conservative); with `interpolation`
+  this is the P0 setting.
+- exact Godunov for convex flux (`NumericalFlux::godunov`): non-polynomial.
+
+**Non-polynomial face terms (#29 amendment).** With `projection`, the Godunov flux and the
+pointwise Rusanov dissipation are evaluated on the padded $\tau$-CGL grid of degree
+$M=\max(pN,2N+1)$ and then projected, $\Pi^\tau_N\mathcal I^\tau_M$. The flux traces inside $D^\mp$ go
+through the same operator: $\Pi_N\mathcal I_M f(q_L)=\Pi_N f(q_L)$ exactly, because $\deg f(q_L)=pN\le M$.
+Volume and face therefore share one representation of $f$, as (H) requires. With
+`interpolation`, all face terms are $\mathcal I^\tau_N$, consistent with the collocated volume.
+Before the review of PR #31, Godunov used $\mathcal I^\tau_N\hat G$ together with
+$\Pi^\tau_N f(q_L)$. In pure upwind flow that leaves $D^-=(\mathcal I_N-\Pi_N)f(q_L)\ne0$, and at
+CFL 5 the slab-end order fell from $2N+1$ to about $N+1$. `burgers_slab_end_order_cfl5` now
+asserts $2N+1$ for Godunov and Rusanov ($N=2$: 4.89, 4.89; $N=3$: 6.80, 6.80; $K=128\to256$).
 
 Initial data: $\Pi_N$ of a degree-64 CGL interpolant per element (C8, exact mass of the
 polynomial data), or CGL interpolation (P0 setting).
@@ -92,10 +103,35 @@ flux/volume options, $N=1,3,6$.
 Jacobian are all linearized at the current Newton iterate, with the branch it selects
 (slab-max arg-max node, sign of $|u|$, Godunov case). So the branches are frozen within a
 linear solve, as C10 requires; this is why exact $Jv$ is the default. A difference-quotient $Jv$
-re-evaluates the residual and can see a branch switch inside the increment. On discontinuous
-Burgers data ($N=3$, slab-max Rusanov, block-Jacobi or line preconditioner), the DQ variant
-failed in the first slab (KINSOL line search). Exact $Jv$ converges for every option
-(§4.3). For smooth data both work; §4.4 reports both.
+re-evaluates the residual and differentiates across the kink. The default initial guess
+($u^n$ extended constant in $\tau$) sits exactly on such a kink for every nonlinear law: the
+slab-max speed is a tie over all $\tau$-nodes at every face. $F$ is then not differentiable,
+and $v\mapsto[F(u+hv)-F(u)]/h$ is not linear in $v$. The exact tangent uses one element of
+the generalized Jacobian (first arg-max node, left state preferred). On the step data of
+§4.3 ($N=3$, slab-max, block-Jacobi or line) the DQ variant failed in Newton step 1 (KINSOL
+line search). The cause is the tie, not the discontinuity: the review of PR #31 broke the
+tie with a $10^{-6}T_1(\tau)$ perturbation of the initial guess, and DQ then converged with
+the same counts as exact $Jv$. Exact $Jv$ is the default in `SlabSystem::ProblemOptions` and
+`MarchOptions`; §4.4 reports both variants.
+
+**Stopping test: KINSOL defaults plus the discretization's scaling (PLAN.md D16).** KINSOL
+stops when $\|D_FF\|_\infty\le$ `fnormtol` $=\varepsilon^{1/3}$, or when the scaled step satisfies
+$\|D_u\delta u\|\le$ `scsteptol` $=\varepsilon^{2/3}$ ($\varepsilon$ = machine epsilon). `ScalarSlab::scaling`
+sets the scales from the initial guess at the start of every solve:
+- $D_u=1/s$, with $s=\max(|u^n|,|U_0|)$ over the slab (state magnitude);
+- $D_{F,e}=\varepsilon^{1/3}/\rho_e$ for the rows of element $e$, with $\rho_e=\gamma_{n_b}\|J_e\|_\infty s$, $\gamma_n=nu/(1-nu)$, $u=\varepsilon/2$, $n_b=(N+1)^2$, and $J_e$ the exact element block.
+
+$\rho_e$ is the standard a priori bound on the rounding error of a residual whose terms have
+size $|J_e||U|$ (Higham 2002, Ch. 3). The default `fnormtol` therefore stops exactly when
+$|R_i|\le\rho_e$: the slab equations hold as accurately as they can be evaluated. No
+tolerance is chosen; the forcing term is KINSOL's Eisenstat–Walker default. With this
+scaling every CTest case converges with the status `converged`, not `stalled`.
+Consequences:
+- multi-component and separate solves agree to $2\cdot10^{-15}$;
+- the energy identity holds to $\le8\cdot10^{-15}$;
+- mass drift on the step data is $\le1.3\cdot10^{-15}$.
+
+The tests assert only orders and round-off identities.
 
 ## 3. Multi-component slab system (design for L1+)
 
@@ -140,7 +176,7 @@ residual, tangent, element blocks and line blocks are generated from one kernel.
 
 Problems = P0's: advection $u_0=\sin2\pi x+0.3\cos4\pi x$, $T=1$; Burgers
 $u_0=0.5+0.25\sin2\pi x$, $T=0.3$ (breaking time 0.64). $\Pi_N$ initial data, KINSOL
-`fnorm_tol` $10^{-12}$ ($\|F\|_\infty$), Eisenstat–Walker replaced by $\eta=10^{-4}$, block-Jacobi.
+default tolerances with the scaling of §2 (D16), exact $Jv$, block-Jacobi.
 Convergence sequences halve $\Delta t$ with $\Delta x$ (slab count fixed on the coarsest mesh).
 
 ### 4.1 Linear advection: observed orders (finest pair)
@@ -161,9 +197,9 @@ Convergence sequences halve $\Delta t$ with $\Delta x$ (slab count fixed on the 
 - **Superconvergence at slab ends / downwind points:** downwind face values and element means
   converge with $2N+1$ for $N=1,2$ (2.99, 4.99). For $N\ge3$ the measured rates are between
   $N+2$ and $2N+2$ and erratic — the errors are $10^{-9}$–$10^{-12}$ after 32–64 slabs, and the
-  2N+1 superconvergence of upwind DG in the method-of-lines setting needs a special initial
-  projection (e.g. Cheng–Shu-type analyses), which the $L^2$ initial data here does not
-  provide. Not asserted for $N\ge3$.
+  $2N+1$ superconvergence of upwind DG in the method-of-lines setting is proved only with a
+  special initial projection, which the $L^2$ initial data here does not provide. Not
+  asserted for $N\ge3$.
 - Space-time energy identity (T1 Prop. 7.1) holds per slab to $\le7\cdot10^{-14}$ relative
   (N = 1, 3, 5; CFL 0.3 and 10; $a=\pm1$).
 - Conservation: $|\Delta\text{mass}-\frac{\Delta x}{2}\sum_i\iint\mathcal R_i|\le10^{-15}$ per slab and total
@@ -204,8 +240,8 @@ superconvergence needs the exact Galerkin product (T1 Rem. 4.6, item 3 of #29).
 - conservation: both to round-off (drift $\le7\cdot10^{-14}$; element balance (3.4) with
   single-valued flux to $\le1.2\cdot10^{-16}$, `test_dg_burgers.burgers_element_balance`, all
   six volume/flux/speed combinations).
-- Newton/Krylov: identical within ±0.5 iterations (default exact $Jv$, block-Jacobi, CFL 0.5:
-  3 Newton steps per slab, 3.5–4 on $K=8$; 4.0–5.4 Krylov iterations per Newton step).
+- Newton/Krylov: identical within ±0.5 iterations (default exact $Jv$, block-Jacobi, CFL 0.5,
+  KINSOL defaults: 5–6 Newton steps per slab, 2.3–3.5 Krylov iterations per Newton step).
 - cost per element (one core, $K=32$):
 
 | N | residual $\Pi_N$ [µs] | residual $\mathcal I_N$ [µs] | ratio | exact block $\Pi_N$ [µs] | $\mathcal I_N$ [µs] | ratio |
@@ -222,31 +258,49 @@ superconvergence needs the exact Galerkin product (T1 Rem. 4.6, item 3 of #29).
 
 ### 4.4 Newton/Krylov iterations ($K=64$, $\Delta t=\mathrm{CFL}\,\Delta x/a_{\max}$, 3 slabs; per slab / per Newton step)
 
-Advection $N=3$ (cf. T1 Rem. 5.4: 9, 9, 32, 112, 257 GMRES iterations at CFL 0.1…64):
+KINSOL defaults (D16): Eisenstat–Walker forcing, stop at the rounding level of the
+residual (§2). The study sets only the Krylov sizes, $50\times21$ restarts, for the
+unpreconditioned reference. `none` and `line` use the DQ $Jv$.
 
-| CFL | none: Krylov/Newton | block-Jacobi (DQ $Jv$) | block-Jacobi (exact $Jv$) | line | Newton/slab (BJ) |
+Advection $N=3$, Krylov iterations per Newton step (cf. T1 Rem. 5.4: 9, 9, 32, 112, 257 GMRES iterations at CFL 0.1…64):
+
+| CFL | none | block-Jacobi (DQ $Jv$) | block-Jacobi (exact $Jv$, default) | line | Newton/slab (BJ exact / line) |
 |---|---|---|---|---|---|
-| 0.1 | 12.0 | 3.5 | 3.5 | 1.0 | 2 |
-| 1 | 39.4 | 4.0 | 4.5 | 1.0 | 3 |
-| 4 | 146 | 10.4 | 9.7 | 1.0 | 3 |
-| 16 | 676 | 40.0 | 32.2 | 1.0 | 3 |
-| 64 | not converged (GMRES 50×21 exhausted) | 190 | 122 | 1.0 | 3.7 |
+| 0.1 | 6.5 | 2.0 | 2.0 | 1.0 | 5 / 2 |
+| 1 | 24.7 | 3.0 | 3.0 | 1.0 | 5 / 2 |
+| 4 | 85 | 7.0 | 6.8 | 1.0 | 6 / 2 |
+| 16 | 401 | 26.9 | 24.7 | 1.0 | 6 / 2 |
+| 64 | stalled (step test, $\|D_FF\|$ 8× above the stop) | 139 | 110 | 1.0 | 6 / 2 |
 
-Dependence on $N$ (block-Jacobi, DQ, Krylov per Newton at CFL 1 / 16 / 64): $N=1$: 4.9 / 48 / 133;
-$N=3$: 4.0 / 40 / 190; $N=6$: 3.3 / 32 / 201. Unpreconditioned: $N=1$: 20 / 270 / 873, $N=6$:
-75 / 1050 (max) / fails. Burgers $N=3$ (pre-shock): Newton 2–5 per slab (5 at CFL 16 with
-a single slab of length 0.27), Krylov/Newton block-Jacobi 3.5 / 4.7 / 10.3 / 33 at CFL 0.1 / 1 / 4 / 16,
-line 1.0 / 1.7 / 2.8 / 7.6 (the line Jacobian is lagged up to 10 Newton steps,
-`max_setup_calls`). Findings:
-- block-Jacobi removes the element-local stiffness (time derivative, liftings): 4–10× fewer
-  Krylov iterations than none at all CFL, and is $N$-independent; but grows $\propto$ CFL
-  (information crosses ≈ CFL elements per slab, T1 Rem. 5.4), as T1 predicted.
-- the line solve is CFL- and $N$-independent (exact), at ≈4× the setup cost: the
-  recommended default from L1 on (T1 C10, open question 1).
-- Newton: 2–3 iterations for linear problems (the inexact Newton with $\eta=10^{-4}$ and DQ $Jv$
-  with $O(\sqrt\varepsilon)$ error needs 2–3 steps to $10^{-12}$; exact $Jv$ + line: 1–2), 3–5 for
-  Burgers. Exact $Jv$ reduces Krylov iterations at large CFL by ≈30 % and residual
-  evaluations by 10–100× (tangent instead of DQ residual).
+**Dependence on $N$** (block-Jacobi, Krylov iterations per Newton step at CFL 1 / 16 / 64):
+
+| $N$ | DQ $Jv$ | exact $Jv$ | unpreconditioned |
+|---|---|---|---|
+| 1 | 3.4 / 37 / 113 | 3.4 / 34 / 73 | 12 / 188 / 638 |
+| 3 | 3.0 / 27 / 139 | 3.0 / 25 / 110 | 25 / 401 / stalled |
+| 6 | 2.6 / 24 / fails at 200 Newton steps | 2.6 / 22 / 121 | 46 / 851 / stalled |
+
+**Burgers $N=3$** (pre-shock; CFL 16 is a single slab of length 0.27): 5–7 Newton steps per slab.
+Krylov iterations per Newton step at CFL 0.1 / 1 / 4 / 16:
+- block-Jacobi: 2.0 / 3.0 / 6.6 / 21;
+- line: 1.0 / 1.2 / 2.2 / 5.1 (the line Jacobian is reused for up to 10 Newton steps, KINSOL's default `max_setup_calls`).
+
+Findings:
+- Block-Jacobi removes the element-local stiffness (time derivative, liftings). It needs
+  3–10× fewer Krylov iterations than no preconditioner at every CFL and does not depend
+  on $N$. It still grows ∝ CFL (information crosses ≈ CFL elements per slab), as T1
+  Rem. 5.4 predicts.
+- The line solve is independent of CFL and $N$ (exact for linear problems), at ≈4× the
+  setup cost. It is the recommended default from L1 on (T1 C10, open question 1).
+- Newton takes 5–6 steps per slab with block-Jacobi and 2 with the line solve. That is more
+  than with the earlier hand-set $\eta=10^{-4}$ and $\|F\|\le10^{-12}$: Eisenstat–Walker starts
+  with loose linear solves, and the stop is now the rounding level.
+- Exact $Jv$ cuts Krylov iterations at CFL ≥ 16 by 8–35 % and residual evaluations by
+  10–100× (one tangent instead of one DQ residual per Krylov iteration).
+- The DQ variants can end `stalled`: KINSOL's step test fires before the residual
+  reaches its rounding level ($\|D_FF\|$ 6–15× above the stop). One DQ run, $N=6$ at CFL 64,
+  needs more than 200 Newton steps. This is a property of the $O(\sqrt\varepsilon)$ DQ
+  directional derivative. The default (exact $Jv$) converges in every case.
 
 ### 4.5 Comparison with the Python prototype P0
 
@@ -268,7 +322,8 @@ P0 = `prototypes/python/stdg1d.py` (branch `claude/p0-python-prototype`, commit 
 
 All 32 P0 cases ($N=1..4$, $K=8,16$, advection CFL 0.5/10, Burgers CFL 0.5/2) agree to
 $\le2\cdot10^{-9}$ relative; the differences are the two codes' nonlinear stopping tests
-(P0: rms residual $10^{-12}$ on nodal values; here $\|F\|_\infty\le10^{-12}$ on coefficients).
+(P0: rms residual $10^{-12}$ on nodal values; here KINSOL defaults with the rounding-level
+scaling of §2).
 `test_dg_burgers.reproduces_p0` asserts the eight cases above to $10^{-7}$.
 
 ### 4.6 Coverage of T1 §9 (tests for L0-D)
@@ -305,7 +360,7 @@ $3\cdot10^{-16}$ (round-off).
 | `include/stdg/dg/block_tridiagonal.hpp`, `src/dg/block_tridiagonal.cpp` | (cyclic) block-tridiagonal factorization (line preconditioner) |
 | `include/stdg/dg/march.hpp` | `march()`: slab-by-slab driver with statistics and conservation diagnostics |
 | `tests/dg/test_dg_*.cpp` | CTest (label `dg`, ≈12 s total); `test_dg_theory`: T1 §9 tests 3, 6, 7 |
-| `tests/dg/dg_study.cpp` | the tables above: `dg_study {advection,burgers,compare,iterations,p0,all} [fnorm_tol]` |
+| `tests/dg/dg_study.cpp` | the tables above: `dg_study {advection,burgers,compare,iterations,p0,all}` |
 
 ## 6. Deviations and limitations
 
@@ -315,16 +370,28 @@ $3\cdot10^{-16}$ (round-off).
   no positivity, no shock capturing (D6, later layers). KINSOL line search is the default
   globalization.
 - Downwind/slab-end superconvergence ($2N+1$) is asserted only for $N=1,2$ (§4.1).
-- Unpreconditioned GMRES does not converge within $50\times21$ iterations at CFL 64 for $N\ge3$
-  (reported as `stalled`); this is the expected behaviour, not tuned away.
+- Unpreconditioned GMRES with DQ $Jv$ ends `stalled` at CFL 64 for $N\ge3$ (§4.4). This is
+  expected and is not tuned away.
 - Periodic uniform mesh only; boundary conditions (ghost states in the fluctuations) come with L1.
 - The padded values matrix lives in `stdg::dg` until #34 moves it to `stdg::cheb`.
-- The cyclic block-tridiagonal elimination pivots inside each diagonal block (LU with partial
-  pivoting) but not across blocks. The test checks the normwise backward error
-  $\|Tx-b\|_\infty/(\|T\|_\infty\|x\|_\infty+\|b\|_\infty)\le10^{-12}$. Observed values are
-  $\le3\cdot10^{-16}$, except for Burgers with $N=6$, $\nu=5$ and pointwise speeds,
-  which reaches up to $1.3\cdot10^{-13}$ (block growth). An earlier relative-residual check
-  $\|Tx-b\|/\|b\|\le10^{-12}$ failed in exactly that case. That check was replaced because
-  it is not a backward error, not to make the test pass. For a preconditioner this level
-  is irrelevant. If the line solve is ever used as a direct solver, it would need
-  block pivoting or one step of iterative refinement.
+- The cyclic block-tridiagonal elimination pivots inside each diagonal block (LU with
+  partial pivoting) but not across blocks. The slab Jacobian is **not** block diagonally
+  dominant in general. The multipliers $D_i^{-1}C_i$ can grow, and `BlockTridiagonal::growth()`
+  reports $\max_i\max(\|D_i^{-1}C_i\|_\infty,\|D_i^{-1}E_i\|_\infty)$ after every factorization.
+  The test checks the normwise backward error against the a priori bound of block LU
+  without inter-block pivoting, $\eta\le n\,u\,(1+\text{growth})$ (Higham 2002, Ch. 13);
+  observed $\eta/(n u(1+g))\le10^{-3}$. Growth reaches $5\cdot10^5$ for Burgers with Godunov,
+  $N=6$, $\nu=5$ (η = $1.4\cdot10^{-12}$), and $7.8\cdot10^5$ in the PR #31 review (Godunov, $\nu=100$).
+  As a preconditioner this is harmless. As a direct solver (L1: low Mach, large $\nu$,
+  $m>1$) it needs block pivoting or one step of iterative refinement; `growth()` is the
+  indicator to monitor. An earlier relative-residual test $\|Tx-b\|/\|b\|\le10^{-12}$ was
+  replaced because it is not a backward error.
+- **Solver tolerances (PLAN.md D16).** KINSOL runs with its default tolerances only. The
+  slab supplies the scaling (`ScalarSlab::scaling`, see §2), so the defaults stop at the
+  rounding level of the residual. No tolerance, forcing term or iteration limit is set in
+  library code. The studies set only Krylov sizes ($50\times21$ restarts) for the
+  unpreconditioned reference.
+- The element kernel is scalar and periodic, with one $\nu$ and one global
+  `VolumeIntegration`. L1 will write the system kernel anew (per-term representation,
+  $B(q)\partial q$, sources, ghost states, $\nu_i$). `SlabSystem`, `BlockTridiagonal` and `march`
+  are the reusable parts.
