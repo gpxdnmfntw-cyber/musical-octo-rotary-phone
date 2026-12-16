@@ -25,3 +25,4 @@ Closes #<issue>  · Layer: L? · WP: L?-?
 - [ ] Only files owned by this WP were modified
 - [ ] References cited are real and checked
 - [ ] Chebyshev throughout (PLAN.md D15): every stored/exchanged polynomial is a Chebyshev series built with `stdg::cheb`; nonlinear terms are evaluated only at (padded) CGL nodes; no local basis conversions; `tools/ci/check_chebyshev_only.py` passes
+- [ ] README.md updated if this PR adds a module, document, dependency or build option, or changes layer status (CI enforces the presence of entries; the reviewer checks their accuracy)
