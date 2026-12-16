@@ -108,4 +108,53 @@ inline Reference utube(real H, real R) {
           [=](real s) { return (s > H && s < H + arc) ? 1.0 / R : 0.0; }};
 }
 
+
+/// Straight leg along +x (length Ll), quarter circle of radius R turning towards +y in the
+/// x-y plane, straight leg along +y (length Lr). Tangent-continuous, curvature jumps.
+inline Reference bend(real Ll, real R, real Lr) {
+  const real arc = 0.5 * kPi * R;
+  const real L = Ll + arc + Lr;
+  return {L,
+          [=](real s) {
+            if (s <= Ll) return Vec3{s, 0.0, 0.0};
+            if (s <= Ll + arc) {
+              const real th = (s - Ll) / R;
+              return Vec3{Ll + R * std::sin(th), R - R * std::cos(th), 0.0};
+            }
+            return Vec3{Ll + R, R + (s - Ll - arc), 0.0};
+          },
+          [=](real s) {
+            if (s <= Ll) return Vec3{1.0, 0.0, 0.0};
+            if (s <= Ll + arc) {
+              const real th = (s - Ll) / R;
+              return Vec3{std::cos(th), std::sin(th), 0.0};
+            }
+            return Vec3{0.0, 1.0, 0.0};
+          },
+          [=](real s) { return (s > Ll && s < Ll + arc) ? 1.0 / R : 0.0; }};
+}
+
+/// Arc-length positions with spacing about h that include all `knots` (ascending, first 0,
+/// last L). `knot_index` receives the index of every interior knot in the returned vector.
+inline std::vector<real> positions_with_knots(const std::vector<real>& knots, real h,
+                                              std::vector<std::size_t>* knot_index = nullptr) {
+  std::vector<real> s{knots.front()};
+  for (std::size_t k = 0; k + 1 < knots.size(); ++k) {
+    const real a = knots[k], b = knots[k + 1];
+    const auto n = static_cast<std::size_t>(std::max(1.0, std::ceil((b - a) / h)));
+    for (std::size_t i = 1; i <= n; ++i) s.push_back(i == n ? b : a + (b - a) * static_cast<real>(i) / static_cast<real>(n));
+    if (knot_index != nullptr && k + 2 < knots.size()) knot_index->push_back(s.size() - 1);
+  }
+  return s;
+}
+
+/// Standard-normal noise added to every coordinate with deterministic seed.
+inline std::vector<Vec3> add_noise(std::vector<Vec3> p, real sigma, unsigned seed = 99) {
+  std::mt19937_64 rng(seed);
+  std::normal_distribution<real> n(0.0, sigma);
+  for (auto& v : p)
+    for (auto& c : v) c += n(rng);
+  return p;
+}
+
 }  // namespace stdg::geom::testing

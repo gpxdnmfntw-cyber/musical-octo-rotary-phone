@@ -64,6 +64,10 @@ struct FitOptions {
   real corner_angle = 0.6;
   /// Additional corner point indices (interior points only).
   std::vector<std::size_t> corners;
+  /// Interior point indices where a patch boundary is forced but the curve stays smooth
+  /// (C0, and C1 if `c1`): e.g. the junction of a straight run and a circular bend, where
+  /// curvature jumps and a single polynomial cannot resolve the kink in curvature.
+  std::vector<std::size_t> breaks;
 };
 
 struct FitReport {

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <string>
 
@@ -41,17 +42,20 @@ struct Problem {
   const std::vector<real>& sig;
   const std::vector<Vec3>& P;
   std::size_t i, j;
+  std::size_t jx;  ///< last data point used (>= j): look-ahead beyond the patch end
   LeftBC left;
   bool right_pin;
-  FitOptions opt;
+  const FitOptions& opt;
 };
 
+/// Max distance at the data points i..jx; `best` (if given) receives the per-point minimum
+/// for the points the patch owns (i..j). The coefficients are in the variable of [i, j].
 real patch_residual(const Problem& pr, const std::vector<real>& c, std::size_t d,
                     std::vector<real>* best = nullptr) {
   const real h = pr.sig[pr.j] - pr.sig[pr.i];
   real mx = 0.0;
-  for (std::size_t r = pr.i; r <= pr.j; ++r) {
-    const real xi = std::clamp(2.0 * (pr.sig[r] - pr.sig[pr.i]) / h - 1.0, -1.0, 1.0);
+  for (std::size_t r = pr.i; r <= pr.jx; ++r) {
+    const real xi = 2.0 * (pr.sig[r] - pr.sig[pr.i]) / h - 1.0;
     real e2 = 0.0;
     for (std::size_t q = 0; q < 3; ++q) {
       const real dx = clenshaw(&c[q * (d + 1)], d + 1, xi) - pr.P[r][q];
@@ -59,22 +63,25 @@ real patch_residual(const Problem& pr, const std::vector<real>& c, std::size_t d
     }
     const real e = std::sqrt(e2);
     mx = std::max(mx, e);
-    if (best != nullptr) (*best)[r] = std::min((*best)[r], e);
+    if (best != nullptr && r <= pr.j) (*best)[r] = std::min((*best)[r], e);
   }
   return mx;
 }
 
 /// Constrained LS fit of degree d on points i..j.
 Trial fit_degree(const Problem& pr, std::size_t d, bool interpolate) {
-  const std::size_t i = pr.i, j = pr.j;
-  const real h = pr.sig[j] - pr.sig[i];
+  const std::size_t i = pr.i, j = pr.j, jx = pr.jx;
+  // The fit lives on the extended interval [sig_i, sig_jx] (look-ahead data make the end
+  // value and slope handed to the next patch interior-quality, which keeps C1 chains
+  // stable); the result is re-expanded onto [sig_i, sig_j] afterwards.
+  const real h = pr.sig[jx] - pr.sig[i];
   const std::size_t n = d + 1;
   std::vector<std::vector<real>> crow;  // constraint rows
   std::vector<Vec3> crhs;
   std::vector<std::vector<real>> arow;  // data rows
   std::vector<Vec3> arhs;
   std::vector<real> row(n);
-  for (std::size_t r = i; r <= j; ++r) {
+  for (std::size_t r = i; r <= jx; ++r) {
     const real xi = 2.0 * (pr.sig[r] - pr.sig[i]) / h - 1.0;
     cheb_row(xi, d, row.data());
     const bool pinned = (r == i && pr.left.value) || (r == j && pr.right_pin);
@@ -111,6 +118,20 @@ Trial fit_degree(const Problem& pr, std::size_t d, bool interpolate) {
   t.c.resize(3 * n);
   for (std::size_t q = 0; q < 3; ++q)
     std::copy(sol.c[q].begin(), sol.c[q].end(), t.c.begin() + static_cast<std::ptrdiff_t>(q * n));
+  if (jx != j) {  // re-expand onto the patch interval: exact (degree-d polynomial, d+1 nodes)
+    const real hp = pr.sig[j] - pr.sig[i];
+    const auto nodes = detail::cgl_nodes(d);
+    std::vector<real> f(n), cnew(3 * n);
+    for (std::size_t q = 0; q < 3; ++q) {
+      for (std::size_t k = 0; k < n; ++k) {
+        const real sg = 0.5 * (nodes[k] + 1.0) * hp;  // offset from sig_i
+        f[k] = clenshaw(&t.c[q * n], n, 2.0 * sg / h - 1.0);
+      }
+      const auto cq = detail::values_to_coeffs(f);
+      std::copy(cq.begin(), cq.end(), cnew.begin() + static_cast<std::ptrdiff_t>(q * n));
+    }
+    t.c = std::move(cnew);
+  }
   t.max_res = patch_residual(pr, t.c, d);
   return t;
 }
@@ -119,7 +140,7 @@ Trial fit_degree(const Problem& pr, std::size_t d, bool interpolate) {
 Trial fit_ls(const Problem& pr) {
   const std::size_t k =
       std::size_t{pr.left.value} + std::size_t{pr.left.deriv} + std::size_t{pr.right_pin};
-  std::size_t rows = pr.j - pr.i + 1;
+  std::size_t rows = pr.jx - pr.i + 1;
   if (pr.left.value) --rows;
   if (pr.right_pin) --rows;
   // n = d+1 coefficients, n-k free after the constraints. Overdetermination: the free
@@ -143,7 +164,7 @@ Trial fit_ls(const Problem& pr) {
 
 /// Exact interpolation of all points of the patch (+ derivative continuity).
 Trial fit_interp(const Problem& pr) {
-  const std::size_t npts = pr.j - pr.i + 1;
+  const std::size_t npts = pr.j - pr.i + 1;  // (jx == j in interpolation mode)
   const std::size_t k = npts + (pr.left.deriv ? 1 : 0);
   Trial t = fit_degree(pr, k - 1, true);
   t.ok = true;
@@ -210,11 +231,16 @@ Centerline CenterlineBuilder::build(std::span<const Vec3> points, const FitOptio
   }
 
   // corners
+  std::vector<bool> is_break(n, false);  // forced patch breaks (corners and soft breaks)
   std::vector<bool> is_corner(n, false);
   is_corner.front() = is_corner.back() = true;
   for (std::size_t c : opt.corners) {
     expects(c > 0 && c + 1 < n, "explicit corner must be an interior point index");
     is_corner[c] = true;
+  }
+  for (std::size_t c : opt.breaks) {
+    expects(c > 0 && c + 1 < n, "explicit break must be an interior point index");
+    is_break[c] = true;
   }
   if (opt.corner_angle > 0.0) {
     for (std::size_t i = 1; i + 1 < n; ++i) {
@@ -234,7 +260,7 @@ Centerline CenterlineBuilder::build(std::span<const Vec3> points, const FitOptio
   std::vector<real> menger(n, -1.0);  // -1: undefined (ends, corners)
   if (opt.arc_correction) {
     for (std::size_t i = 1; i + 1 < n; ++i) {
-      if (is_corner[i]) continue;
+      if (is_corner[i] || is_break[i]) continue;  // curvature may jump there
       const Vec3 u{P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1], P[i][2] - P[i - 1][2]};
       const Vec3 w{P[i + 1][0] - P[i][0], P[i + 1][1] - P[i][1], P[i + 1][2] - P[i][2]};
       const Vec3 cr{u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]};
@@ -272,21 +298,25 @@ Centerline CenterlineBuilder::build(std::span<const Vec3> points, const FitOptio
       left.v = P[a];
     }
     while (i < b) {
+      std::size_t be = i + 1;  // effective end: next forced break or segment end
+      while (be < b && !is_break[be]) ++be;
       auto make = [&](std::size_t j) {
         const bool rp = (j == b) && (b + 1 < n || opt.pin_endpoints);
-        return Problem{sig, P, i, j, left, rp, opt};
+        // look-ahead: a quarter of the patch beyond its end, up to the next forced break
+        const std::size_t jx = (!opt.interpolate && j < be) ? std::min(j + (j - i) / 4, be) : j;
+        return Problem{sig, P, i, j, jx, left, rp && jx == j, opt};
       };
       std::size_t j;
       Trial trial;
       if (opt.interpolate) {
         const std::size_t m = static_cast<std::size_t>(opt.interp_points);
-        j = std::min(i + m - 1, b);
+        j = std::min(i + m - 1, be);
         // avoid a trailing patch holding a single extra point: merge it into this one
         trial = fit_interp(make(j));
       } else {
-        Trial full = fit_ls(make(b));
+        Trial full = fit_ls(make(be));
         if (full.ok) {
-          j = b;
+          j = be;
           trial = std::move(full);
         } else {
           // Success is not monotone in the patch size (small patches may have too few
@@ -296,15 +326,16 @@ Centerline CenterlineBuilder::build(std::span<const Vec3> points, const FitOptio
           // if the tolerance is unreachable (e.g. below the parametrization noise floor)
           // the best-residual trial is kept instead of degenerating into 2-point patches.
           const std::size_t min_pts = static_cast<std::size_t>(2 * (opt.max_degree + 1));
-          std::size_t hi = b - i;  // failed size
+          std::size_t hi = be - i;  // failed size
           std::size_t lo = 0;      // accepted size (0: none yet)
           Trial lo_trial;
           Trial fallback = std::move(full);
           std::size_t best_m = hi;
           std::vector<std::size_t> sizes;
           for (std::size_t m = hi / 2; m >= 3; m /= 2) sizes.push_back(m);
-          if (min_pts < hi && std::find(sizes.begin(), sizes.end(), min_pts) == sizes.end())
-            sizes.push_back(min_pts);
+          if (min_pts < hi) sizes.push_back(min_pts);
+          std::sort(sizes.begin(), sizes.end(), std::greater<>());  // keep `hi` decreasing
+          sizes.erase(std::unique(sizes.begin(), sizes.end()), sizes.end());
           for (const std::size_t m : sizes) {
             Trial t = fit_ls(make(i + m));
             if (t.ok) {
@@ -338,10 +369,10 @@ Centerline CenterlineBuilder::build(std::span<const Vec3> points, const FitOptio
           trial = std::move(lo_trial);
           // Do not leave a short remainder: it would be fitted with both ends pinned and
           // little freedom. Shorten this patch so that at least min_pts points remain.
-          if (j < b && b - j < min_pts && b >= i + min_pts + 3) {
-            Trial t = fit_ls(make(b - min_pts));
+          if (j < be && be - j < min_pts && be >= i + min_pts + 3) {
+            Trial t = fit_ls(make(be - min_pts));
             if (t.ok) {
-              j = b - min_pts;
+              j = be - min_pts;
               trial = std::move(t);
             }
           }
