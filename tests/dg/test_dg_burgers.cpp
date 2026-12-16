@@ -5,7 +5,10 @@
 //     single-valued numerical flux (T1 (H)) for every flux option;
 //   * reproduction of the Python prototype P0 at identical settings.
 
+#include <cmath>
 #include <cstdio>
+#include <numbers>
+#include <random>
 #include <vector>
 
 #include "dg_cases.hpp"
@@ -87,7 +90,80 @@ void balance_all() {
   }
 }
 
+// Discontinuous data (T1 review of PR #15): the volume term must be Pi_N d_xi f(u) with the
+// derivative of the UNPROJECTED padded product (differentiate, then project). Then
+// int Pi_N d_xi f = f(+1) - f(-1) with the exact traces used in D^-/+, and the mass change of
+// a slab equals the residual mean exactly. "Project, then differentiate" leaves
+// Pi_N f(+-1) - f(+-1) != 0, i.e. an O(1) defect at jumps.
+//   (a) the identity at an arbitrary (unconverged, random) slab state, no solver involved;
+//   (b) a converged march: mass defect at round-off, total mass drift at solver tolerance.
+// (b) relies on the default exact J v: with KINSOL's difference quotient the slab-max speed
+// can switch branch inside the increment (T1 C10 requires branches frozen within a linear
+// solve), and the line search failed in the first slab for N = 3 with slab-max Rusanov.
+real rough_u0(real x) {
+  return (x < 0.5 ? 2.0 : -1.0) + 0.3 * std::sin(6 * std::numbers::pi * x);
+}
+
+template <std::size_t N>
+void rough_conservation(SlabOptions so) {
+  constexpr index_t K = 6;
+  constexpr real amax = 2.3, T = 0.05;
+  ScalarSlab<Burgers, N> s(Burgers{}, PeriodicMesh{K, 1.0, 0.0}, so);
+  s.set_initial_project(rough_u0);
+  const real m0 = s.mass();
+  const real dt = 1.5 * s.mesh().dx() / amax;  // CFL 1.5, as in the review probe
+  s.set_dt(dt);
+
+  // (a) identity: mass(accept(U)) - mass = (dx/2) sum int int R(U) for any U.
+  std::mt19937 rng(7);
+  std::uniform_real_distribution<real> d(-0.5, 0.5);
+  std::vector<real> U(static_cast<std::size_t>(s.size())), R(U.size());
+  s.initial_guess(U);
+  for (auto& x : U) x += d(rng);
+  s.residual(U, R);
+  const real dm_res = s.residual_mass(R);
+  {
+    ScalarSlab<Burgers, N> t = s;
+    t.accept(U);
+    const real id = std::abs(t.mass() - m0 - dm_res);
+    std::printf("  rough N=%zu vol=%d flux=%d speed=%d: identity |dmass - res. mean| %.1e (|dmass| %.1e)",
+                N, static_cast<int>(so.volume), static_cast<int>(so.flux),
+                static_cast<int>(so.speed), id, std::abs(t.mass() - m0));
+    STDG_CHECK(id <= 1e-14);
+  }
+
+  // (b) converged march to T.
+  solver::Context ctx;
+  const auto nsteps = static_cast<index_t>(std::ceil(T / dt));
+  const MarchStats st = march(ctx, s, nsteps, T / static_cast<real>(nsteps), MarchOptions{});
+  if (!st.converged)
+    std::printf(" [failed: %s; slabs %ld/%ld, fnorm %.2e, newton %ld]", st.first_failure.c_str(), st.slabs, nsteps,
+                st.final_fnorm, st.newton);
+  STDG_CHECK(st.converged);
+  const real drift = std::abs(s.mass() - m0);
+  std::printf(", march defect %.1e, drift %.1e\n", st.max_mass_defect, drift);
+  STDG_CHECK(st.max_mass_defect <= 1e-14);
+  STDG_CHECK(drift <= 1e-12);
+}
+
+template <std::size_t N>
+void rough_all() {
+  using VI = VolumeIntegration;
+  using NF = NumericalFlux;
+  using FS = FaceSpeed;
+  for (VI v : {VI::projection, VI::interpolation}) {
+    rough_conservation<N>({v, NF::rusanov, FS::slab_max});
+    rough_conservation<N>({v, NF::rusanov, FS::pointwise});
+    rough_conservation<N>({v, NF::godunov, FS::pointwise});
+  }
+}
+
 }  // namespace
+
+STDG_TEST(burgers_rough_data_conservation) {
+  rough_all<2>();
+  rough_all<3>();
+}
 
 STDG_TEST(burgers_order_projection) {
   const SlabOptions so{};  // exact product + Pi_N, slab-max Rusanov speed

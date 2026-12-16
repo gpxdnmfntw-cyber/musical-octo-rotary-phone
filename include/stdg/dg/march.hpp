@@ -16,7 +16,10 @@ namespace stdg::dg {
 
 struct MarchOptions {
   SlabSystem::Preconditioner preconditioner = SlabSystem::Preconditioner::block_jacobi;
-  bool exact_jv = false;      ///< exact J v (tangent kernel) instead of KINSOL's difference quotient
+  /// exact J v (tangent kernel) instead of KINSOL's difference quotient. Default on: it
+  /// freezes the non-smooth branches (slab-max speed, |u|, Godunov) within a linear solve
+  /// (T1 C10); the DQ does not, and fails on discontinuous data (test_dg_burgers).
+  bool exact_jv = true;
   real fnorm_tol = 1e-12;     ///< ||F||_inf stopping test (residual scaled by dt/2, O(u))
   int krylov_max_dim = 50;
   int krylov_max_restarts = 20;

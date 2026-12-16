@@ -39,7 +39,11 @@ pointwise and transforming back with the DCT-I of size $pN$, which is exact beca
 $f(u)\in Q_{pN}$ (padding $M\ge pN$ is exact, T1 §6.4); `test_dg_operators` checks it against
 `cheb::product`. $\Pi_N$ is `cheb::l2_projection_matrix`; the composite matrices
 $\Pi_N D_{pN}W_{pN}$ ($\xi$) and $\Pi_NW_{pN}$ ($\tau$) are precomputed, so a volume term costs
-two tensor applications each way. Integrating $\partial_\xi f$ by parts shows that the
+two tensor applications each way. The order is **differentiate, then project**:
+$\Pi_N D_{pN}$ acts on the unprojected degree-$pN$ product, so
+$\int\Pi_N\partial_\xi f=f(+1)-f(-1)$ with the same exact traces as in $D^\mp$. "Project, then
+differentiate" ($\partial_\xi\Pi_Nf$) would leave $\Pi_Nf(\pm1)-f(\pm1)\ne0$, an $O(1)$ mass
+defect at jumps (T1 review of PR #15). `burgers_rough_data_conservation` asserts this (§4.3). Integrating $\partial_\xi f$ by parts shows that the
 `projection` residual equals the Galerkin weak form with exact integration (T1 §2.3).
 
 Numerical fluxes (`SlabOptions::flux`, `::speed`):
@@ -66,8 +70,8 @@ shared. This gives, with no step size:
   pointwise Jacobian $A(q)=\partial f/\partial q$ is needed anyway, D4 requires it exact);
 - `element_coupling(U, e, ±1)`: the neighbour blocks, which act only through the neighbour's
   face trace (rank $\le N+1$, T1 Prop. 5.2);
-- `tangent(U, V)`: the exact $J v$ (`MarchOptions::exact_jv`; default stays KINSOL's difference
-  quotient, i.e. JFNK).
+- `tangent(U, V)`: the exact $J v$ (`MarchOptions::exact_jv`, **default on**; the global Jacobian
+  is still never formed). DQ variant: `exact_jv = false`.
 `test_dg_jacobian` checks the tangent against central differences, the blocks against tangent
 columns ($\le10^{-13}$), and that the assembled line Jacobian reproduces $Jv$ for all
 flux/volume options, $N=1,3,6$.
@@ -84,10 +88,14 @@ flux/volume options, $N=1,3,6$.
   unknowns need a Schur complement on top (not done here).
 - `none`.
 
-**Non-smooth branches.** The slab-max speed is recomputed in every residual evaluation, so a
-difference-quotient $Jv$ can see the arg-max switch; $\max$ is Lipschitz, and the counts below
-show no difficulty, but T1 Rem. 5.6(i) (freeze within a linear solve) is not implemented
-(see §6).
+**Non-smooth branches (C10, T1 Rem. 5.6(i)).** The exact $Jv$, the element blocks and the line
+Jacobian are all linearized at the current Newton iterate, with the branch it selects
+(slab-max arg-max node, sign of $|u|$, Godunov case). So the branches are frozen within a
+linear solve, as C10 requires; this is why exact $Jv$ is the default. A difference-quotient $Jv$
+re-evaluates the residual and can see a branch switch inside the increment. On discontinuous
+Burgers data ($N=3$, slab-max Rusanov, block-Jacobi or line preconditioner), the DQ variant
+failed in the first slab (KINSOL line search). Exact $Jv$ converges for every option
+(§4.3). For smooth data both work; §4.4 reports both.
 
 ## 3. Multi-component slab system (design for L1+)
 
@@ -100,7 +108,7 @@ class SlabComponent {                     // owns a contiguous range of the KINS
   jacobian_times_vector(u, v, self, jv);                     // optional exact J v
 };
 SlabSystem sys; sys.add(pipe1); sys.add(pipe2); sys.add(heat_structure); sys.add(kinetics);
-KinsolSolver kin(ctx, sys.problem({Preconditioner::block_jacobi, /*exact_jv=*/false}), opts);
+KinsolSolver kin(ctx, sys.problem({Preconditioner::line, /*exact_jv=*/true}), opts);
 ```
 
 - One KINSOL vector per slab, laid out component by component, element-blocked inside a
@@ -186,6 +194,13 @@ superconvergence needs the exact Galerkin product (T1 Rem. 4.6, item 3 of #29).
 
 - accuracy: $\Pi_N$ is more accurate on every mesh, by a factor 1.13–2.4 (typically 1.5) in
   $L^2(T)$, same order; and it keeps the $2N+1$ slab-end superconvergence (above).
+- conservation on **discontinuous data** (T1 review of PR #15:
+  $u_0=2$ for $x<\frac12$, $-1$ otherwise, plus $0.3\sin6\pi x$; $K=6$; $T=0.05$),
+  $N=2,3$, all six volume/flux/speed combinations:
+  - identity $\Delta\text{mass}=\frac{\Delta x}2\sum\iint\mathcal R$ at a random, unconverged
+    slab state: $\le6\cdot10^{-16}$, with $|\Delta\text{mass}|\approx0.06$–$0.09$;
+  - converged march: defect $\le6\cdot10^{-16}$, total drift $\le1.5\cdot10^{-14}$
+    (asserted $10^{-14}$ and $10^{-12}$).
 - conservation: both to round-off (drift $\le7\cdot10^{-14}$; element balance (3.4) with
   single-valued flux to $\le1.2\cdot10^{-16}$, `test_dg_burgers.burgers_element_balance`, all
   six volume/flux/speed combinations).
@@ -271,8 +286,8 @@ $\le2\cdot10^{-9}$ relative; the differences are the two codes' nonlinear stoppi
 
 ## 6. Deviations and limitations
 
-- T1 Rem. 5.6(i) (freeze the slab-max speed during a linear solve) is not implemented; no
-  difficulty was observed for smooth data. Needed before shocks (L1).
+- C10 / T1 Rem. 5.6(i) (branches frozen within a linear solve) holds with the default exact $Jv$,
+  not with the DQ option (§2). Troubled-cell switching between Newton solves belongs to L1.
 - Burgers acceptance is restricted to pre-shock times (T1 Rem. 5.6(iii)); no limiting,
   no positivity, no shock capturing (D6, later layers). KINSOL line search is the default
   globalization.
