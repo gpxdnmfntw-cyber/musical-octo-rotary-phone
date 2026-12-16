@@ -18,8 +18,15 @@ here.
 
 **Notation alignment with `stdg::cheb` (L0-A, `include/stdg/cheb/`).** $\ell^\pm$ = `lift_plus` /
 `lift_minus`; $L_\tau=D+\ell^-(e^-)^T$ = `time_dg_operator`; the library's slab solve
-$u=L_\tau^{-1}(f+\ell^-u_{\rm prev})$ is (4.1) below; $\Pi_N$ = the Legendre-based `l2_project`
-planned in #23.
+$u=L_\tau^{-1}(f+\ell^-u_{\rm prev})$ is (4.1) below; $\Pi_N$ = `l2_project` (`projection.hpp`,
+merged in #26; unweighted $L^2$ projection realized with the Legendre test space inside `stdg::cheb`).
+
+**Representation (PLAN.md D15, "Chebyshev throughout").** Every representation in this chapter — unknowns,
+traces, fluctuations as functions of $\tau$, products, projections, previous-slab traces — is a Chebyshev
+series (or its values at CGL nodes). Legendre polynomials appear **only** as the test space of the
+unweighted $L^2$ Galerkin method, i.e. inside the `stdg::cheb` operators $\ell^\pm$ and $\Pi_N$ (Props 2.2,
+2.3), never as stored or exchanged data. Gauss–Legendre quadrature appears only in the check scripts, as an
+independent reference.
 
 ## Contents
 
@@ -45,22 +52,23 @@ planned in #23.
 | Prop 2.3 | Chebyshev trial + Legendre test $\equiv$ unweighted Galerkin; no mass matrix at run time | proved | `t1_lifting.py` |
 | Prop 2.5 | Chebyshev-*weighted* Galerkin violates conservation by $(1-c_N)\sum[f]$, $c_N=\frac{2}{\pi(2\lfloor N/2\rfloor+1)}\to0$ | proved | `t1_lifting.py` |
 | Prop 2.6 | Strong and weak forms (same flux representation and fluctuations) give identical discrete solutions, space and time | proved | `t1_strong_weak.py` |
-| Prop 3.3 | Element balance with a single-valued numerical flux; exact conservation of $\sum_i\int u_i$ | proved | `t1_conservation.py`, `t1_path_integral.py` |
+| Prop 3.3 | Element balance with a single-valued numerical flux under (H); exact conservation of $\sum_i\int u_i$; four ways to violate (H) | proved | `t1_conservation.py`, `t1_path_integral.py` |
 | Prop 3.4 | Every $c^Tq$ with $c^TB\equiv0$, $c^TS\equiv0$ is conserved | proved | `t1_conservation.py` |
 | Prop 3.8 | Primitive-linear path + closures linear in primitives: NCP path integral is a cubic in $\sigma$; Simpson closed form is exact | proved | `t1_path_integral.py` |
 | Prop 4.2 | Slab-end factor of upwind time DG $=R_{N,N+1}(z)$ | proved; verified $N\le6$ | `t1_time_dg.py` |
 | Prop 4.3 | A- and L-stability, energy identity | proved | `t1_time_dg.py` |
-| Prop 4.4 | Stage order $N+1$; slab-end order $2N+1$ (exact integration) | proved (linear) / cited (nonlinear) | `t1_time_dg.py` |
+| Prop 4.4 | Uniform in-slab order $N+1$ (stage order $N$ in the Hairer–Wanner convention); slab-end order $2N+1$ (exact integration) | proved (linear) / cited (nonlinear) | `t1_time_dg.py` |
 | Rem 4.6 | Collocation in time: slab-end order $N+1$ ($N$ odd) / $N+2$ ($N$ even); exact products/padding restore $\ge2N+1$ | numerical + explanation | `t1_time_dg.py` |
-| Rem 4.7 | Stiff (Prothero–Robinson) order reduction to the stage order $N+1$ | numerical | `t1_time_dg.py` |
+| Rem 4.7 | Stiff (Prothero–Robinson) order reduction to $N+1$ with projected ($\Pi_N$) forcing; CGL-collocated forcing is far more accurate at slab ends | numerical + explanation | `t1_time_dg.py` |
 | Prop 5.2 | Jacobian: dense element blocks $m(N+1)^2$, face couplings of rank $\le m(N+1)$, slabs sequential | proved | `t1_spacetime_linear.py` |
-| Rem 5.4 | Element-block-Jacobi degrades linearly in the wave CFL; fails at low Mach | analysis + numerical | `t1_spacetime_linear.py` |
+| Rem 5.4 | Element-block-Jacobi degrades with the wave CFL (growth seen for CFL 4–16) and at low Mach; larger cases hit the GMRES finite-termination cap | analysis + numerical | `t1_spacetime_linear.py` |
+| Rem 5.5 | Block-tridiagonal line solve reproduces the dense solve (non-periodic chain) | numerical | `t1_spacetime_linear.py` |
 | Prop 6.1 | CGL aliasing $T_{2pN\pm j}\mapsto T_j$ | proved | `t1_collocation.py` |
 | Prop 6.3 | No diagonal-norm SBP operator on $N+1$ CGL nodes for $N\ge3$ | proved | `t1_collocation.py` |
 | Prop 6.4 | Exact integration square-entropy stable (cited); collocation not | cited + numerical | `t1_collocation.py` |
 | Prop 6.5 | What is conserved under collocation; Lax–Wendroff form | proved (LW: sketch) | `t1_conservation.py` |
 | Prop 6.6 | $\lVert\mathcal I_Ng-\Pi_Ng\rVert=O(h^{N+1})$; Clenshaw–Curtis defects; truncation defect | proved from cited estimates | `t1_conservation.py` |
-| Prop 6.8 | Exact products: conservation iff flux traces inside fluctuations use the same (exact) rule | proved | `t1_path_integral.py` |
+| Prop 6.8 | Exact products: (H) with exact flux traces in the fluctuations $\Rightarrow$ conservation (sufficiency); necessity only for the $\tau$-integrals of the trace representations | proved | `t1_path_integral.py` |
 | Prop 7.1 | Space-time energy identity for upwind fluctuations, any $\Delta t$ | proved | `t1_spacetime_linear.py` |
 | Prop 7.2 | Constant coefficients: slab-end map $=R_{N,N+1}(\Delta t\,L_h)$ | proved | `t1_spacetime_linear.py` |
 | Rem 7.3 | Measured orders $\ge N+1$ at CFL 0.5 and 10 | numerical | `t1_spacetime_linear.py` |
@@ -167,7 +175,11 @@ $$
 \tag{2.3}
 $$
 ($\Pi_N$ acts as the identity on terms already in $V_N$, e.g. everything in the collocated case;
-$\mathcal R_i$ has the units of $q$). Testing with Chebyshev, Legendre, or any basis of $V_N$ gives
+$\mathcal R_i$ has the units of $q$). **Order of operations (binding).** In $\Pi_N\partial_\xi\mathcal Pf$ and
+$\Pi_N\mathcal P(B\partial_\xi u)$ the $\xi$-derivative acts on the **unprojected** exact product (degree $2N$ in
+$\xi$ for a quadratic nonlinearity), and $\Pi_N$ in $\xi$ is applied **last**; $\partial_\xi\Pi_N\mathcal Pf\ne\Pi_N\partial_\xi\mathcal Pf$
+in general, and the former breaks conservation (fourth failure mode after Prop 3.3). The projection in $\tau$
+commutes with $\partial_\xi$ and may be applied at any stage. Testing with Chebyshev, Legendre, or any basis of $V_N$ gives
 equivalent algebraic systems: $(M\otimes M)\hat{\mathcal R}=0$ resp. a Legendre-diagonal system,
 both equivalent to $\hat{\mathcal R}=0$.
 
@@ -219,14 +231,17 @@ space-time state, random neighbours and previous slab; weak moments computed ind
 Gauss–Legendre quadrature equal $(M\otimes M)\hat{\mathcal R}$ to $\le3\cdot10^{-14}$ for $N=1..8$).
 
 **Remark 2.7 (where strong/weak equivalence fails, and why it does not here).**
-1. With *inexact* quadrature of degree-$2N$ integrands (e.g. nodal CGL/Clenshaw–Curtis quadrature of
-   $v\,\partial_\xi\mathcal I_Nf$), integration by parts holds discretely only if the nodal derivative
-   and quadrature satisfy SBP. For LGL nodes they do (diagonal-norm SBP with the LGL weights), and
-   Kopriva & Gassner (2010) show that strong and weak LGL-DGSEM are then algebraically equivalent; on
-   Gauss nodes they are not without boundary correction. On CGL nodes **no** diagonal-norm SBP
-   operator exists for $N\ge3$ (Prop. 6.3), so a CGL-*quadrature* DG would make strong and weak
-   forms different schemes. We avoid this entirely: no quadrature is applied to any Galerkin integrand
-   (Section 2.5).
+1. With *inexact* quadrature of the Galerkin integrands, integration by parts holds discretely only if
+   the rule is exact on the products involved or the nodal derivative and quadrature satisfy SBP.
+   Kopriva & Gassner (2010) show that the integrate-once and integrate-twice forms are algebraically
+   equivalent with **either Gauss or Gauss–Lobatto** quadrature when global polynomial interpolants of
+   the solution and fluxes are used within the elements (checked against the published abstract).
+   For LGL nodes the mechanism is diagonal-norm SBP with the LGL weights. On CGL nodes neither mechanism
+   is available in general: the $(N+1)$-point Clenshaw–Curtis rule is exact only to degree $N$ / $N+1$
+   (odd/even $N$), below the degree $2N-1$ of $v\,\partial_\xi\mathcal I_Nf$, and **no** diagonal-norm SBP
+   operator exists for $N\ge3$ (Prop. 6.3); so a CGL-*quadrature* DG would in general make strong and weak
+   forms different schemes (our statement, not taken from Kopriva & Gassner). We avoid this entirely: no
+   quadrature is applied to any Galerkin integrand (Section 2.5).
 2. *Non-conservative products have no weak form.* $B(u)\partial_su$ cannot be integrated by parts
    (there is no $G$ with $\partial_sG(u)=B(u)\partial_su$ unless $B$ is a Jacobian), and across
    discontinuities it is defined only through a path (DLM). Path-conservative DG is therefore
@@ -385,10 +400,17 @@ $\tau$. $\square$
 
 Hypothesis (H) is **binding**. It fails, and conservation is lost, if (i) the volume nodes exclude the
 endpoints (Gauss-type nodes: $(\mathcal I_Nf)(\pm1)\ne f(u(\pm1))$), (ii) neighbours evaluate a face at
-different $\tau$-points, or (iii) the volume flux is formed exactly while the fluctuation (including its
-$f(q_L)$, $f(q_R)$ parts) is interpolated (Prop. 6.8). *Check:* `t1_conservation.py` (collocated
-Burgers, Rusanov, CFL 2, Newton to $10^{-14}$: (3.4) to $3\cdot10^{-16}$, global mass to $10^{-16}$);
-`t1_path_integral.py` (exact-product variant).
+different $\tau$-points, (iii) the volume flux is formed exactly while the fluctuation (including its
+$f(q_L)$, $f(q_R)$ parts) is interpolated (Prop. 6.8), or (iv) the exact product is **projected before
+it is differentiated**, $\partial_\xi\Pi_N f$ instead of $\Pi_N\partial_\xi f$, while the fluctuations use the
+exact flux traces: then $\iint\partial_\xi\Pi_Nf=\int[(\Pi_Nf)(1,\tau)-(\Pi_Nf)(-1,\tau)]d\tau$, and the traces of
+$\Pi_Nf$ do not cancel the exact traces $f(q_L)$, $f(q_R)$ in $\mathcal D^\mp$. Case (iv) occurs with exact
+volume products *and* exact flux traces; it is excluded by the order of operations stated after (2.3)
+and in C5/C8. *Check:* `t1_conservation.py` (collocated Burgers, Rusanov, CFL 2, Newton to $10^{-14}$:
+(3.4) to $3\cdot10^{-16}$, global mass to $10^{-16}$); `t1_path_integral.py` (exact-product variant;
+case (iv): Burgers slabs on discontinuous data, non-uniform periodic mesh, Newton residual $\le10^{-14}$,
+mass change over two slabs $\le1.1\cdot10^{-16}$ with $\Pi_N\partial_\xi f$ vs $1.2\cdot10^{-1}$ / $1.1\cdot10^{-1}$ with
+$\partial_\xi\Pi_Nf$ for $N=2,3$; for $N=1$ both are conservative because $P_2(1)=P_2(-1)$).
 
 **Proposition 3.4 (conserved combinations; proved here).** Let $c\in\mathbb R^m$ with $c^TB\equiv0$ and
 $c^TS\equiv0$ on $\Omega$. Then for any path-consistent fluctuations (3.1), with $\mathcal N$ evaluated by
@@ -467,7 +489,7 @@ $\mathcal B(v,E)=0$ $\forall v\in P_N$. With $\varphi=e^{z(1-\tau)/2}$, integrat
 $\mathcal B(\varphi,E)=E(1)$, so $E(1)=\mathcal B(\varphi-v,E)$; with $v$ the degree-$N$ Taylor polynomial of
 $\varphi$ in $z$, $\|\varphi-v\|_{W^{1,\infty}}=O(|z|^{N+1})$ and $E(1)=O(|z|^{2N+2})$. (iv) A rational
 function of type $(N,N+1)$ with nonzero denominator at $0$ matching $e^z$ to $O(z^{2N+2})$ is the Padé
-approximant (uniqueness; explicit form and error constant: Hairer & Wanner 1996, Sect. IV.3). $\square$
+approximant (uniqueness; explicit form and error constant: Hairer & Wanner 1996, Sect. IV.3 [section number to verify]; the error constant is re-derived in `t1_time_dg.py`). $\square$
 
 *Check:* `t1_time_dg.py` — for $N=1..6$, $\mathbf 1^T(L_\tau-\frac z2)^{-1}\hat\ell^-$ equals the formula at
 $2N+3$ rational points in exact arithmetic (this identifies two type-$(N,N+1)$ rational functions), and
@@ -482,7 +504,9 @@ $\frac12|y(-1)|^2-\mathrm{Re}(\bar y(-1)y_0)=\frac12|y(-1)-y_0|^2-\frac12|y_0|^2
 *Check:* `t1_time_dg.py` (E-polynomial coefficients $\ge0$; poles in $\mathrm{Re}z>0$, smallest real
 parts $2.00,2.68,3.21,3.66,4.04$ for $N=1..5$).
 
-**Proposition 4.4 (orders).** (a) Stage order $N+1$ (step (ii); proved). (b) Slab-end order $2N+1$
+**Proposition 4.4 (orders).** (a) Uniform in-slab order $N+1$: $\sup_\tau|y-Y|=O(\Delta t^{N+1})$ (step (ii);
+proved). *Terminology:* in the Hairer–Wanner convention (stage error $O(h^{q+1})$) this is stage order $q=N$;
+to avoid ambiguity this chapter says "in-slab order $N+1$". (b) Slab-end order $2N+1$
 for linear constant-coefficient problems (Prop. 4.2 + A-stability; proved), and for smooth nonlinear
 problems with exact integration (Lesaint & Raviart 1974; Delfour, Hager & Trochu 1981; cited).
 
@@ -509,14 +533,32 @@ polynomial products (or padding $M=2N$) restore $\ge2N+1$. Measured slab-end ord
 | 3 | 7.95 / 3.99 / 7.95 | 7.03 / 4.00 / 7.03 |
 | 4 | 9.95 / 5.99 / 9.95 | 8.98 / 6.00 / 8.98 |
 
-($y'=-y^2$ shows $2N+2$ for even $N$, a problem-specific cancellation; $\ge2N+1$ is the claim.)
+($y'=-y^2$ shows $2N+2$ for $N=2,3,4$, i.e. for odd $N=3$ as well — a problem-specific cancellation;
+$\ge2N+1$ is the claim.)
 **Consequence:** the L2b gate "order $2N+1$ at slab ends" requires exact products for the bilinear
 kinetics/poison terms and exact (or padded) treatment of time-dependent coefficients; this is the default
 of Section 6.4.
 
-**Remark 4.7 (stiff order reduction; numerical).** Prothero–Robinson $y'=\lambda(y-g)+g'$,
-$\lambda=-10^8$, exact integration of $g$: observed slab-end orders $1.99,3.01,3.99,5.02$ for $N=1..4$,
-i.e. the stage order $N+1$. For stiff relaxation (D5), accuracy is governed by $N+1$, not $2N+1$.
+**Remark 4.7 (stiff order reduction; numerical + explanation).** Prothero–Robinson $y'=\lambda(y-g)+g'$,
+$g=\sin t$, $\lambda=-10^8$, exact integration ($\mathcal G=\Pi_N$) of the forcing: observed slab-end orders
+$1.99,3.01,3.99,5.02$ for $N=1..4$, i.e. $N+1$. *The reduction is a property of projecting the forcing, not of
+the time DG itself:* in the stiff limit $y\to\mathcal G(g)$ on the slab, so the slab-end value is
+$(\Pi_Ng)(1)\ne g(t^{n+1})$ (error $O(\Delta t^{N+1})$), whereas with CGL collocation $(\mathcal I_Ng)(1)=g(t^{n+1})$
+because $\tau=+1$ is a CGL node. Slab-end error after 16 slabs on $[0,1]$ (`t1_time_dg.py`):
+
+| $N$ | $\lambda=-10^8$: $\Pi_N$ / $\mathcal I_N$ forcing | $\lambda=-10^3$: $\Pi_N$ / $\mathcal I_N$ forcing |
+|---|---|---|
+| 1 | $2.7\cdot10^{-4}$ / $2.6\cdot10^{-10}$ | $2.5\cdot10^{-4}$ / $2.4\cdot10^{-5}$ |
+| 2 | $1.1\cdot10^{-6}$ / $1.8\cdot10^{-12}$ | $1.0\cdot10^{-6}$ / $1.6\cdot10^{-7}$ |
+| 3 | $7.5\cdot10^{-9}$ / $1.6\cdot10^{-14}$ | $5.6\cdot10^{-9}$ / $1.2\cdot10^{-9}$ |
+| 4 | $1.8\cdot10^{-11}$ / $4.5\cdot10^{-17}$ | $1.2\cdot10^{-11}$ / $3.0\cdot10^{-12}$ |
+
+(The review of #15 reports the same pattern for $g=\sin3t+e^t$.) **Tension with the exact-product default.**
+Rem 4.6 needs exact products ($\Pi_N$) for slab-end order $2N+1$ on non-stiff terms; for stiff relaxation
+toward a time-varying equilibrium (D5) CGL-collocated forcing is markedly more accurate at slab ends. The
+default of Section 6.4 / issue #29 (exact products + $\Pi_N$ for polynomial terms) is **not** changed here;
+whether stiff relaxation/source terms should be collocated instead is an open decision for the lead
+(Section 10, item 8).
 
 ## 5. The slab residual, its Jacobian, and preconditioning
 
@@ -535,20 +577,22 @@ $$
 \frac{\partial\mathcal R_i}{\partial\hat u_{i+1}}=\nu_i\,(\ell^+_\xi\otimes W_\tau)\,\mathrm{diag}_k\Big(\frac{\partial D^-}{\partial q_R}(\tau_k)\Big)\,(V_\tau\otimes(e^-_\xi)^T),\qquad
 \frac{\partial\mathcal R_i}{\partial\hat u_{i-1}}=\nu_i\,(\ell^-_\xi\otimes W_\tau)\,\mathrm{diag}_k\Big(\frac{\partial D^+}{\partial q_L}(\tau_k)\Big)\,(V_\tau\otimes(e^+_\xi)^T),
 $$
-so $\mathrm{rank}\le m(N+1)$ ($=\mathrm{rank}(A^\mp)(N+1)$ for constant-coefficient upwind; generically
-$m(N+1)$ for Rusanov). (c) The diagonal block is computable exactly from coefficient derivatives (D4)
+so $\mathrm{rank}=\mathrm{rank}(\partial D^\mp)(N+1)\le m(N+1)$ ($=\mathrm{rank}(A^\mp)(N+1)$ for
+constant-coefficient upwind; for linear Rusanov $\partial D^-/\partial q_R=\frac12(A-sI)$, full rank $m(N+1)$ if
+$s>\rho(A)$, one block-rank $(N+1)$ less per eigenvalue equal to $\pm s$ if $s=\rho(A)$). (c) The diagonal block is computable exactly from coefficient derivatives (D4)
 and pointwise derivatives of fluctuations. (d) Slabs couple only through $u^{n-1}(\xi,+1)$: they are
 solved sequentially. *Proof:* differentiate (2.3). $\square$ *Check:* `t1_spacetime_linear.py`.
 
 Consequences: inter-element coupling is low-rank, and in 1D the exact Jacobian is block tridiagonal,
-so a block-Thomas (line) solve costs about three element-block factorizations per element. The time
-direction lies entirely inside the element block: element-block preconditioners are exact in time.
+so a block-Thomas (line) solve is possible (cost: Rem 5.5). The time direction lies entirely inside the
+element block: element-block preconditioners are exact in time.
 
 **Remark 5.3 (why element-block-Jacobi).** It inverts all element-local stiffness exactly (the slab's
 time derivative, stiff relaxation (D5), heat-structure coupling within a station (D8), $O(N^2)$ lifting
 penalties); it is parallel and matches the element-blocked layout (D11); cost: one dense LU of size
-$b$ per element per Jacobian update ($n=3$ phases, $m=16$: $N=4\Rightarrow b=400$, $\approx2\cdot10^7$ flops;
-$N=6\Rightarrow b=784$, $\approx1.6\cdot10^8$ flops); the Jacobian can be lagged (KINSOL `msbset`).
+$b$ per element per Jacobian update, $\frac23b^3$ flops ($n=3$ phases, $m=4n+1=13$ per `PLAN.md` §2 with $A$
+appended: $N=4\Rightarrow b=325$, $\approx2.3\cdot10^7$ flops; $N=6\Rightarrow b=637$, $\approx1.7\cdot10^8$ flops;
+for comparison $b=400$: $4.3\cdot10^7$, $b=784$: $3.2\cdot10^8$); the Jacobian can be lagged (KINSOL `msbset`).
 
 **Remark 5.4 (when it degrades; analysis + numerical).** The preconditioned operator is $I-\mathcal E$ with
 $\mathcal E$ the inter-element coupling. For upwind advection $\mathcal E$ is a block shift times the
@@ -557,26 +601,45 @@ transport delays the inflow trace by $\Delta s/a=\Delta t/\mathrm{CFL}$: for CFL
 identity on smooth traces, $\rho(T)\to1$; for CFL $\lesssim1$ the outflow is dominated by the initial data,
 $\rho(T)$ small. Measured ($N=2$): $\rho(T)=0.06,0.09,0.26,0.59,0.76,0.95$ for CFL $=0.1,1,2,5,10,50$.
 Krylov iterations propagate information one element per iteration and a signal crosses $\approx$ CFL
-elements per slab, so iterations grow $\propto$ CFL. GMRES to $10^{-10}$ (advection, $N=3$, $K=64$):
+elements per slab, so iterations grow with the CFL. Full (unrestarted) GMRES to $10^{-10}$ (advection,
+$N=3$, $K=64$, periodic, $n=1024$ unknowns):
 
-| CFL | 0.1 | 1 | 4 | 16 | 64 |
-|---|---|---|---|---|---|
-| unpreconditioned | 45 | 153 | 442 | 923 | 1024 |
-| element-block-Jacobi | 9 | 9 | 32 | 112 | 257 |
+| CFL | 0.1 | 1 | 4 | 16 | 64 | 256 |
+|---|---|---|---|---|---|---|
+| unpreconditioned | 45 | 154 | 445 | 929 | 1024$^\dagger$ | — |
+| element-block-Jacobi | 9 | 10 | 32 | 113 | 257$^\ddagger$ | 257$^\ddagger$ |
 
-*Low Mach.* With $\Delta t$ set by the material CFL, the acoustic CFL is $O(1/M)$; block-Jacobi needs
-$O(1/M)$ iterations. Linear acoustics ($N=2$, $K=64$, material CFL 1): 19, 40, 96, 257, 385 iterations at
-$M=1,0.3,0.1,0.03,0.01$. This is intrinsic to locality: as $M\to0$ the implicit acoustic subsystem tends to
+$^\ddagger$ *Finite-termination cap, not a point on a growth law.* The preconditioned operator is $I-\mathcal E$
+with $\mathrm{rank}(\mathcal E)=K\cdot r$ ($r$ = rank of the face couplings per element; here $r=N+1=4$,
+$\mathrm{rank}\,\mathcal E=256$), so full GMRES terminates after at most $Kr+1=257$ iterations whatever the CFL.
+$^\dagger$ $=n$: no convergence before the Krylov space is exhausted. The growth "$\propto$ CFL" is supported
+only by the middle entries (32 $\to$ 113 for CFL 4 $\to$ 16); the periodic $K=64$ mesh also wraps the signal
+once CFL $\ge K$. The counts are for *unrestarted* GMRES; KINSOL's **restarted** SPGMR with a small Krylov
+dimension (`maxl`) stagnates far earlier, so the conclusion (block-Jacobi is inadequate at large CFL) is if
+anything understated.
+
+*Low Mach.* With $\Delta t$ set by the material CFL, the acoustic CFL is $O(1/M)$ and block-Jacobi degrades as
+$M\to0$. Linear acoustics ($N=2$, $K=64$, material CFL 1; full GMRES): 19, 40, 97, 255, 385$^\ddagger$,
+385$^\ddagger$ iterations at $M=1,0.3,0.1,0.03,0.01,0.001$; the cap is $\mathrm{rank}\,\mathcal E+1=385$
+($r=6$). Only $M=1\to0.1$ (19 $\to$ 97) supports the $O(1/M)$ growth. This is intrinsic to locality: as $M\to0$ the implicit acoustic subsystem tends to
 an elliptic pressure problem with global coupling; upwind/Rusanov dissipation scaled by $c$ additionally
 spoils the low-Mach limit (Guillard & Viozat 1999).
 
 **Remark 5.5 (remedies, recommended order).**
-1. *Line (block-tridiagonal) solve per pipe* — exact for the (lagged) Jacobian in quasi-1D, CFL- and
-   Mach-independent, $\approx3\times$ block-Jacobi cost. Networks (L6): per-pipe block-tridiagonal plus a
-   Schur complement on junction/volume unknowns; point kinetics (D9): low-rank global coupling via
-   bordering or Sherman–Morrison–Woodbury; periodic tests: cyclic correction. **Recommended default
-   beyond L0**; block-Jacobi stays as baseline (#4) and as smoother.
-2. *Physics-based preconditioning* (Knoll & Keyes 2004; Mousseau, Knoll & Rider 2000 [to verify]):
+1. *Line (block-tridiagonal) solve per pipe* — exact for the frozen/lagged Jacobian of a single
+   non-periodic pipe (slabs are sequential, the previous slab enters only the right-hand side, all time
+   coupling is inside the element block), hence CFL- and Mach-independent. `t1_spacetime_linear.py`:
+   block-Thomas reproduces the dense solve to $\le1.3\cdot10^{-14}$ (advection CFL 64; acoustics $M=0.01$,
+   and $M=10^{-3}$ at $\nu=10$; $K=64$). **Cost** of the factorization relative to $K$ element LUs
+   ($b=400$; measured in the #15 review, not by the check scripts): **$5.3\times$** with dense Schur
+   updates ($7\times$ by flop count), **$2.2\times$** when the rank-$r$ structure of the couplings,
+   $r\le m(N+1)$, is exploited (flop model $1+6r/b$). Caveats: (i) the element and coupling blocks must be
+   **assembled** (the Schur complements differ per element and are dense), unlike matrix-free block-Jacobi
+   with a lagged block; (ii) exact only for the frozen/lagged Jacobian; (iii) periodic pipes need a cyclic
+   correction, networks (L6) a Schur complement on junction and 0D-volume unknowns, point kinetics/feedback
+   (D9) a bordered system (or Sherman–Morrison–Woodbury); (iv) the sweep is inherently sequential along a
+   pipe. **Recommended default beyond L0**; block-Jacobi stays as baseline (#4) and as smoother.
+2. *Physics-based preconditioning* (Knoll & Keyes 2004; Mousseau, Knoll & Rider 2000):
    semi-implicit pressure-correction or the low-order D6 scheme's Jacobian as preconditioner.
 3. *p-multigrid* with block-Jacobi smoothing for large $N$.
 4. *Tensor/ADI approximations of the element block* ($L_\tau\otimes I+\nu I\otimes A_\xi$, fast
@@ -671,32 +734,45 @@ large-CFL implicit slabs).
 ### 6.4 Policy: exact products where possible, interpolation where necessary
 
 **Proposition 6.8 (conservation with exact products; proved here).** Let the volume flux be formed exactly
-(e.g. $f(u)=u^2/2$ as a degree-$2N$ polynomial in each variable, then $\Pi_N\partial_\xi f$). Conservation
-(3.4) holds iff the flux-trace parts of the fluctuations are also exact. For Rusanov this means
+(e.g. $f(u)=u^2/2$ as a degree-$2N$ polynomial in each variable, then $\Pi_N\partial_\xi f$ — derivative of
+the unprojected product, $\Pi_N$ last). (a) *Sufficiency.* If the flux-trace parts of the fluctuations are
+also exact, i.e. (H) holds with $\mathcal P=$ exact, then (3.4) holds. (b) *Necessity, only in the mean.*
+Conversely, (3.4) holds for all data only if, on each face side, the $\tau$-integral of the trace of the
+volume-flux representation equals the $\tau$-integral of the flux-trace term used in $\mathcal D^\mp$; identity
+of the two as functions of $\tau$ is not necessary. (Example: $\partial_\xi\Pi_Nf$ in the volume with the
+traces of $\Pi_Nf$ in the fluctuations satisfies (H) with $\mathcal P:=\Pi_N$ and is conservative — verified
+in `t1_path_integral.py` — but is not consistent, since its face flux is no longer $f$ of the trace.)
+**Binding rule:** (H) with exact traces, as below. For Rusanov this means
 $\mathcal D^-=\tfrac12\big(f(q_R)-f(q_L)\big)^{\rm exact}+\tfrac12\Pi^\tau_N\mathcal N-\tfrac12\mathcal I^\tau_N\big[s_{\max}\Delta q\big]$,
 $\mathcal D^+=\tfrac12\big(f(q_R)-f(q_L)\big)^{\rm exact}+\tfrac12\Pi^\tau_N\mathcal N+\tfrac12\mathcal I^\tau_N\big[s_{\max}\Delta q\big]$,
 where "exact" means the exact polynomial traces $f(u_i(1,\tau))$, $f(u_{i+1}(-1,\tau))$ (projected $\Pi^\tau_N$
 in (2.3)). The non-polynomial dissipation (and any non-polynomial NCP) is interpolated pointwise — it is
 single-valued, enters both sides with opposite signs, and does not affect the balance.
 
-*Proof.* (H) of Prop. 3.3 holds with $\Phi=\frac12(f(q_L)+f(q_R))^{\rm exact}-\frac12\mathcal I^\tau_N[s_{\max}\Delta q]$.
-If instead $f(q_{L/R})$ inside $D^\mp$ are interpolated, the face sum leaves
-$\int[f(q_L)-\mathcal I^\tau_Nf(q_L)]-\int[f(q_R)-\mathcal I^\tau_Nf(q_R)]\neq0$ (different traces). $\square$
+*Proof.* (a) (H) of Prop. 3.3 holds with $\Phi=\frac12(f(q_L)+f(q_R))^{\rm exact}-\frac12\mathcal I^\tau_N[s_{\max}\Delta q]$.
+(b) Following the proof of Prop. 3.3 without (H), the sum of (3.4) over elements leaves, per face,
+$\int[\text{volume trace}-\text{fluctuation trace}]_{q_L}d\tau-\int[\text{volume trace}-\text{fluctuation trace}]_{q_R}d\tau$;
+since $q_L$, $q_R$ are independent this vanishes for all data only if each $\tau$-integral vanishes. For
+example, if $f(q_{L/R})$ inside $D^\mp$ are interpolated, the face sum leaves
+$\int[f(q_L)-\mathcal I^\tau_Nf(q_L)]-\int[f(q_R)-\mathcal I^\tau_Nf(q_R)]\neq0$. $\square$
 *Check:* `t1_path_integral.py` (Burgers, random periodic state, $N=2,3,5$: collocated everywhere $\to0$;
-exact volume + interpolated fluctuation $\to-5,-15,-16$; exact volume + exact flux traces + interpolated
-dissipation $\to10^{-14}$).
+exact volume + interpolated fluctuation: flux sums $-5,-15,-16$; exact volume + exact flux traces +
+interpolated dissipation $\to10^{-14}$). The flux sums $-5,-15,-16$ are rates on a **random** state: the
+hybrid defect is not round-off, but on resolved data it is a high-order consistency term (review of #15:
+$3.6\cdot10^{-4}\to1.6\cdot10^{-5}$ for $N=1$, $1.9\cdot10^{-6}\to1.2\cdot10^{-9}$ for $N=2$, $K=6\to24$); it is
+$O(1)$ only at discontinuities and on unresolved data ($1.1\cdot10^{-3}$ on discontinuous data, same review).
 
 **Remark 6.7 (term-by-term policy; binding where marked).**
 
 | Term | Representation | Reason |
 |---|---|---|
-| polynomial nonlinearities (Burgers flux, bilinear kinetics, I/Xe and Pm/Sm terms, $\rho(t)n(t)$) | **exact product + $\Pi_N$** (`l2_project`) — default | exact Galerkin; $2N+1$ in time (Rem 4.6); Jiang–Shu for Burgers |
+| polynomial nonlinearities (Burgers flux, bilinear kinetics, I/Xe and Pm/Sm terms, $\rho(t)n(t)$) | **exact product, then $\partial_\xi$ if any, then $\Pi_N$ last** (`l2_project`) — default; never $\partial_\xi\Pi_N$ (**binding**) | exact Galerkin; $2N+1$ in time (Rem 4.6); Jiang–Shu for Burgers; conservation (Prop 3.3 (iv)) |
 | non-polynomial terms (EOS, $u=m/\rho$, $\sqrt{\cdot}$, correlations) | $\mathcal I_N$ (CGL) | only feasible exact-operation route |
 | flux traces inside fluctuations | same representation as the volume flux (**binding**, (H)) | Props 3.3, 6.8 |
 | dissipation $s_{\max}\Delta q$, non-polynomial NCP | pointwise at CGL $\tau$-nodes, then $\mathcal I^\tau_N$ | single-valued |
 | NCP path integral (BN, primitive-linear path) | closed form (3.3) | Prop 3.8 |
 | $B(u)\partial_\xi u$ in the volume | exact if polynomial, else $\mathcal I_N$ | Prop 3.4 preserved either way |
-| sources $S(u)$ | exact if polynomial, else $\mathcal I_N$ | pointwise cancellations preserved |
+| sources $S(u)$ | exact if polynomial, else $\mathcal I_N$ | pointwise cancellations preserved; caveat: for stiff relaxation toward a time-varying equilibrium, $\mathcal I_N$ is more accurate at slab ends (Rem 4.7; open, §10 item 8) |
 | time-face term | exact | no projection if mesh and $N$ unchanged |
 | previous-slab trace after mesh/degree change | $\Pi_N$ (**binding**) | interpolation changes the mean |
 | initial data, $A(s)$ | $\Pi_N$ (recommended) | exact initial mass |
@@ -730,8 +806,10 @@ DG operator.
 
 *Proof.* (2.3) reads $(L_\tau\otimes I-\frac{\Delta t}2I\otimes L_h)\hat u=(\hat\ell^-\otimes I)u^{n-1}$; its
 slab-end map is $r(L_h)$ with $r(\lambda)=\mathbf 1^T(L_\tau-\frac{\lambda\Delta t}2)^{-1}\hat\ell^-=R_{N,N+1}(\lambda\Delta t)$,
-whose poles lie in $\mathrm{Re}>0$ while $\sigma(L_h)\subset\{\mathrm{Re}\le0\}$ (energy estimate of the
-semi-discretization). $\square$ *Check:* `t1_spacetime_linear.py` ($\le3\cdot10^{-10}$, limited by evaluating
+whose poles lie in $\mathrm{Re}>0$ while $\sigma(L_h)\subset\{\mathrm{Re}\le0\}$. The latter follows by
+decoupling into characteristic variables ($A=R\Lambda R^{-1}$, constant coefficients, upwind fluctuations act
+per characteristic field), which reduces $L_h$ to scalar upwind advection operators, each dissipative in
+$L^2$ (Prop 7.1 with $m=1$). $\square$ *Check:* `t1_spacetime_linear.py` ($\le3\cdot10^{-10}$, limited by evaluating
 the matrix Padé by powers).
 
 **Remark 7.3 (convergence).** Theory for linear problems: $O(h^{N+1/2})$ in general (Johnson & Pitkäranta
@@ -768,6 +846,10 @@ when pressure waves matter (water hammer, early LBLOCA): then $\Delta t$ must re
 >
 > **C5 Strong form, element residual (Chebyshev coefficients, units of $q$).**
 > $\mathcal R_i=\partial_\tau u+\ell^-(\tau)[u(\xi,-1)-u^{\rm prev}_i(\xi,+1)]+\nu_i\big[\Pi_N\partial_\xi\mathcal Pf+\Pi_N\mathcal P(B\partial_\xi u)+\ell^+(\xi)\Pi^\tau_N\mathcal D^-_{i+1/2}+\ell^-(\xi)\Pi^\tau_N\mathcal D^+_{i-1/2}\big]-\frac{\Delta t}{2}\Pi_N\mathcal PS$.
+> **Order of operations (binding):** the $\xi$-derivative in $\Pi_N\partial_\xi\mathcal Pf$ (and in $\Pi_N\mathcal P(B\partial_\xi u)$) is applied to
+> the **unprojected** degree-$2N$ product in $\xi$; $\Pi_N$ in $\xi$ is applied **last**. $\partial_\xi\Pi_N\mathcal Pf$ (project, then apply the
+> $(N+1)\times(N+1)$ derivative matrix) is **not** allowed: with exact flux traces in the fluctuations it breaks conservation
+> (Prop 3.3 (iv)). The projection in $\tau$ may be applied at any stage.
 > Time upwinding: previous slab's $\tau=+1$ trace of the same element. Single ODE: $L_\tau y=\ell^-y_{\rm prev}+\frac{\Delta t}2\mathcal G(F)$.
 >
 > **C6 Fluctuations.** Face $i+\frac12$: $q_L=u_i(+1,\cdot)$, $q_R=u_{i+1}(-1,\cdot)$. $D^-$ to element $i$ via
@@ -781,7 +863,10 @@ when pressure waves matter (water hammer, early LBLOCA): then $\Delta t$ must re
 > interpolation in $\sigma$ + exact integration (Clenshaw–Curtis), node count a parameter. Path/closure is a policy
 > object (T2 decides admissibility).
 >
-> **C8 Nonlinear terms.** Polynomial: exact product + $\Pi_N$ (`l2_project`, Legendre-based). Non-polynomial:
+> **C8 Nonlinear terms.** All data are Chebyshev (D15); Legendre appears only as the test space inside `stdg::cheb`.
+> Polynomial: exact product, then $\partial_\xi$ where the term is a flux (C5: derivative of the **unprojected** product), then
+> $\Pi_N$ (`l2_project`) **last** — `l2_project<N>(product(a, b))` is correct for undifferentiated terms (sources, kinetics) but must
+> not be followed by the $P_N$ derivative matrix for a volume flux. Non-polynomial:
 > $\mathcal I_N$ at the tensor CGL grid (endpoints included). Padding: $\mathcal I_M$ then $\Pi_N$. Chebyshev truncation
 > never in a residual. $\Pi_N$ for initial data and inter-mesh transfer. No quadrature applied to Galerkin integrands.
 >
@@ -790,7 +875,8 @@ when pressure waves matter (water hammer, early LBLOCA): then $\Delta t$ must re
 >
 > **C10 Jacobian, solver.** Matrix-free JFNK; global Jacobian never formed. Block tridiagonal structure, element
 > blocks $m(N+1)^2$, face couplings rank $\le m(N+1)$; slabs sequential. Baseline preconditioner: exact element
-> blocks; recommended next: block-tridiagonal line solve per pipe. Non-smooth branches frozen within a linear solve;
+> blocks; recommended next: block-tridiagonal line solve per pipe (assembled blocks; cyclic correction if periodic; Schur
+> complement at junctions/0D volumes; bordered system for point kinetics; Rem 5.5). Non-smooth branches frozen within a linear solve;
 > troubled-cell switching only between Newton solves.
 
 ## 9. Test cases for L0-D and L1
@@ -804,18 +890,20 @@ when pressure waves matter (water hammer, early LBLOCA): then $\Delta t$ must re
 | 5 | Linear advection: $L^2$ order $N+1$ at CFL 0.5; $\ge N+1$ at CFL 10 | Rem 7.3 |
 | 6 | Slab-end map vs $R_{N,N+1}(\Delta tL_h)$ (small $K$) | Prop 7.2 |
 | 7 | Strong vs weak residual moments on a random state, $N=1..8$ | Prop 2.6 |
-| 8 | Burgers (exact products and collocated variants): element balance (3.4) and $\sum\int u$ to round-off + residual mean | Props 3.3, 6.8, Rem 3.6 |
+| 8 | Burgers (exact products and collocated variants), smooth **and discontinuous** data, non-uniform mesh: element balance (3.4) and $\sum\int u$ to round-off + residual mean; negative control: $\partial_\xi\Pi_Nf$ (project first) must fail for $N\ge2$ | Props 3.3 (iv), 6.8, Rem 3.6, C5/C8 |
 | 9 | Burgers: order $N+1$ before shock formation | Rem 7.3, Prop 6.6 |
-| 10 | Block-Jacobi GMRES iterations vs CFL $\{0.1,1,4,16,64\}$ (cf. Rem 5.4 table) | Rem 5.4 |
+| 10 | Block-Jacobi GMRES iterations vs CFL $\{0.1,1,4,16,64\}$ (cf. Rem 5.4 table; entries at the cap $\mathrm{rank}\,\mathcal E+1$ are not growth data; report restarted SPGMR counts with the KINSOL `maxl` actually used) | Rem 5.4 |
 | 11 | Face-Jacobian rank $=\mathrm{rank}(\partial D^\mp)(N+1)$ | Prop 5.2 |
 | 12 (L1) | Toy NCP system with $c^TB\equiv0$: $c^Tq$ conserved, components not | Prop 3.4 |
-| 13 (L1) | Acoustics at $M\in\{1,0.1,0.01\}$: block-Jacobi vs line solve iterations | Rem 5.4–5.5 |
+| 13 (L1) | Acoustics at $M\in\{1,0.1,0.01\}$: block-Jacobi vs line solve iterations; line solve == dense solve (non-periodic) | Rem 5.4–5.5 |
 | 14 (L3) | NCP closed form (3.3) vs high-precision quadrature for random BN states | Prop 3.8 |
 
 ## 10. Open questions and risks
 
 1. **Preconditioner beyond L0 (decision needed).** Block-Jacobi will not suffice at low Mach or acoustic CFL
-   $\gg1$. Proposal: per-pipe block-tridiagonal solve from L1 on.
+   $\gg1$ (and restarted SPGMR stagnates earlier than the full-GMRES counts of Rem 5.4). Proposal: per-pipe
+   block-tridiagonal solve from L1 on, at $\approx2.2$–$5.3\times$ the block-Jacobi factorization cost with the
+   caveats of Rem 5.5 (assembled blocks, cyclic correction, junction Schur complement, bordered kinetics).
 2. **Newton robustness** with discontinuities at large CFL: globalization and the D6 slab-restart loop are
    needed before L1 shock tubes.
 3. **L2b gate wording:** $2N+1$ at slab ends needs exact products for kinetics/poison terms (now the default).
@@ -825,7 +913,11 @@ when pressure waves matter (water hammer, early LBLOCA): then $\Delta t$ must re
 6. **Closure linearity:** Prop. 3.8 requires closures affine in primitives; mass-weighted or EOS-dependent
    closures (T2) fall back to Clenshaw–Curtis in $\sigma$.
 7. **Proof gaps:** Lax–Wendroff for the polynomial space-time solution (sketch); global $N+1$ for the nonlinear
-   collocated scheme (not proved); stiff order $N+1$ (numerical only).
+   collocated scheme (not proved); stiff order $N+1$ (numerical, with the explanation of Rem 4.7).
+8. **Stiff sources: exact products vs collocation (decision for the lead).** Exact products + $\Pi_N$ (default,
+   #29) give $2N+1$ at slab ends for non-stiff terms (Rem 4.6), but for stiff relaxation toward a time-varying
+   equilibrium (D5) CGL-collocated forcing is several orders more accurate at slab ends (Rem 4.7). The default
+   is unchanged in this chapter.
 
 ## 11. References
 
@@ -833,8 +925,8 @@ when pressure waves matter (water hammer, early LBLOCA): then $\Delta t$ must re
 - H.L. Atkins, C.-W. Shu, Quadrature-free implementation of discontinuous Galerkin method for hyperbolic equations, *AIAA J.* 36 (1998) 775–782.
 - C. Canuto, M.Y. Hussaini, A. Quarteroni, T.A. Zang, *Spectral Methods: Fundamentals in Single Domains*, Springer, 2006.
 - M.J. Castro, P.G. LeFloch, M.L. Muñoz-Ruiz, C. Parés, Why many theories of shock waves are necessary: convergence error in formally path-consistent schemes, *J. Comput. Phys.* 227 (2008) 8107–8129.
-- M.J. Castro, U.S. Fjordholm, S. Mishra, C. Parés, Entropy conservative and entropy stable schemes for nonconservative hyperbolic systems, *SIAM J. Numer. Anal.* 51 (2013) 1371–1391 [to verify pages].
-- J. Chan, On discretely entropy conservative and entropy stable discontinuous Galerkin methods, *J. Comput. Phys.* 362 (2018) 346–374 [to verify pages].
+- M.J. Castro, U.S. Fjordholm, S. Mishra, C. Parés, Entropy conservative and entropy stable schemes for nonconservative hyperbolic systems, *SIAM J. Numer. Anal.* 51 (2013) 1371–1391, doi:10.1137/110845379.
+- J. Chan, On discretely entropy conservative and entropy stable discontinuous Galerkin methods, *J. Comput. Phys.* 362 (2018) 346–374, doi:10.1016/j.jcp.2018.02.033.
 - S. Clain, S. Diot, R. Loubère, A high-order finite volume method for systems of conservation laws — Multi-dimensional Optimal Order Detection (MOOD), *J. Comput. Phys.* 230 (2011) 4028–4050.
 - G. Dal Maso, P.G. LeFloch, F. Murat, Definition and weak stability of nonconservative products, *J. Math. Pures Appl.* 74 (1995) 483–548.
 - M.C. Delfour, W. Hager, F. Trochu, Discontinuous Galerkin methods for ordinary differential equations, *Math. Comp.* 36 (1981) 455–473.
@@ -848,10 +940,10 @@ when pressure waves matter (water hammer, early LBLOCA): then $\Delta t$ must re
 - C. Johnson, J. Pitkäranta, An analysis of the discontinuous Galerkin method for a scalar hyperbolic equation, *Math. Comp.* 46 (1986) 1–26.
 - C.M. Klaij, J.J.W. van der Vegt, H. van der Ven, Space–time discontinuous Galerkin method for the compressible Navier–Stokes equations, *J. Comput. Phys.* 217 (2006) 589–611.
 - D.A. Knoll, D.E. Keyes, Jacobian-free Newton–Krylov methods: a survey of approaches and applications, *J. Comput. Phys.* 193 (2004) 357–397.
-- D.A. Kopriva, G.J. Gassner, On the quadrature and weak form choices in collocation type discontinuous Galerkin spectral element methods, *J. Sci. Comput.* 44 (2010) 136–155.
+- D.A. Kopriva, G.J. Gassner, On the quadrature and weak form choices in collocation type discontinuous Galerkin spectral element methods, *J. Sci. Comput.* 44 (2010) 136–155, doi:10.1007/s10915-010-9372-3.
 - P.D. Lax, B. Wendroff, Systems of conservation laws, *Comm. Pure Appl. Math.* 13 (1960) 217–237.
-- P. Lesaint, P.A. Raviart, On a finite element method for solving the neutron transport equation, in: C. de Boor (ed.), *Mathematical Aspects of Finite Elements in Partial Differential Equations*, Academic Press, 1974, 89–123.
-- V.A. Mousseau, D.A. Knoll, W.J. Rider, Physics-based preconditioning and the Newton–Krylov method for non-equilibrium radiation diffusion, *J. Comput. Phys.* 160 (2000) 743–765 [to verify].
+- P. Lesaint, P.A. Raviart, On a finite element method for solving the neutron transport equation, in: C. de Boor (ed.), *Mathematical Aspects of Finite Elements in Partial Differential Equations*, Academic Press, 1974, 89–123, doi:10.1016/B978-0-12-208350-1.50008-X.
+- V.A. Mousseau, D.A. Knoll, W.J. Rider, Physics-based preconditioning and the Newton–Krylov method for non-equilibrium radiation diffusion, *J. Comput. Phys.* 160 (2000) 743–765, doi:10.1006/jcph.2000.6488.
 - C. Parés, Numerical methods for nonconservative hyperbolic systems: a theoretical framework, *SIAM J. Numer. Anal.* 44 (2006) 300–321.
 - A. Prothero, A. Robinson, On the stability and accuracy of one-step methods for solving stiff systems of ordinary differential equations, *Math. Comp.* 28 (1974) 145–162.
 - S. Rhebergen, O. Bokhove, J.J.W. van der Vegt, Discontinuous Galerkin finite element methods for hyperbolic nonconservative partial differential equations, *J. Comput. Phys.* 227 (2008) 1887–1922.
@@ -860,14 +952,15 @@ when pressure waves matter (water hammer, early LBLOCA): then $\Delta t$ must re
 ## 12. Check scripts
 
 Run from `docs/theory/checks/` with a venv containing `sympy`, `mpmath`, `numpy`; each prints PASS/FAIL and
-exits nonzero on failure.
+exits nonzero on failure. Run with single-threaded BLAS (`OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1`) on a loaded
+machine. Runtimes below were measured that way (209/209 checks).
 
-| Script | Verifies | Runtime |
-|---|---|---|
-| `t1_lifting.py` | Prop 2.2, 2.3, 2.5, Rem 2.4 | ~30 s |
-| `t1_strong_weak.py` | Prop 2.6, Rem 2.9 | ~2 s |
-| `t1_conservation.py` | Props 3.3, 3.4, 6.5, 6.6, Rem 3.5, 4.5 | ~3 min |
-| `t1_path_integral.py` | Props 3.8, 6.8 | ~1 min |
-| `t1_time_dg.py` | Props 4.2–4.4, Rem 4.6, 4.7 | ~15 min (exact $N=6$ Padé dominates) |
-| `t1_spacetime_linear.py` | Props 5.2, 7.1, 7.2, Rem 5.4, 7.3, 7.4 | ~4 min |
-| `t1_collocation.py` | Props 6.1, 6.3, 6.4, Ex 6.2 | ~1 min |
+| Script | Verifies | Checks | Runtime |
+|---|---|---|---|
+| `t1_lifting.py` | Prop 2.2, 2.3, 2.5, Rem 2.4 | 6 | ~45 s |
+| `t1_strong_weak.py` | Prop 2.6, Rem 2.9 | 17 | ~1 s |
+| `t1_conservation.py` | Props 3.3, 3.4, 6.5, 6.6, Rem 3.5, 4.5 | 27 | ~5 s |
+| `t1_path_integral.py` | Props 3.8, 6.8; Prop 3.3 (iv) and C5/C8 order of operations (Burgers slabs, discontinuous data) | 21 | ~25 s |
+| `t1_time_dg.py` | Props 4.2–4.4, Rem 4.6, 4.7 (incl. $\Pi_N$ vs $\mathcal I_N$ forcing) | 55 | ~30 s |
+| `t1_spacetime_linear.py` | Props 5.2 (incl. Rusanov face Jacobian), 7.1, 7.2, Rem 5.4 (GMRES caps), 5.5 (line solve), 7.3, 7.4 | 48 | ~10 s |
+| `t1_collocation.py` | Props 6.1, 6.3, 6.4, Ex 6.2 | 35 | ~3 s |

@@ -4,10 +4,17 @@ Verifies (float64, NumPy):
   Prop 7.1  discrete energy identity for upwind fluctuations, scalar advection and symmetric
             acoustics:  ||u^{n+1}||^2 + ||[u]_{t^n}||^2 + sum_faces int [u]^T |A| [u] dt = ||u^n||^2
   Rem  7.3  measured L^2 convergence order at the final time, CFL 0.5 and 10 (expect N+1)
-  Prop 5.2  off-diagonal Jacobian blocks have rank rank(A^-/+) (N+1) <= m (N+1)
-  Rem  5.4  element-block-Jacobi: spectral radius of the trace-transfer map vs CFL, GMRES
-            iteration counts vs CFL (advection) and vs Mach number at material CFL 1 (acoustics),
-            compared with the exact block-tridiagonal (line) solve.
+  Prop 5.2  off-diagonal Jacobian blocks have rank rank(dD^-/+) (N+1) <= m (N+1): upwind
+            (rank(A^-/+)(N+1)) and Rusanov for a 3x3 system (dD^-/dq_R = (A - s I)/2,
+            dD^+/dq_L = -(A + s I)/2, assembled into the coupling blocks; full rank m(N+1) for
+            s > rho(A), rank drop by (N+1) per eigenvalue equal to +-s for s = rho(A))
+  Rem  5.4  element-block-Jacobi: spectral radius of the trace-transfer map vs CFL, full
+            (unrestarted) GMRES iteration counts vs CFL (advection) and vs Mach number at material
+            CFL 1 (acoustics); finite-termination cap rank(E) + 1, E = I - P^{-1} G (iteration counts
+            at the cap are NOT points on a growth law)
+  Rem  5.5  line solve: block-Thomas (block LU without pivoting across blocks) on a non-periodic
+            chain reproduces the dense solve (advection CFL 64, acoustics M = 0.01, 0.001).
+            Cost ratios are NOT measured here (see the chapter for the review measurements).
 Ordering of unknowns: [element][component][tau][xi] (xi fastest).
 """
 import numpy as np
@@ -226,18 +233,8 @@ for label, A in (("advection", np.array([[1.0]])), ("acoustics", np.array([[0.3,
 # ------------------------------------------------------------------ Prop 5.2 coupling rank
 print("\n== Prop 5.2: rank of face-coupling blocks")
 for label, A in (("scalar a=1", np.array([[1.0]])),
-                 ("acoustics M=0.3", np.array([[0.3, 1.0], [1.0, 0.3]])),
-                 ("generic 3x3 (Rusanov-like, A^- full rank)", None)):
+                 ("acoustics M=0.3", np.array([[0.3, 1.0], [1.0, 0.3]]))):
     for N in (2, 4):
-        if A is None:
-            A3 = np.diag([1.0, -0.5, 2.0])
-            m = 3
-            n1 = N + 1
-            lp, lm = lift(N, 1), lift(N, -1)
-            Ar = np.kron(np.eye(3), np.kron(np.eye(n1), np.outer(lp, (-1.0) ** np.arange(n1))))
-            rk, bound = np.linalg.matrix_rank(Ar), m * n1
-            check(f"{label}, N={N}: rank {rk} == m(N+1) = {bound} (block size {Ar.shape[0]})", rk == bound)
-            continue
         Ad, Al, Ar, Bp = slab_blocks(A, N, 1.0)
         Ap, Am = split(A)
         rl, rr = np.linalg.matrix_rank(Al), np.linalg.matrix_rank(Ar)
@@ -245,6 +242,33 @@ for label, A in (("scalar a=1", np.array([[1.0]])),
         er = np.linalg.matrix_rank(Am) * (N + 1)
         check(f"{label}, N={N}: rank(left coupling)={rl}=={el}, rank(right coupling)={rr}=={er}, "
               f"block size {Ad.shape[0]}", rl == el and rr == er)
+
+
+def rusanov_couplings(A, s, N, nu=1.0):
+    """Coupling blocks of the linear Rusanov scheme D^-+ = (A (q_R - q_L) -+ s (q_R - q_L))/2:
+    element i <- element i+1 through dD^-/dq_R = (A - sI)/2 (lifted with l^+, trace at xi = -1),
+    element i <- element i-1 through dD^+/dq_L = -(A + sI)/2 (lifted with l^-, trace at xi = +1)."""
+    m, n1 = A.shape[0], N + 1
+    lp, lm = lift(N, +1), lift(N, -1)
+    one, alt = np.ones(n1), (-1.0) ** np.arange(n1)
+    dDm_dqR = 0.5 * (A - s * np.eye(m))
+    dDp_dqL = -0.5 * (A + s * np.eye(m))
+    Ar = nu * np.kron(dDm_dqR, np.kron(np.eye(n1), np.outer(lp, alt)))
+    Al = nu * np.kron(dDp_dqL, np.kron(np.eye(n1), np.outer(lm, one)))
+    return Al, Ar, dDp_dqL, dDm_dqR
+
+
+Q3, _ = np.linalg.qr(rng.standard_normal((3, 3)))
+A3 = Q3 @ np.diag([1.0, -0.5, 2.0]) @ Q3.T              # generic (non-diagonal) 3x3, rho(A3) = 2
+for N in (2, 4):
+    for sfac in (1.2, 1.0):
+        Al, Ar, dl, dr = rusanov_couplings(A3, sfac * 2.0, N)
+        rl, rr = np.linalg.matrix_rank(Al), np.linalg.matrix_rank(Ar)
+        el, er = np.linalg.matrix_rank(dl) * (N + 1), np.linalg.matrix_rank(dr) * (N + 1)
+        full = (sfac > 1.0)
+        check(f"Rusanov 3x3, s = {sfac} rho(A), N={N}: rank(left)={rl}=={el}, rank(right)={rr}=={er}"
+              + (f" == m(N+1) = {3*(N+1)}" if full else " (s = rho(A): one eigenvalue of A -+ sI vanishes)"),
+              rl == el and rr == er and ((rl == rr == 3 * (N + 1)) if full else (rr == 2 * (N + 1))))
 
 # ------------------------------------------------------------------ Rem 5.4 block Jacobi
 print("\n== Rem 5.4: element-block-Jacobi preconditioning")
@@ -260,19 +284,38 @@ check("transfer-map spectral radius < 1 for all CFL and -> 1 as CFL grows (N=2,4
       and all(rates[("rho", N, 50)] > rates[("rho", N, 1)] for N in (2, 4)))
 
 K = 64
+
+
+def precond_rank(G, b, K):
+    """rank(E), E = I - blockdiag(G)^{-1} G (the inter-element part of the preconditioned operator)."""
+    E = -G.copy()
+    for i in range(K):
+        sl = slice(i * b, (i + 1) * b)
+        E[sl, :] = -np.linalg.solve(G[sl, sl], G[sl, :])
+        E[sl, sl] += np.eye(b)
+    return np.linalg.matrix_rank(E)
+
+
 its = {}
-for nu in (0.1, 1, 4, 16, 64):
+for nu in (0.1, 1, 4, 16, 64, 256):
     G, Bp, b = assemble(np.array([[1.0]]), 3, K, nu)
     blocks = [np.linalg.inv(G[i*b:(i+1)*b, i*b:(i+1)*b]) for i in range(K)]
     Pinv = lambda v: np.concatenate([blocks[i] @ v[i*b:(i+1)*b] for i in range(K)])
     rhs = rng.standard_normal(K * b)
-    its[nu] = (gmres(lambda v: G @ v, rhs), gmres(lambda v: G @ v, rhs, Pinv))
-    print(f"   advection N=3 K={K} CFL={nu:5.1f}: GMRES its (1e-10) none={its[nu][0]:4d}  block-Jacobi={its[nu][1]:4d}")
-check("block-Jacobi GMRES iterations grow with CFL (advection)", its[64][1] > 4 * its[1][1])
+    none = gmres(lambda v: G @ v, rhs) if nu <= 64 else -1
+    its[nu] = (none, gmres(lambda v: G @ v, rhs, Pinv))
+    print(f"   advection N=3 K={K} CFL={nu:5.1f}: full GMRES its (1e-10) none={its[nu][0]:4d}  "
+          f"block-Jacobi={its[nu][1]:4d}   (n = {K*b})")
+rkE = precond_rank(*assemble(np.array([[1.0]]), 3, K, 64.0)[::2], K)
+print(f"   rank(E) = {rkE} = K (N+1): full GMRES terminates after at most {rkE + 1} iterations for any CFL")
+check("block-Jacobi GMRES iterations grow with CFL (advection, CFL 1 -> 16)", its[16][1] > 4 * its[1][1])
+check(f"advection: CFL 64 and 256 both hit the finite-termination cap rank(E)+1 = {rkE + 1} "
+      f"({its[64][1]}, {its[256][1]}); unpreconditioned CFL 64 = n (no convergence before exhaustion)",
+      rkE == K * 4 and its[64][1] == its[256][1] == rkE + 1 and its[64][0] == K * 4 * 4)
 
 print("   linear acoustics, material CFL u0 dt/ds = 1, acoustic CFL = 1/Mach:")
 itsM = {}
-for Mach in (1.0, 0.3, 0.1, 0.03, 0.01):
+for Mach in (1.0, 0.3, 0.1, 0.03, 0.01, 0.001):
     c = 1.0 / Mach
     A = np.array([[1.0, c], [c, 1.0]])        # u0 = 1; nu = dt/ds = 1
     G, Bp, b = assemble(A, 2, K, 1.0)
@@ -280,8 +323,50 @@ for Mach in (1.0, 0.3, 0.1, 0.03, 0.01):
     Pinv = lambda v: np.concatenate([blocks[i] @ v[i*b:(i+1)*b] for i in range(K)])
     rhs = rng.standard_normal(K * b)
     itsM[Mach] = gmres(lambda v: G @ v, rhs, Pinv)
-    print(f"   Mach={Mach:5.2f} (acoustic CFL {c:6.1f}), N=2, K={K}: block-Jacobi GMRES its = {itsM[Mach]:4d} "
+    print(f"   Mach={Mach:6.3f} (acoustic CFL {c:7.1f}), N=2, K={K}: block-Jacobi full GMRES its = {itsM[Mach]:4d} "
           f"(n = {K*b})")
-check("block-Jacobi GMRES iterations degrade as Mach -> 0 at fixed material CFL",
-      itsM[0.01] > 4 * itsM[1.0])
+G, _, b = assemble(np.array([[1.0, 100.0], [100.0, 1.0]]), 2, K, 1.0)
+rkM = precond_rank(G, b, K)
+print(f"   rank(E) = {rkM} = K (rank A^+ + rank A^-)(N+1)")
+check("block-Jacobi GMRES iterations degrade as Mach -> 0 at fixed material CFL (M = 1 -> 0.1)",
+      itsM[0.1] > 4 * itsM[1.0])
+check(f"acoustics: M = 0.01 and 0.001 both hit the finite-termination cap rank(E)+1 = {rkM + 1} "
+      f"({itsM[0.01]}, {itsM[0.001]})", rkM == K * 6 and itsM[0.01] == itsM[0.001] == rkM + 1)
+
+# ------------------------------------------------------------------ Rem 5.5 line solve exactness
+print("\n== Rem 5.5: block-Thomas line solve on a non-periodic chain reproduces the dense solve")
+
+
+def block_thomas(Ad, Al, Ar, K, rhs):
+    b = Ad.shape[0]
+    r = rhs.reshape(K, b).copy()
+    S = [Ad.copy()]
+    for i in range(1, K):                    # forward elimination: S_i = Ad - Al S_{i-1}^{-1} Ar
+        X = np.linalg.solve(S[i - 1], np.column_stack([Ar, r[i - 1]]))
+        S.append(Ad - Al @ X[:, :-1])
+        r[i] -= Al @ X[:, -1]
+    x = np.zeros((K, b))
+    x[K - 1] = np.linalg.solve(S[K - 1], r[K - 1])
+    for i in range(K - 2, -1, -1):
+        x[i] = np.linalg.solve(S[i], r[i] - Ar @ x[i + 1])
+    return x.ravel()
+
+
+for label, A, N, nu in (("advection CFL 64", np.array([[1.0]]), 3, 64.0),
+                        ("acoustics M=0.01", np.array([[1.0, 100.0], [100.0, 1.0]]), 2, 1.0),
+                        ("acoustics M=0.001, nu=10", np.array([[1.0, 1000.0], [1000.0, 1.0]]), 2, 10.0)):
+    Ad, Al, Ar, Bp = slab_blocks(A, N, nu)
+    b = Ad.shape[0]
+    G = np.zeros((K * b, K * b))
+    for i in range(K):
+        G[i*b:(i+1)*b, i*b:(i+1)*b] = Ad
+        if i > 0:
+            G[i*b:(i+1)*b, (i-1)*b:i*b] = Al
+        if i < K - 1:
+            G[i*b:(i+1)*b, (i+1)*b:(i+2)*b] = Ar
+    rhs = rng.standard_normal(K * b)
+    x = block_thomas(Ad, Al, Ar, K, rhs)
+    xd = np.linalg.solve(G, rhs)
+    rel = np.linalg.norm(x - xd) / np.linalg.norm(xd)
+    check(f"{label}, K={K}: block-Thomas == dense solve (rel. diff {rel:.1e})", rel < 1e-11)
 finish()

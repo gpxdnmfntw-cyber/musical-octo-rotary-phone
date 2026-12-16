@@ -9,13 +9,18 @@ Verifies:
             3-phase states.  Counter-checks: linear path in conservative variables, and a rational
             (mass-weighted) closure u_I, are NOT integrated exactly by Simpson; Clenshaw-Curtis in
             sigma converges spectrally for them (fallback).
-  Prop 6.8  Burgers with exact products: conservation holds iff the flux traces inside the
-            fluctuations are integrated with the same (exact) rule as the volume term; only the
-            dissipative part may be interpolated.
+  Prop 6.8  Burgers with exact products: conservation holds if the flux traces inside the
+            fluctuations are integrated with the same (exact) rule as the volume term (H); only the
+            dissipative part may be interpolated.  Exact volume + interpolated flux traces is not
+            conservative.
+  C5/C8     (Sec. 9 row 8) order of operations with exact products: full Newton solves of Burgers
+            space-time slabs on discontinuous data (Rusanov, exact flux traces in the fluctuations).
+            Pi_N d_xi f (derivative of the UNPROJECTED degree-2N product, Pi_N last) conserves
+            sum_i int u_i to round-off; d_xi Pi_N f (project first, then differentiate) does not (N >= 2).
 """
 import numpy as np
 import mpmath as mp
-from t1_common import check, finish, cgl, vander, int_T, gauss
+from t1_common import check, finish, cgl, vander, int_T, gauss, dmat, lift, mass, leg_proj_matrix
 
 mp.mp.dps = 30
 rng = np.random.default_rng(17)
@@ -211,4 +216,130 @@ for N in (2, 3, 5):
           abs(tot["B"]) > 1e-6)
     check(f"N={N}: exact volume + exact flux traces, interpolated dissipation: flux sum {tot['C']:.1e} == 0",
           abs(tot["C"]) < 1e-12)
+# ------------------------------------------------------------------ C5/C8: order of operations
+print("== C5/C8 (Sec. 9 row 8): exact products, Burgers slabs on discontinuous data, Newton solves")
+
+
+class ExactBurgers:
+    """Scalar Burgers space-time slab, periodic, exact products (degree 2N per variable), Rusanov.
+    order = 'diff_then_project': vol = Pi_N d_xi f   (contract C5/C8)
+    order = 'project_then_diff': vol = d_xi Pi_N f   (cheap reading; violates (H))
+    order = 'project_then_diff_ptraces': vol = d_xi Pi_N f and the flux traces in the fluctuations are the
+            traces of Pi_N f (satisfies (H) with P f := Pi_N f, hence conservative; not consistent, since
+            the face flux is no longer f(trace)) -- counterexample to "(3.4) only if exact traces" (Prop 6.8)
+    Flux traces inside the fluctuations (first two orders): exact f(trace), projected Pi_N^tau;
+    dissipation at CGL tau nodes."""
+
+    def __init__(self, N, ds, dt, order):
+        self.N, self.ds, self.order = N, np.asarray(ds), order
+        self.K = len(ds)
+        self.nu = dt / self.ds
+        n1, N2 = N + 1, 2 * N
+        self.D, self.D2 = dmat(N), dmat(N2)
+        self.P = leg_proj_matrix(N2, N)                    # Pi_N : P_2N -> P_N (unweighted L^2)
+        self.V, self.W = vander(N), np.linalg.inv(vander(N))
+        self.V2N = np.polynomial.chebyshev.chebvander(cgl(N2), N)   # P_N coeffs -> values on 2N grid
+        self.W2 = np.linalg.inv(vander(N2))
+        self.lp, self.lm = lift(N, 1), lift(N, -1)
+        self.one, self.alt = np.ones(n1), (-1.0) ** np.arange(n1)
+        self.f = lambda u: 0.5 * u * u
+
+    def prod(self, c):          # exact Chebyshev coefficients (degree 2N) of f(p), p in P_N (1D)
+        return self.W2 @ self.f(self.V2N @ c)
+
+    def residual(self, x, prev):
+        K, N = self.K, self.N
+        U = x.reshape(K, N + 1, N + 1)                     # [elem][tau][xi]
+        trR = U @ self.one                                 # u_i(+1, tau), tau-coefficients
+        trL = U @ self.alt                                 # u_i(-1, tau)
+        Dm, Dp = np.empty((K, N + 1)), np.empty((K, N + 1))   # D^-_{i+1/2}, D^+_{i+1/2}
+        F2s = [self.W2 @ self.f(self.V2N @ U[i] @ self.V2N.T) @ self.W2.T for i in range(K)]  # exact, [tau][xi]
+        Fps = [self.P @ F2 @ self.P.T for F2 in F2s]                                       # Pi_N f
+        for i in range(K):
+            a, b = trR[i], trL[(i + 1) % K]
+            av, bv = self.V @ a, self.V @ b
+            dis = self.W @ (np.maximum(np.abs(av), np.abs(bv)) * (bv - av))
+            if self.order == "project_then_diff_ptraces":
+                cen = Fps[(i + 1) % K] @ self.alt - Fps[i] @ self.one   # traces of Pi_N f
+            else:
+                cen = self.P @ (self.prod(b) - self.prod(a))   # exact flux difference, projected in tau
+            Dm[i], Dp[i] = 0.5 * cen - 0.5 * dis, 0.5 * cen + 0.5 * dis
+        R = np.empty_like(U)
+        for i in range(K):
+            if self.order == "diff_then_project":
+                vol = self.P @ (F2s[i] @ self.D2.T) @ self.P.T
+            else:
+                vol = Fps[i] @ self.D.T
+            R[i] = (self.D @ U[i] + np.outer(self.lm, self.alt @ U[i] - prev[i])
+                    + self.nu[i] * (vol + np.outer(Dm[i], self.lp) + np.outer(Dp[(i - 1) % K], self.lm)))
+        return R.ravel()
+
+    def solve(self, prev):
+        K, N = self.K, self.N
+        U = np.zeros((K, N + 1, N + 1))
+        U[:, 0, :] = prev
+        x = U.ravel()
+        for it in range(40):
+            r = self.residual(x, prev)
+            if np.abs(r).max() < 1e-13:
+                break
+            J = np.empty((x.size, x.size))
+            h = 1e-7
+            for j in range(x.size):
+                xp, xm = x.copy(), x.copy()
+                xp[j] += h
+                xm[j] -= h
+                J[:, j] = (self.residual(xp, prev) - self.residual(xm, prev)) / (2 * h)
+            x = x - np.linalg.solve(J, r)
+        r = self.residual(x, prev)
+        return x.reshape(K, N + 1, N + 1), r
+
+    def mass(self, prev):
+        return sum(self.ds[i] / 2 * int_T(self.N) @ prev[i] for i in range(self.K))
+
+
+def project_cell(g, N, a, b):
+    gx2, gw2 = gauss(N + 30)
+    s = a + (b - a) * (gx2 + 1) / 2
+    return np.linalg.solve(mass(N), vander(N, gx2).T @ (gw2 * g(s)))
+
+
+u0_rough = lambda s: np.where(s < 0.5, 2.0, -1.0) + 0.3 * np.sin(6 * np.pi * s)
+K = 6
+rng_m = np.random.default_rng(3)
+ds = 1 + 0.3 * rng_m.uniform(-1, 1, K)
+ds /= ds.sum()
+edges = np.concatenate([[0.0], np.cumsum(ds)])
+dt = 0.04                                   # max|u| ~ 2.3: wave CFL ~ 0.4..0.7 on the non-uniform mesh
+b1 = {}
+for N in (1, 2, 3):
+    for order in ("diff_then_project", "project_then_diff", "project_then_diff_ptraces"):
+        S = ExactBurgers(N, ds, dt, order)
+        prev = np.array([project_cell(u0_rough, N, edges[i], edges[i + 1]) for i in range(K)])
+        m0 = S.mass(prev)
+        worst_res, worst_rmean = 0.0, 0.0
+        for slab in range(2):
+            U, r = S.solve(prev)
+            Rm = r.reshape(K, N + 1, N + 1)
+            rmean = abs(sum(ds[i] / 2 * int_T(N) @ Rm[i] @ int_T(N) for i in range(K)))
+            worst_res, worst_rmean = max(worst_res, np.abs(r).max()), max(worst_rmean, rmean)
+            prev = U.transpose(0, 2, 1) @ S.one     # trace at tau = +1: sum_k U[i,k,:]
+        b1[(N, order)] = (abs(S.mass(prev) - m0), worst_res, worst_rmean)
+        print(f"   N={N} {order:25s}: |mass change| over 2 slabs {b1[(N, order)][0]:.1e} "
+              f"(Newton residual {worst_res:.1e}, residual mean {worst_rmean:.1e})")
+for N in (1, 2, 3):
+    md, res, rm = b1[(N, "diff_then_project")]
+    check(f"N={N}: Pi_N d_xi f (contract order), discontinuous data: mass conserved ({md:.1e}, "
+          f"Newton residual {res:.1e})", md < 1e-13 and res < 1e-12)
+for N in (2, 3):
+    md, res, rm = b1[(N, "project_then_diff")]
+    check(f"N={N}: d_xi Pi_N f (project first) with exact flux traces: conservation lost ({md:.1e} >> "
+          f"residual mean {rm:.1e}) -- fourth failure mode of (H)", md > 1e-6 and res < 1e-12)
+for N in (2, 3):
+    md, res, rm = b1[(N, "project_then_diff_ptraces")]
+    check(f"N={N}: d_xi Pi_N f with the traces of Pi_N f in the fluctuations: conservative ({md:.1e}) "
+          f"-- (H) is sufficient, exactness of the traces is not necessary (Prop 6.8)", md < 1e-13 and res < 1e-12)
+md, _, _ = b1[(1, "project_then_diff")]
+check(f"N=1: project-first still conservative (deg f = 2 and P_2(1) = P_2(-1), so the trace difference "
+      f"of Pi_1 f equals that of f): mass change {md:.1e}", md < 1e-13)
 finish()

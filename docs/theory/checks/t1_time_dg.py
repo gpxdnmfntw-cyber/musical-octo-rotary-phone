@@ -5,11 +5,14 @@ Verifies:
             dy/dt = lambda y equals the subdiagonal Pade approximant R_{N,N+1}(z), z = lambda dt,
             N = 1..6 (exact, SymPy); error constant of e^z - R
   Prop 4.3  A-stability (E-polynomial nonnegative, poles in Re z > 0), L-stability (deg P < deg Q)
-  Prop 4.4  stage order: y(tau; z) - exp(z (1+tau)/2) = O(z^{N+1}) uniformly in tau
+  Prop 4.4  uniform in-slab order N+1: y(tau; z) - exp(z (1+tau)/2) = O(z^{N+1}) uniformly in tau
+            (stage order N in the Hairer-Wanner convention, stage error O(h^{q+1}))
   Rem  4.6  slab-end order for nonlinear / time-dependent problems under
             (a) exact (Galerkin) integration, (b) CGL collocation (interpolation at N+1 CGL nodes),
             (c) padded CGL collocation (M+1 nodes, M = 2N) followed by L^2 projection (mpmath, 50 digits)
-  Rem  4.7  stiff order reduction to the stage order N+1 (Prothero-Robinson), exact integration
+  Rem  4.7  stiff order reduction to N+1 (Prothero-Robinson) with exact integration (Pi_N) of the
+            forcing; with CGL-collocated forcing (I_N) the slab-end value in the stiff limit is
+            g(t^{n+1}) (tau = +1 is a CGL node) and the slab-end error is orders of magnitude smaller
 """
 import sympy as sp
 import mpmath as mp
@@ -97,7 +100,7 @@ for N in range(1, 7):
             ok_so &= diff == 0
         else:
             ok_so &= diff != 0
-    check(f"N={N}: stage order N+1 (y_k == Y_k for k <= N, y_(N+1) != Y_(N+1))", ok_so)
+    check(f"N={N}: uniform in-slab order N+1 (y_k == Y_k for k <= N, y_(N+1) != Y_(N+1))", ok_so)
 
 # ------------------------------------------------------------------ numerical order studies (mpmath)
 mp.mp.dps = 50
@@ -234,15 +237,31 @@ for pname in probs:
         check(f"{pname}, N={N}: padded collocation M=2N slab-end order >= 2N+1 - 0.35, "
               f"observed {summary[(pname, N, 'padded')]:.2f}", summary[(pname, N, 'padded')] > 2 * N + 1 - 0.35)
 
-print("\n== Rem 4.7: Prothero-Robinson y' = lam (y - sin t) + cos t, exact integration, lam = -1e8")
+print("\n== Rem 4.7: Prothero-Robinson y' = lam (y - sin t) + cos t, lam = -1e8 (and -1e3)")
 g, gp = mp.sin, mp.cos
-for N in range(1, 5):
-    lam = mp.mpf(-10) ** 8
+pr_err = {}
+for lam_exp in (8, 3):
+    lam = -mp.mpf(10) ** lam_exp
     prob = (lambda t_, y, lam=lam: lam * (y - g(t_)) + gp(t_), lambda t_, y, lam=lam: lam, lambda T: g(T), 0)
-    errs, rates = order_study(N, "galerkin", prob, ns=(8, 16, 32, 64))
-    summary[("pr", N)] = rates[-1]
-    print(f"   N={N}: err={mp.nstr(errs[-1], 3)} rates={[round(r, 2) for r in rates]}")
+    for N in range(1, 5):
+        if lam_exp == 8:
+            errs, rates = order_study(N, "galerkin", prob, ns=(8, 16, 32, 64))
+            summary[("pr", N)] = rates[-1]
+            pr_err[(lam_exp, N, "galerkin")] = errs[1]
+            print(f"   lam=-1e{lam_exp} N={N} exact Pi_N forcing: err(16 slabs)={mp.nstr(errs[1], 3)} "
+                  f"rates={[round(r, 2) for r in rates]}")
+        else:
+            errs, _ = order_study(N, "galerkin", prob, ns=(16,))
+            pr_err[(lam_exp, N, "galerkin")] = errs[0]
+        errs, _ = order_study(N, "cgl", prob, ns=(16,))
+        pr_err[(lam_exp, N, "cgl")] = errs[0]
+        print(f"   lam=-1e{lam_exp} N={N}, 16 slabs, slab-end error: Pi_N forcing "
+              f"{mp.nstr(pr_err[(lam_exp, N, 'galerkin')], 2)} / I_N (CGL) forcing {mp.nstr(pr_err[(lam_exp, N, 'cgl')], 2)}")
 for N in range(1, 5):
-    check(f"Prothero-Robinson stiff limit, N={N}: order reduced to stage order N+1={N+1} "
+    check(f"Prothero-Robinson stiff limit, exact Pi_N forcing, N={N}: slab-end order reduced to N+1={N+1} "
           f"(observed {summary[('pr', N)]:.2f})", abs(summary[("pr", N)] - (N + 1)) < 0.35)
+for N in range(2, 5):
+    a, b = pr_err[(8, N, "galerkin")], pr_err[(8, N, "cgl")]
+    check(f"Prothero-Robinson lam=-1e8, N={N}: CGL-collocated forcing is more accurate at the slab end "
+          f"({mp.nstr(b, 2)} vs {mp.nstr(a, 2)}, ratio < 1e-3)", b < a * mp.mpf("1e-3"))
 finish()
