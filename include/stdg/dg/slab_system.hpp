@@ -78,6 +78,13 @@ public:
   /// the own diagonal Jacobian block. Called only if line_shape().available.
   virtual void line_jacobian(const SlabState& /*u*/, index_t /*self*/,
                              BlockTridiagonal& /*T*/) const {}
+  /// Scaling of the own unknowns and residual rows for KINSOL (PLAN.md D16), computed from
+  /// the initial guess u0 at the start of every solve. Spans are the own slices, preset
+  /// to 1. KINSOL stops when ||f_scale F||_inf <= uround^(1/3) (default fnormtol) or
+  /// ||u_scale du|| <= uround^(2/3) (default scsteptol); the component chooses the scales
+  /// so that these defaults mean "converged" for its discretization (see ScalarSlab).
+  virtual void scaling(const SlabState& /*u0*/, index_t /*self*/, std::span<real> /*u_scale*/,
+                       std::span<real> /*f_scale*/) const {}
   /// Optional: jv <- own rows of F'(u) v. Return false if not provided.
   virtual bool jacobian_times_vector(const SlabState& /*u*/, const SlabState& /*v*/,
                                      index_t /*self*/, std::span<real> /*jv*/) const {
@@ -111,7 +118,10 @@ public:
   };
   struct ProblemOptions {
     Preconditioner preconditioner = Preconditioner::block_jacobi;
-    bool exact_jv = false;     ///< exact J v from the components (else KINSOL difference quotient)
+    /// Exact J v from the components (default; else KINSOL's difference quotient). The exact
+    /// tangent is linearized at the current iterate with fixed branches (T1 C10); a
+    /// difference quotient differentiates max(), |.|, Godunov cases across their kinks.
+    bool exact_jv = true;
   };
   /// Nonlinear problem for KINSOL. Captures `this` (the system must outlive the solver).
   [[nodiscard]] solver::NonlinearProblem problem(ProblemOptions opt) const;

@@ -15,9 +15,17 @@
 // tridiagonal system (e.g. G.H. Golub & C.F. Van Loan, "Matrix Computations", 4th ed.,
 // JHU Press 2013, Sect. 4.5, for block tridiagonal LU). Cost: about 4 K b^3 flops
 // (b = block size) for the factorization, versus K b^3 * 2/3 for element-block Jacobi.
-// Stability: no inter-block pivoting is safe when the diagonal blocks dominate, which holds
-// for the upwind slab Jacobian (the element blocks are the time-DG + upwind operators);
-// a zero pivot is reported by factorize().
+// Stability: there is no pivoting between blocks, so the elimination is not
+// unconditionally stable. The slab Jacobian is NOT block diagonally dominant in general
+// (at large nu the face couplings exceed the element blocks), and the multipliers
+// X_i = D_i^{-1} C_i can grow: about 1e1 for smooth advection, up to 1e5-1e6 for Burgers
+// with Godunov fluxes at nu = 100 and large data. The normwise backward error grows with
+// them (N.J. Higham, "Accuracy and Stability of Numerical Algorithms", 2nd ed., SIAM 2002,
+// Ch. 13). factorize() therefore records the growth estimate
+//   growth() = max_i max(||D_i^{-1} C_i||_inf, ||D_i^{-1} E_i||_inf),
+// which users can monitor. As a preconditioner this is harmless (GMRES corrects it). As a
+// direct solver, large growth calls for block pivoting or one step of iterative refinement
+// (not implemented). A zero pivot is reported by factorize().
 
 #include <span>
 #include <vector>
@@ -47,6 +55,8 @@ public:
   void apply(std::span<const real> x, std::span<real> y) const;
   /// Factorize; false on a zero/non-finite pivot.
   bool factorize();
+  /// Growth estimate of the last factorization (see header comment); 0 before.
+  [[nodiscard]] real growth() const noexcept { return growth_; }
   /// v <- M^{-1} v. Requires a successful factorize().
   void solve_in_place(std::span<real> v) const;
 
@@ -55,6 +65,7 @@ private:
   index_t K_ = 0, b_ = 0;
   bool periodic_ = false;
   bool factorized_ = false;
+  real growth_ = 0;
   std::vector<real> A_, B_, C_;  // input blocks
   // factorization
   std::vector<real> D_;          // LU of the eliminated diagonal blocks D_0..D_{K-1}

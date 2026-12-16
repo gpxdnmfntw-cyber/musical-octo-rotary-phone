@@ -12,6 +12,8 @@
 using namespace stdg;
 using namespace stdg::euler;
 using stdg::euler::test::rng;
+namespace typed = stdg::cheb::typed;
+using kernel = element_kernel<4>;
 
 namespace {
 
@@ -52,6 +54,9 @@ cheb::coeffs<N> to_n(const poly& a) {
   for (std::size_t i = N + 1; i < L; ++i) STDG_CHECK(std::abs(a[i]) < 1e-13 * (1 + std::abs(a[0])));
   return r;
 }
+
+typed::coeffs<N> tn(const poly& a) { return typed::coeffs<N>(to_n(a)); }
+typed::coeffs<N> tn(const std::array<real, N + 1>& a) { return typed::coeffs<N>(a); }
 
 /// Element with tau-independent components q_c(xi) given as series.
 elem element_from(const poly& q0, const poly& q1, const poly& q2) {
@@ -99,9 +104,9 @@ STDG_TEST(volume_term_exact_on_polynomial_data) {
                                               cheb::l2_project<N>(add(cheb::derivative(f1), g1)),
                                               cheb::l2_project<N>(add(cheb::derivative(f2), g2))};
   const elem U = element_from(Arho, Arhou, q2);
-  const element_geometry<N> geo{to_n(A), to_n(phi)};
+  const element_geometry<N> geo{tn(A), tn(phi)};
   elem V{};
-  volume_term<N>(g, U, geo, V);
+  STDG_CHECK(kernel::volume_term(g, U, geo, V) == eos_status::in_table);
   real err = 0, rest = 0;
   for (std::size_t c = 0; c < 3; ++c)
     for (std::size_t b = 0; b <= N; ++b)
@@ -115,7 +120,7 @@ STDG_TEST(volume_term_exact_on_polynomial_data) {
   STDG_CHECK(rest < 1e-13);
   // Unpadded collocation (Mx = Mt = N) is not exact for the degree-(N+1) energy terms.
   elem Vn{};
-  volume_term<N, N, N>(g, U, geo, Vn);
+  (void)element_kernel<N, N, N>::volume_term(g, U, geo, Vn);
   real errn = 0;
   for (std::size_t a = 0; a <= N; ++a) errn = std::max(errn, std::abs(Vn[2 * nc + a] - ref[2][a]));
   std::printf("  unpadded I_N: %.2e\n", errn);
@@ -135,13 +140,13 @@ STDG_TEST(volume_term_well_balanced_curved_pipe) {
   const poly A = pad({0.05, 0.01}), phi = scale(pad({0.0, 0.8, 0.3, -0.2}), 9.81);
   const real rho0 = 1000.0, p0 = 1.5e7;
   const poly p = add(pad({p0}), scale(phi, -rho0));
-  const element_geometry<N> geo{to_n(A), to_n(phi)};
+  const element_geometry<N> geo{tn(A), tn(phi)};
   const stiffened_gas w{4.4, 6e8, 0};
   const ideal_gas g{1.4};
   {
     const elem U = element_from(scale(A, rho0), poly{}, mul(A, scale(add(p, pad({4.4 * 6e8})), 1 / 3.4)));
     elem V{};
-    volume_term<N>(w, U, geo, V);
+    STDG_CHECK(kernel::volume_term(w, U, geo, V) == eos_status::in_table);
     std::printf("  stiffened gas: max |V| / (A (p + gamma p_inf)) = %.2e\n",
                 max_abs(V) / (0.06 * (p0 + 4.4 * 6e8)));
     STDG_CHECK(max_abs(V) < 1e-14 * 0.06 * (p0 + 4.4 * 6e8));
@@ -151,7 +156,7 @@ STDG_TEST(volume_term_well_balanced_curved_pipe) {
     const poly pg = add(pad({P0}), scale(phi, -r0));
     const elem U = element_from(scale(A, r0), poly{}, mul(A, scale(pg, 1 / 0.4)));
     elem V{};
-    volume_term<N>(g, U, geo, V);
+    STDG_CHECK(kernel::volume_term(g, U, geo, V) == eos_status::in_table);
     std::printf("  ideal gas: max |V| = %.2e\n", max_abs(V));
     STDG_CHECK(max_abs(V) < 1e-14 * 0.06 * P0 * 4);
   }
@@ -162,10 +167,10 @@ STDG_TEST(volume_term_well_balanced_curved_pipe) {
     const auto P = cheb::antiderivative(cheb::l2_project<N - 1>(mul(rho, cheb::derivative(phil))));
     poly ps = pad({1e5});
     for (std::size_t i = 0; i < P.size(); ++i) ps[i] -= P[i];
-    const element_geometry<N> geol{to_n(pad({1.0})), to_n(phil)};
+    const element_geometry<N> geol{tn(pad({1.0})), tn(phil)};
     const elem U = element_from(rho, poly{}, scale(ps, 1 / 0.4));
     elem V{};
-    volume_term<N>(g, U, geol, V);
+    STDG_CHECK(kernel::volume_term(g, U, geol, V) == eos_status::in_table);
     std::printf("  stratified: max |V| = %.2e\n", max_abs(V));
     STDG_CHECK(max_abs(V) < 1e-14 * 1e5 * 4);
   }
@@ -187,8 +192,8 @@ STDG_TEST(spatial_operator_well_balanced_with_area_jumps) {
     std::array<real, N + 1> v{};
     const auto& x = cheb::cgl_nodes<N>();
     for (std::size_t k = 0; k <= N; ++k) v[k] = phi_s(ds * (static_cast<real>(i) + 0.5 * (1 + x[k])));
-    geo[i].phi = cheb::values_to_coeffs<N>(v);  // exact: phi is cubic
-    geo[i].area = {R(0.5, 1.5), R(-0.2, 0.2), 0, 0, 0};
+    geo[i].phi = tn(cheb::values_to_coeffs<N>(v));  // exact: phi is cubic (C^0 traces)
+    geo[i].area = tn(std::array<real, N + 1>{R(0.5, 1.5), R(-0.2, 0.2), 0, 0, 0});
     const real rho = R(0.8, 1.5);
     poly A{}, p{};
     for (std::size_t a = 0; a <= N; ++a) {
@@ -200,12 +205,13 @@ STDG_TEST(spatial_operator_well_balanced_with_area_jumps) {
     pface = cheb::trace_plus(to_n(p));
   }
   real dmax = 0;
-  for (std::size_t i = 0; i < K; ++i) volume_term<N>(g, U[i], geo[i], Res[i]);
+  for (std::size_t i = 0; i < K; ++i) (void)kernel::volume_term(g, U[i], geo[i], Res[i]);
   for (auto kind : {dissipation::roe, dissipation::roe_lm}) {
     for (std::size_t j = 1; j < K; ++j) {
-      const auto F = face_fluctuations<N>(g, xi_trace<N>(U[j - 1], +1), xi_trace<N>(U[j], -1),
-                                          face_geometry(geo[j - 1], +1), face_geometry(geo[j], -1), {kind});
-      for (std::size_t c = 0; c < 3; ++c) dmax = std::max({dmax, max_abs(F.dm[c]), max_abs(F.dp[c])});
+      const auto F = kernel::face_fluctuations(g, xi_trace<N>(U[j - 1], +1), xi_trace<N>(U[j], -1),
+                                               face_geometry(geo[j - 1], +1), face_geometry(geo[j], -1), {kind});
+      STDG_CHECK(F.status == eos_status::in_table);
+      for (std::size_t c = 0; c < 3; ++c) dmax = std::max({dmax, max_abs(F.dm[c].view()), max_abs(F.dp[c].view())});
       if (kind == dissipation::roe_lm) {
         lift_right_face<N>(F.dm, Res[j - 1]);
         lift_left_face<N>(F.dp, Res[j]);
@@ -224,7 +230,8 @@ STDG_TEST(spatial_operator_well_balanced_with_area_jumps) {
 STDG_TEST(volume_tangent_vs_differences) {
   rng R;
   const stdg::euler::test::nonlinear_test_eos t{};
-  const element_geometry<N> geo{{1.0, 0.2, -0.05, 0.01, 0.0}, {0.0, 2.0, 0.5, -0.3, 0.1}};
+  const element_geometry<N> geo{tn(std::array<real, N + 1>{1.0, 0.2, -0.05, 0.01, 0.0}),
+                                tn(std::array<real, N + 1>{0.0, 2.0, 0.5, -0.3, 0.1})};
   elem U{}, dU{};
   const auto q = to_conservative(t, 1.0, 0.3, 1.0, 1.0);
   for (std::size_t c = 0; c < 3; ++c) {
@@ -235,12 +242,12 @@ STDG_TEST(volume_tangent_vs_differences) {
     U[c * nc] = q[c];
   }
   elem T{};
-  volume_tangent<N>(t, U, dU, geo, T);
+  STDG_CHECK(kernel::volume_tangent(t, U, dU, geo, T) == eos_status::in_table);
   const real h = 1e-4;
   auto Vat = [&](real s) {
     elem Us = U, V{};
     for (std::size_t i = 0; i < Us.size(); ++i) Us[i] += s * h * dU[i];
-    volume_term<N>(t, Us, geo, V);
+    (void)kernel::volume_term(t, Us, geo, V);
     return V;
   };
   const elem p1 = Vat(1), m1 = Vat(-1), p2 = Vat(2), m2 = Vat(-2);
@@ -264,20 +271,20 @@ STDG_TEST(spatial_operator_conserves_mass_and_energy) {
   std::vector<element_geometry<N>> geo(K);
   std::vector<elem> U(K), Res(K);
   for (std::size_t i = 0; i < K; ++i) {
-    geo[i].area = {R(0.5, 1.5), R(-0.2, 0.2), R(-0.05, 0.05), 0, 0};
-    geo[i].phi = {3.0, 0, 0, 0, 0};
+    geo[i].area = tn(std::array<real, N + 1>{R(0.5, 1.5), R(-0.2, 0.2), R(-0.05, 0.05), 0, 0});
+    geo[i].phi = tn(std::array<real, N + 1>{3.0, 0, 0, 0, 0});
     const auto q = to_conservative(g, R(0.8, 1.2), R(-0.5, 0.5), R(0.8, 1.2), geo[i].area[0]);
     for (std::size_t c = 0; c < 3; ++c) {
       for (std::size_t j = 0; j < nc; ++j)
         U[i][c * nc + j] = 0.05 * std::abs(q[c] + 0.3) * R(-1.0, 1.0) / static_cast<real>(1 + j);
       U[i][c * nc] = q[c];
     }
-    volume_term<N>(g, U[i], geo[i], Res[i]);
+    (void)kernel::volume_term(g, U[i], geo[i], Res[i]);
   }
   for (std::size_t j = 0; j < K; ++j) {
     const std::size_t l = (j + K - 1) % K;
-    const auto F = face_fluctuations<N>(g, xi_trace<N>(U[l], +1), xi_trace<N>(U[j], -1), face_geometry(geo[l], +1),
-                                        face_geometry(geo[j], -1));
+    const auto F = kernel::face_fluctuations(g, xi_trace<N>(U[l], +1), xi_trace<N>(U[j], -1),
+                                             face_geometry(geo[l], +1), face_geometry(geo[j], -1));
     lift_right_face<N>(F.dm, Res[l]);
     lift_left_face<N>(F.dp, Res[j]);
   }
@@ -293,6 +300,52 @@ STDG_TEST(spatial_operator_conserves_mass_and_energy) {
   STDG_CHECK(std::abs(tot[0]) < 1e-13 * mag[0]);
   STDG_CHECK(std::abs(tot[2]) < 1e-13 * mag[2]);
   STDG_CHECK(std::abs(tot[1]) > 1e-6);
+}
+
+STDG_TEST(volume_term_balance_beyond_degree_condition) {
+  // Negative control for the degree condition deg A + deg phi <= N of the element
+  // well-balancing proposition: phi in P_3, A in P_2 (N = 4), constant density, state
+  // projected by Pi_N. The momentum residual is a visible fraction of the gravity term.
+  const real rho0 = 1.2, P0 = 1e5;
+  const poly A = pad({1.0, 0.2, 0.1}), phi = scale(pad({0.0, 0.8, 0.3, -0.2}), 9.81);
+  const poly p = add(pad({P0}), scale(phi, -rho0));
+  const ideal_gas g{1.4};
+  const auto q0 = cheb::l2_project<N>(scale(A, rho0));
+  const auto q2 = cheb::l2_project<N>(mul(A, scale(p, 1 / 0.4)));
+  elem Up{};
+  for (std::size_t j = 0; j <= N; ++j) {
+    Up[j] = q0[j];
+    Up[2 * nc + j] = q2[j];
+  }
+  const element_geometry<N> geo{tn(A), tn(phi)};
+  elem V{};
+  STDG_CHECK(kernel::volume_term(g, Up, geo, V) == eos_status::in_table);
+  const poly grav = mul(scale(A, rho0), cheb::derivative(phi));
+  real gmax = 0;
+  for (real x : cheb::cgl_nodes<32>()) gmax = std::max(gmax, std::abs(cheb::eval(grav, x)));
+  const real rel = max_abs(std::span<const real>(V.data() + nc, nc)) / gmax;
+  std::printf("  deg A + deg phi = 5 > N: max |V_mom| / max |A rho dphi| = %.2e\n", rel);
+  STDG_CHECK(rel > 1e-3);
+}
+
+STDG_TEST(inadmissible_states_report_invalid) {
+  const ideal_gas g{1.4};
+  const element_geometry<N> geo{tn(pad({1.0})), tn(pad({0.0}))};
+  elem U = element_from(pad({1.0}), poly{}, pad({2.5}));
+  elem V{};
+  STDG_CHECK(kernel::volume_term(g, U, geo, V) == eos_status::in_table);
+  U[2 * nc] = -2.5;  // negative internal energy
+  for (real& x : V) x = 7;
+  STDG_CHECK(kernel::volume_term(g, U, geo, V) == eos_status::invalid);
+  STDG_CHECK(max_abs(V) == 0);
+  U[2 * nc] = 2.5;
+  U[0] = 0.0;  // vacuum
+  STDG_CHECK(kernel::volume_term(g, U, geo, V) == eos_status::invalid);
+  elem dU{};
+  STDG_CHECK(kernel::volume_tangent(g, U, dU, geo, V) == eos_status::invalid);
+  const auto F = kernel::face_fluctuations(g, xi_trace<N>(U, +1), xi_trace<N>(element_from(pad({1.0}), poly{}, pad({2.5})), -1),
+                                           geometry{}, geometry{});
+  STDG_CHECK(F.status == eos_status::invalid);
 }
 
 int main() { return stdg::test::run_all(); }

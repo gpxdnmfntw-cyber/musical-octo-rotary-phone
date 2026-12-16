@@ -36,7 +36,7 @@ static_assert(Eos<nonlinear_test_eos>);
 inline mat3 fd_jacobian(const std::function<vec3<real>(const vec3<real>&)>& F, const vec3<real>& x) {
   mat3 J{};
   for (std::size_t j = 0; j < 3; ++j) {
-    const real h = 1e-3 * (std::abs(x[j]) + 1e-3);
+    const real h = 1e-4 * (std::abs(x[j]) + 1e-3);
     auto at = [&](real s) {
       vec3<real> y = x;
       y[j] += s * h;

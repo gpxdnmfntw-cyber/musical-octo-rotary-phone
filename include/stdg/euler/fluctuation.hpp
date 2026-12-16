@@ -14,25 +14,26 @@
 // (1/6)(beta(0) + 4 beta(1/2) + beta(1)) evaluates N exactly, and no EOS evaluation along the
 // path is needed (p is a path variable). The conservative part is the exact flux difference.
 //
-// Dissipation (documented choice, issue #38): Roe-type upwinding written in primitive
-// variables, linearized at the path midpoint (arithmetic means of rho, u, c, kappa, eps),
+// Dissipation (documented choice, issue #38): Roe-type upwinding (P.L. Roe, J. Comput.
+// Phys. 43 (1981) 357-372) written in primitive variables, linearized at the path midpoint
+// (arithmetic means of rho, u, c, kappa, eps; not a Roe matrix of the augmented system),
 //   d = A_bar M_c sum_k |lambda_k| a_k r_k,   lambda = (u - c, u, u + c),
 //   a_1,3 = (dp* -/+ z rho c du) / (2 c^2),   a_2 = drho - dp*/c^2,
 //   r_1,3 = (1, -/+ c/rho, c^2),               r_2 = (1, 0, 0),
-// M_c = d(rho, rho u, rho E)/d(rho, u, p) and A_bar = (A_L + A_R)/2. Two modifications:
-//  * low-Mach fix (F. Rieper, "A low-Mach number fix for Roe's approximate Riemann solver",
-//    J. Comput. Phys. 230 (2011) 5263-5287): the velocity jump in the acoustic strengths is
-//    scaled by z = min(1, max(M_loc, M_cut)), M_loc = max(|u_L|/c_L, |u_R|/c_R). Without it
-//    the momentum dissipation is ~ rho c du = O(1/M) relative to the O(M^2) pressure
-//    variations of the low-Mach limit, which produces O(M) pressure fluctuations
-//    (H. Guillard, C. Viozat, Comput. Fluids 28 (1999) 63-86; S. Dellacherie, J. Comput.
-//    Phys. 229 (2010) 978-1016); with it the momentum dissipation is ~ rho |u| du,
-//    consistent with p = p0 + O(M^2). The pressure dissipation ~ c dp* is left unchanged.
+// M_c = d(rho, rho u, rho E)/d(rho, u, p) and A_bar = (A_L + A_R)/2, with
 //  * hydrostatic correction: dp* = dp + dphi int A rho dsigma / A_bar, i.e. the pressure
-//    jump minus the jump that balances gravity on the chosen path. dphi = 0 on a continuous
-//    centerline; the correction makes discontinuous potential traces well-balanced too.
-// Acoustic |lambda| uses Harten's entropy fix with delta = harten * c (C^1); the contact
-// |u| is not modified, so a stationary contact (u = 0) produces no dissipation.
+//    jump minus the jump that balances gravity on the chosen path;
+//  * Harten's entropy fix on the acoustic |lambda| (delta = harten * c, C^1); the contact
+//    |u| is not modified, so a stationary contact (u = 0) produces no dissipation;
+//  * z = 1 for dissipation::roe (DEFAULT). dissipation::roe_lm (opt-in, not validated)
+//    uses z = min(1, max(M_loc, M_cut)), M_loc = max(|u_L|/c_L, |u_R|/c_R), after F. Rieper,
+//    J. Comput. Phys. 230 (2011) 5263-5287. Deviations from Rieper: side-wise maximum instead
+//    of the Roe-averaged Mach number, and the optional lower bound M_cut (Rieper has none).
+//    The fix removes the O(1/M) momentum dissipation rho c du, but it also leaves velocity
+//    jumps at rest nearly undamped (z -> 0), which fails acoustically resolved low-Mach
+//    flows such as water hammer (review of PR #41; Bruel, Delmas, Jung, Perrier, J. Comput.
+//    Phys. 378 (2019) 723-759). Per D16 no cutoff value is hand-picked; roe_lm is opt-in
+//    until the L1-V gate cases (sawtooth, water hammer, Mach 1e-3 accuracy) decide.
 //
 // Well-balancing (proved in docs/euler.md): at u_L = u_R = 0 with A_bar dp + dphi
 // int A rho dsigma = 0 (dp = 0 if dphi = 0), and arbitrary jumps in A and rho,
@@ -54,21 +55,22 @@
 namespace stdg::euler {
 
 enum class dissipation : int {
-  roe,     ///< Roe-type in primitive variables (z = 1)
-  roe_lm,  ///< Roe-type with Rieper's low-Mach fix (default)
+  roe,     ///< Roe-type in primitive variables, z = 1 (default)
+  roe_lm,  ///< Roe-type with Rieper's low-Mach velocity-jump scaling (opt-in, see header)
   rusanov  ///< local Lax-Friedrichs in primitive variables
 };
 
 struct fluctuation_options {
-  dissipation kind = dissipation::roe_lm;
+  dissipation kind = dissipation::roe;
   real harten = 0.1;      ///< entropy-fix width delta = harten * c_bar for the acoustic fields
-  real mach_cutoff = 0;   ///< lower bound M_cut of the low-Mach scaling z
+  real mach_cutoff = 0;   ///< lower bound M_cut of z (roe_lm only; no recommended value, D16)
 };
 
 template <class T>
 struct fluctuation_result {
   vec3<T> dm;  ///< D^- (to the left element)
   vec3<T> dp;  ///< D^+ (to the right element)
+  eos_status status = eos_status::in_table;  ///< worst of both states; invalid => D = 0, unusable
 };
 
 /// int_0^1 A rho dsigma along the path (degree 2: Simpson is exact).
@@ -104,8 +106,14 @@ template <class T, Eos E>
                                                  const fluctuation_options& opt = {}) {
   const primitive<T> wl = to_primitive(eos, ql, gl.area);
   const primitive<T> wr = to_primitive(eos, qr, gr.area);
-  const vec3<T> fl = flux(eos, ql, gl.area);
-  const vec3<T> fr = flux(eos, qr, gr.area);
+  fluctuation_result<T> r{};
+  r.status = worst(wl.status, wr.status);
+  if (r.status == eos_status::invalid) {
+    for (std::size_t i = 0; i < 3; ++i) r.dm[i] = r.dp[i] = T(0.0);
+    return r;
+  }
+  const vec3<T> fl = flux(ql, wl, gl.area);
+  const vec3<T> fr = flux(qr, wr, gr.area);
   const vec3<T> ncp = path_integral(wl, wr, gl, gr);
 
   // Path-midpoint averages.
@@ -157,7 +165,6 @@ template <class T, Eos E>
   const vec3<T> d = {Am * d_rho, Am * (u * d_rho + rho * d_u),
                      Am * ((0.5 * u * u + kappa) * d_rho + rho * u * d_u + eps * d_p)};
 
-  fluctuation_result<T> r{};
   for (std::size_t i = 0; i < 3; ++i) {
     const T central = 0.5 * ((fr[i] - fl[i]) + ncp[i]);
     r.dm[i] = central - 0.5 * d[i];
@@ -170,6 +177,7 @@ template <class T, Eos E>
 struct fluctuation_jacobian_result {
   vec3<real> dm, dp;
   mat3 dm_dql, dm_dqr, dp_dql, dp_dqr;
+  eos_status status = eos_status::in_table;
 };
 
 template <Eos E>
@@ -179,6 +187,7 @@ template <Eos E>
                                                                const fluctuation_options& opt = {}) {
   const auto r = fluctuations(eos, detail::seed3<6>(ql, 0), detail::seed3<6>(qr, 3), gl, gr, opt);
   fluctuation_jacobian_result j{};
+  j.status = r.status;
   for (std::size_t i = 0; i < 3; ++i) {
     j.dm[i] = r.dm[i].v;
     j.dp[i] = r.dp[i].v;

@@ -26,12 +26,36 @@ namespace stdg::solver {
 
 /// Return value of every user callback (maps to the SUNDIALS convention
 /// 0 / >0 / <0). `recoverable` lets KINSOL retry, e.g. with a shorter step when
-/// the residual is undefined at the trial point. A callback may also throw: the
+/// the residual is undefined at the trial point. For the residual callback
+/// `inadmissible` is the same value under a more telling name: "the state u
+/// is outside the physical/model domain" (negative alpha or density, surrogate
+/// argument out of range). KINSOL's reaction, verified in the pinned SUNDIALS
+/// v7.9.0 (src/kinsol/kinsol.c, KINFullNewton/KINLineSearch):
+///  - at the first evaluation of a solve (initial guess): the solve ends
+///    (KIN_FIRST_SYSFUNC_ERR; the wrapper reports `inadmissible_state`);
+///  - at the *full* Newton step u + p (both strategies): the step is halved and
+///    the residual re-evaluated, at most MAX_RECVR = 5 times (steps p, p/2, ...,
+///    p/32), then KIN_REPTD_SYSFUNC_ERR;
+///  - at the later *trial* points of the line-search backtracking/expansion
+///    loops (step length lambda < 1 or > 1, after a feasible full step was
+///    found): NOT recoverable; KINSOL returns KIN_SYSFUNC_FAIL. A residual that
+///    can be inadmissible only for a part of the segment [u, u+p] must be
+///    protected by `KinsolOptions::constraints` or by the pseudo-transient
+///    fallback (KinsolOptions::ptc), which shortens the pseudo time step;
+///  - inside a finite-difference J*v: the Krylov solve fails recoverably and
+///    KINSOL rebuilds the preconditioner once, then gives up
+///    (KIN_LINSOLV_NO_RECOVERY).
+/// A callback may also throw: the
 /// exception is caught at the C boundary, KINSOL is stopped with an
 /// unrecoverable flag, and the exception is rethrown from KinsolSolver::solve.
 /// In Strategy::fixed_point a `recoverable` residual is treated as
 /// unrecoverable (KINSOL's fixed-point loop ignores positive returns).
-enum class CallbackStatus : int { ok = 0, recoverable = 1, unrecoverable = -1 };
+enum class CallbackStatus : int {
+  ok = 0,
+  recoverable = 1,
+  inadmissible = 1,  ///< alias of `recoverable` for the residual: state outside the model domain
+  unrecoverable = -1,
+};
 
 /// Description of the nonlinear system F(u) = 0 (Newton strategies) or of the
 /// fixed-point map u = G(u) (Strategy::fixed_point). All spans view KINSOL's
@@ -43,6 +67,21 @@ struct NonlinearProblem {
   using PrecSetup = std::function<CallbackStatus(std::span<const real> u, std::span<const real> f)>;
   using PrecSolve = std::function<CallbackStatus(std::span<const real> u, std::span<const real> f,
                                                  std::span<real> v)>;
+  /// Element-local alternative to BlockJacobian: called once per block e (in
+  /// order) with the zeroed row-major block B (size block_sizes[e]^2). Allows
+  /// element-local assembly and, later, colored finite-difference blocks.
+  using BlockJacobianElement = std::function<CallbackStatus(
+      index_t e, std::span<const real> u, std::span<const real> f, std::span<real> B)>;
+  /// Preconditioner setup that is told about the pseudo-transient shift: during
+  /// a pseudo-transient step the system matrix is J(u) + diag(shift), and
+  /// `shift` holds that diagonal (empty outside pseudo-transient steps).
+  using PrecSetupShifted = std::function<CallbackStatus(
+      std::span<const real> u, std::span<const real> f, std::span<const real> shift)>;
+  /// Called at the start of every solve (before the first residual evaluation)
+  /// to (re)compute the scaling vectors from the initial guess; both spans hold
+  /// the current scales and may be overwritten (all entries must stay > 0).
+  using ScalingHook = std::function<void(std::span<const real> u0, std::span<real> u_scale,
+                                         std::span<real> f_scale)>;
   using JacTimesVec = std::function<CallbackStatus(std::span<const real> u, std::span<const real> v,
                                                    std::span<real> jv, bool new_u)>;
 
@@ -62,17 +101,34 @@ struct NonlinearProblem {
   /// dF_e/du_e, and then LU-factorizes every block (own dense LU, partial
   /// pivoting). A singular block makes the setup fail; KINSOL then stops with
   /// KIN_LSETUP_FAIL, reported in SolveResult.
+  /// `block_jacobian_element` is the per-block form (exactly one of the two may
+  /// be given). Besides the singularity test, every factorized block is checked
+  /// for conditioning (KinsolOptions::block_lu), and the result of every
+  /// preconditioner solve for NaN/Inf: a non-finite P^{-1}v is returned to
+  /// KINSOL as a recoverable failure, so that it rebuilds the preconditioner
+  /// once (KINLinSolDrv) before giving up with KIN_LINSOLV_NO_RECOVERY.
   std::vector<index_t> block_sizes;
   BlockJacobian block_jacobian;
+  BlockJacobianElement block_jacobian_element;
 
-  /// Optional general right preconditioner (mutually exclusive with
-  /// block_jacobian): setup at (u, F(u)); solve v <- P^{-1} v in place.
+  /// Optional general right preconditioner (mutually exclusive with the block
+  /// hooks): setup at (u, F(u)); solve v <- P^{-1} v in place. This is the hook
+  /// for a user-supplied factorization (e.g. the block-tridiagonal line solve).
+  /// Give `prec_setup_shifted` instead of (or in addition to) `prec_setup` if
+  /// the preconditioner should include the pseudo-transient diagonal; when it
+  /// is set it is always used in place of `prec_setup`. A non-finite result of
+  /// `prec_solve` is treated like a recoverable failure of the callback.
   PrecSetup prec_setup;
+  PrecSetupShifted prec_setup_shifted;
   PrecSolve prec_solve;
+
+  /// Optional scaling hook, see ScalingHook.
+  ScalingHook scaling;
 
   /// Optional exact Jacobian-vector product jv <- F'(u) v. If absent, KINSOL's
   /// internal first-order difference quotient is used (JFNK). `new_u` is true
-  /// on the first call after u changed (cache Jacobian data then).
+  /// on the first call after u changed (cache Jacobian data then). Supply the
+  /// Jacobian of F only: the wrapper adds the pseudo-transient shift itself.
   JacTimesVec jac_times_vec;
 };
 
@@ -95,6 +151,43 @@ inline constexpr real nonpositive = -1.0;  ///< u_i <= 0
 inline constexpr real positive = 2.0;      ///< u_i > 0
 inline constexpr real negative = -2.0;     ///< u_i < 0
 }  // namespace constraint
+
+/// Pseudo-transient continuation (PTC), the globalization fallback of
+/// PLAN.md: when the line search fails, follow the flow du/dtau = -F(u) with
+/// backward-Euler steps of size dt_k,
+///     F(u) + M (u - u_k) / dt_k = 0,   M = diag(u_scale_i / f_scale_i),
+/// (M makes the pseudo-time derivative consistent with the scaled variables
+/// D_u u and scaled residual D_f F), each solved approximately by a few
+/// KINSOL line-search Newton iterations, and adapt dt_k by switched evolution
+/// relaxation (SER, Kelley & Keyes 1998): dt_{k+1} = dt_k ||F(u_k)|| / ||F(u_{k+1})||
+/// within [dt_min_ratio, dt_max_ratio] * dt_k. As dt grows the shift vanishes
+/// and the iteration becomes Newton's method. After every decade of residual
+/// reduction plain Newton (line search) is tried again from the PTC iterate
+/// ("polish"); a failed polish leaves the PTC iterate untouched.
+enum class PtcMode {
+  off,       ///< no PTC (default)
+  fallback,  ///< plain line-search Newton first; PTC from the initial guess if that fails
+  only,      ///< PTC from the start
+};
+
+struct PtcOptions {
+  PtcMode mode = PtcMode::off;
+  /// First pseudo time step; <= 0: automatic,
+  /// max(1, ||D_u u0||_inf) / max(||D_f F(u0)||_inf, tiny).
+  real initial_dt = 0.0;
+  real max_dt = 1e12;           ///< dt never exceeds this
+  real max_dt_growth = 100.0;   ///< SER growth cap per step (> 1)
+  real min_dt_ratio = 0.1;      ///< SER shrink cap per step (in (0, 1])
+  real reject_shrink = 0.25;    ///< dt factor after a rejected step (in (0, 1))
+  long max_steps = 200;         ///< accepted pseudo-time steps
+  long max_rejections = 20;     ///< consecutive rejected steps before giving up
+  long inner_iterations = 5;    ///< Newton iterations per pseudo-time step
+  long polish_iterations = 10;  ///< Newton iterations per polish attempt
+  real polish_reduction = 0.1;  ///< try a polish after the residual dropped by this factor
+  /// In `fallback` mode restart the PTC from the initial guess (true) or from
+  /// the last iterate of the failed line search.
+  bool restart_from_initial_guess = true;
+};
 
 struct KinsolOptions {
   Strategy strategy = Strategy::line_search;
@@ -136,6 +229,12 @@ struct KinsolOptions {
   /// Inequality constraints per unknown (empty = none), see namespace
   /// constraint. Newton strategies only; the initial guess must satisfy them.
   std::vector<real> constraints;
+
+  /// Conditioning safeguards of the element-block LU (block-Jacobi only).
+  BlockLuOptions block_lu;
+
+  /// Pseudo-transient continuation fallback (Newton strategies only).
+  PtcOptions ptc;
 };
 
 /// Counters of one KinsolSolver::solve call.
@@ -151,7 +250,20 @@ struct SolveStats {
   long backtracks = 0;              ///< KINGetNumBacktrackOps
   long beta_condition_failures = 0; ///< KINGetNumBetaCondFails
   long nonfinite_residuals = 0;     ///< residual evaluations rejected for NaN/Inf entries
-  real fnorm = 0.0;                 ///< KINGetFuncNorm: ||f_scale * F(u)||_2 at return
+  long inadmissible_residuals = 0;  ///< residual evaluations the callback flagged recoverable/inadmissible
+  long nonfinite_prec_solves = 0;   ///< preconditioner solves rejected for NaN/Inf results
+  real max_block_pivot_ratio = 0.0; ///< worst max|U_ii|/min|U_ii| over all block setups (0: none)
+  real min_block_rcond = -1.0;      ///< smallest block rcond estimate (-1: not estimated)
+  // Pseudo-transient continuation (all 0 if it was not used).
+  long ptc_steps = 0;               ///< accepted pseudo-time steps
+  long ptc_rejected_steps = 0;      ///< rejected pseudo-time steps
+  long ptc_polish_attempts = 0;     ///< plain Newton attempts from PTC iterates
+  real ptc_final_dt = 0.0;          ///< last pseudo time step size
+  real fnorm = 0.0;                 ///< ||f_scale * F(u)||_2 at return (last KINSOL iterate; exact
+                                    ///< recomputation after a PTC phase)
+  // All counters except `fnorm`, `max_block_pivot_ratio`, `min_block_rcond`
+  // and `ptc_final_dt` are summed over every KINSOL call of the solve (the
+  // line-search attempt, every PTC step and polish attempt).
 };
 
 /// Outcome of a solve, derived from the KINSOL flag and wrapper checks.
@@ -160,7 +272,10 @@ enum class SolveStatus {
                           ///< KIN_STEP_LT_STPTOL with ||f_scale F||_2 <= fnorm_tol
   stalled,                ///< KIN_STEP_LT_STPTOL with residual above fnorm_tol
   nonfinite_residual,     ///< residual had NaN/Inf entries KINSOL could not step around
-  preconditioner_failed,  ///< preconditioner setup failed (e.g. singular element block)
+  preconditioner_failed,  ///< preconditioner setup failed (singular/ill-conditioned element block)
+                          ///< or its solve produced NaN/Inf that a rebuild did not cure
+  inadmissible_state,     ///< the residual callback flagged the state inadmissible and KINSOL
+                          ///< could not step around it (see CallbackStatus)
   failed,                 ///< any other KINSOL failure (max iterations, line search, ...)
 };
 
@@ -171,8 +286,11 @@ struct SolveResult {
   int flag = 0;               ///< raw KINSol return flag
   std::string message;        ///< status, flag name, and diagnostic details
   real fnorm_tol = 0.0;       ///< effective stopping tolerance used (incl. KINSOL default)
-  /// First singular element block of the last preconditioner setup, or -1.
+  /// First rejected element block of the last preconditioner setup, or -1.
   index_t failed_block = -1;
+  BlockHealth failed_block_health = BlockHealth::ok;  ///< why it was rejected
+  /// True if the result comes from (or went through) the pseudo-transient fallback.
+  bool used_ptc = false;
   /// First non-finite residual component of the last rejected evaluation, or -1.
   index_t nonfinite_index = -1;
   SolveStats stats;
@@ -206,6 +324,20 @@ public:
   KinsolSolver& operator=(KinsolSolver&&) noexcept;
   KinsolSolver(const KinsolSolver&) = delete;
   KinsolSolver& operator=(const KinsolSolver&) = delete;
+
+  /// Per-solve settings that a time loop may adapt without re-creating the
+  /// solver (and re-allocating KINSOL's vectors); they take effect at the next
+  /// solve() and are also reflected by options(). Values <= 0 select the
+  /// KINSOL/wrapper defaults as in KinsolOptions.
+  void set_fnorm_tol(real tol);
+  void set_scaled_step_tol(real tol);
+  void set_max_newton_step(real max_step);
+  void set_max_iterations(long n);
+  /// Empty = all ones, else size() entries, all > 0 and finite.
+  void set_u_scale(std::span<const real> scale);
+  void set_f_scale(std::span<const real> scale);
+  void set_ptc(const PtcOptions& ptc);
+  void set_block_lu(const BlockLuOptions& opt);
 
   /// Solve in place: `u` holds the initial guess on entry and the last iterate
   /// on return. KINSOL works directly on u's storage (zero copy).

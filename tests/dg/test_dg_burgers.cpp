@@ -37,6 +37,23 @@ void convergence(SlabOptions so, index_t K0) {
   }
 }
 
+// Slab-end (downwind) superconvergence at CFL 5 (T1 Rem. 7.3): with exact flux traces,
+// Pi_N and the Godunov flux on the padded tau-grid (issue #29 amendment, Pi_N I_M with
+// M >= 2N+1), the downwind values converge with 2N+1 like Rusanov; with I_N^tau G (mixed
+// representations, violating (H)) they dropped to about N+1 (PR #31 review).
+template <std::size_t N>
+void downwind_order(SlabOptions so, index_t K0) {
+  solver::Context ctx;
+  const RunResult a = run<Burgers, N>(ctx, Burgers{}, burgers(), K0, 5.0, so, {}, Init::project, false, 0, K0);
+  const RunResult b = run<Burgers, N>(ctx, Burgers{}, burgers(), 2 * K0, 5.0, so, {}, Init::project, false, 0, K0);
+  STDG_CHECK(a.stats.converged && b.stats.converged);
+  const real o = order(a.err_downwind, b.err_downwind);
+  std::printf("  %s N=%zu CFL 5 K=%ld->%ld: downwind %.3e -> %.3e order %.2f (2N+1 = %zu)\n",
+              so.flux == NumericalFlux::godunov ? "Godunov" : "Rusanov", N, K0, 2 * K0,
+              a.err_downwind, b.err_downwind, o, 2 * N + 1);
+  STDG_CHECK(o >= 2 * static_cast<real>(N) + 0.75);
+}
+
 // Element balance (T1 (3.4)) on a converged slab at CFL 2:
 //   (dx/2) int (u_i(.,1) - u_i^n) + (dt/2) (int Phi_{i+1/2} - int Phi_{i-1/2}) = 0,
 // with Phi single-valued (left and right evaluations agree).
@@ -48,8 +65,7 @@ void element_balance(SlabOptions so) {
   s.set_initial_project(burgers_u0);
   const real dt = 2.0 / (static_cast<real>(K) * 0.75);
   real worst_bal = 0, worst_single = 0;
-  MarchOptions mo;
-  mo.fnorm_tol = 1e-13;
+  const MarchOptions mo;
   auto cb = [&](std::span<const real> U) {
     constexpr std::size_t nb = (N + 1) * (N + 1);
     constexpr auto w = cheb::integral_weights<N + 1>();
@@ -189,6 +205,15 @@ STDG_TEST(burgers_godunov_order) {
   const SlabOptions so{VolumeIntegration::projection, NumericalFlux::godunov, FaceSpeed::pointwise};
   convergence<2>(so, 32);
   convergence<4>(so, 32);
+}
+
+STDG_TEST(burgers_slab_end_order_cfl5) {
+  const SlabOptions god{VolumeIntegration::projection, NumericalFlux::godunov, FaceSpeed::pointwise};
+  const SlabOptions rus{};
+  downwind_order<2>(rus, 128);
+  downwind_order<2>(god, 128);
+  downwind_order<3>(rus, 128);
+  downwind_order<3>(god, 128);
 }
 
 STDG_TEST(burgers_element_balance) {

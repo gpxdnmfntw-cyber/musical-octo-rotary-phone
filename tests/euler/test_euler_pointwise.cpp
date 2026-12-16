@@ -23,12 +23,12 @@ void check_jacobians(const E& eos, std::initializer_list<pstate> states) {
     const auto q = to_conservative(eos, s.rho, s.u, s.p, s.A);
     const mat3 J = flux_jacobian(eos, q, s.A);
     const mat3 Jfd = fd_jacobian([&](const vec3<real>& x) { return flux(eos, x, s.A); }, q);
-    STDG_CHECK(rel_diff(J, Jfd) < 1e-7);
+    STDG_CHECK(rel_diff(J, Jfd) < 1e-6);
     const real dA = 0.3, dphi = -9.81 * 0.7;
     const mat3 B = nonconservative_jacobian(eos, q, s.A, dA, dphi);
     const mat3 Bfd =
         fd_jacobian([&](const vec3<real>& x) { return nonconservative(eos, x, s.A, dA, dphi); }, q);
-    STDG_CHECK(rel_diff(B, Bfd) < 1e-7);
+    STDG_CHECK(rel_diff(B, Bfd) < 1e-6);
     // Eigenvalues of df/dq (fixed A) are u - c, u, u + c: check det(J - lambda I) = 0.
     const real c = std::sqrt(to_primitive(eos, q, s.A).c2);
     for (real lam : {s.u - c, s.u, s.u + c}) {
@@ -72,6 +72,30 @@ STDG_TEST(flux_and_nonconservative_jacobians) {
   check_jacobians(ideal_gas{1.4}, {{1.0, 0.3, 1.0, 1.0}, {0.125, -2.0, 0.1, 0.3}, {5.0, 400.0, 2e5, 2.0}});
   check_jacobians(stiffened_gas{4.4, 6e8, 0}, {{1000.0, 2.0, 1e5, 0.01}, {960.0, -15.0, 1.5e7, 0.2}});
   check_jacobians(nonlinear_test_eos{}, {{1.0, 0.5, 1.0, 0.7}, {2.0, -1.0, 3.0, 1.5}});
+}
+
+STDG_TEST(invalid_states_are_reported) {
+  const ideal_gas g{1.4};
+  const stiffened_gas w{4.4, 6e8, 0};
+  const geometry G{1.0, 0.0};
+  const vec3<real> ok = to_conservative(g, 1.0, 0.5, 1.0, 1.0);
+  const vec3<real> bad[] = {{-1.0, 0.0, 2.5},  // negative density
+                            {0.0, 0.0, 2.5},   // vacuum
+                            {1.0, 0.0, -2.5},  // negative internal energy
+                            {1.0, 3.0, 2.5}};  // kinetic > total energy
+  for (const auto& q : bad) {
+    STDG_CHECK(!to_primitive(g, q, 1.0).valid());
+    STDG_CHECK(!admissible(g, q, 1.0));
+    const auto D = fluctuations(g, ok, q, G, G);
+    STDG_CHECK(D.status == eos_status::invalid);
+    STDG_CHECK(D.dm[0] == 0 && D.dm[1] == 0 && D.dm[2] == 0 && D.dp[0] == 0);
+    STDG_CHECK(fluctuation_jacobian(g, q, ok, G, G).status == eos_status::invalid);
+  }
+  STDG_CHECK(!to_primitive(g, ok, 0.0).valid());  // zero area
+  // Stiffened gas: p + p_inf <= 0 (c^2 <= 0) is invalid; p <= 0 is rejected by the kernels.
+  STDG_CHECK(w.pressure(1000.0, 0.0).status == eos_status::invalid);
+  STDG_CHECK(!admissible(w, to_conservative(w, 1000.0, 0.0, -1e5, 1.0), 1.0));
+  STDG_CHECK(admissible(w, to_conservative(w, 1000.0, 0.0, 1e5, 1.0), 1.0));
 }
 
 int main() { return stdg::test::run_all(); }

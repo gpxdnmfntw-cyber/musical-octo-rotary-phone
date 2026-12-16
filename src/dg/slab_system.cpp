@@ -93,6 +93,13 @@ solver::NonlinearProblem SlabSystem::problem(ProblemOptions opt) const {
       return solver::CallbackStatus::ok;
     };
   }
+  p.scaling = [this](std::span<const real> u0, std::span<real> us, std::span<real> fs) {
+    const SlabState s(u0, off_);
+    for (std::size_t c = 0; c < comp_.size(); ++c) {
+      const auto ci = static_cast<index_t>(c);
+      comp_[c]->scaling(s, ci, slice(us, ci), slice(fs, ci));
+    }
+  };
   if (opt.exact_jv) {
     p.jac_times_vec = [this](std::span<const real> u, std::span<const real> v,
                              std::span<real> jv, bool /*new_u*/) {

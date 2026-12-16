@@ -19,26 +19,61 @@ with $\tilde q=(q,A,\varphi)$ and $\partial_tA=\partial_t\varphi=0$. This is PLA
 
 - **Element unknowns:** the conservative $q$, as Chebyshev coefficients `U[c][b][a]` (T1 C2). T1 Prop 3.3 needs conservative unknowns for conservation.
 - **Path and dissipation variables:** the primitive set $w=(\rho,u,p;A,\varphi)$. This is T1 C7 / #29 item 2 with $\alpha=1$, plus $\varphi$. Along the linear path the integrands $p\,\Delta A$, $A\rho\,\Delta\varphi$ and $A\rho u\,\Delta\varphi$ are polynomials of degree 1, 2 and 3 in $\sigma$. Simpson's rule is therefore exact (T1 Prop 3.8). Since $p$ is a path variable, no EOS is evaluated along the path. Using $\rho$ rather than $A\rho$ keeps $\partial_\sigma A$ constant.
-- **EOS variables:** $(\rho,e)$. They come directly from $q$, and L2 candidate (A) $s(\rho,e)$ uses the same variables. The concept `Eos` requires $p(\rho,e)$ with first and second partials (`eos_point`) and the inverse $e(\rho,p)$. The inverse is only used to build states from primitive data. The thermodynamic factors $c^2=p_\rho+pp_e/\rho^2$, $\kappa=\partial(\rho e)/\partial\rho|_p=e-\rho p_\rho/p_e$ and $\varepsilon=\partial(\rho e)/\partial p|_\rho=\rho/p_e$ are computed from these partials by exact algebra.
+- **EOS variables:** $(\rho,e)$. They come directly from $q$, and L2 candidate (A) $s(\rho,e)$ uses the same variables. The concept `Eos` requires two functions:
+  - `pressure(rho, e)`, returning an `eos_point` with $p$, its first partials $p_\rho,p_e$, its second partials $p_{\rho\rho},p_{\rho e},p_{ee}$, and an **evaluation status** `eos_status::{in_table, extended, invalid}`;
+  - the inverse $e(\rho,p)$, used only to build states from primitive data.
+
+  **Derivative order:** the residual needs $p,p_\rho,p_e$. The exact Jacobian also needs the three second partials, through $c^2$, $\kappa$ and $\varepsilon$. In the notation of T3 this is $m_F=2$: second derivatives of $p$, i.e. third derivatives of the potential.
+
+  The thermodynamic factors $c^2=p_\rho+pp_e/\rho^2$, $\kappa=\partial(\rho e)/\partial\rho|_p=e-\rho p_\rho/p_e$ and $\varepsilon=\partial(\rho e)/\partial p|_\rho=\rho/p_e$ are computed by exact algebra.
+
+## Admissibility and status
+
+Every state is converted to primitives **once**, with one EOS evaluation, by `to_primitive`. The flux, the non-conservative term and the fluctuation then reuse that primitive state.
+
+The status is `invalid`, and the values are unspecified, in any of these cases:
+- $A\le0$;
+- vacuum or negative density ($A\rho\le0$);
+- the EOS reports `invalid` (ideal gas: $e\le0$; stiffened gas: $p+p_\infty\le0$);
+- $c^2\le0$ or $p\le0$;
+- any non-finite input or result.
+
+Each kernel returns the worst status it saw: `fluctuation_result::status`, `face_fluctuation_series::status`, and the return value of `element_kernel::volume_term` / `volume_tangent`. On `invalid` the outputs are zero and must not be used. The slab residual maps `invalid` to `CallbackStatus::inadmissible` (#40), which triggers step halving. A NaN or a silently finite garbage value never reaches the solver.
 
 ## Fluctuations
 
 $D^\mp=\tfrac12\big(f(q_R)-f(q_L)+\mathcal N\big)\mp\tfrac12 d$. Hence $D^-+D^+=f(q_R)-f(q_L)+\mathcal N$ holds exactly, and $\mathcal N$ is evaluated in closed form by Simpson's rule.
 
-**Dissipation (choice).** The dissipation is Roe-type upwinding in primitive variables, linearized at the path midpoint (arithmetic means of $\rho,u,c,\kappa,\varepsilon$):
+**Dissipation (choice).** The dissipation is Roe-type upwinding (Roe 1981) in primitive variables, linearized at the path midpoint (arithmetic means of $\rho,u,c,\kappa,\varepsilon$):
 
 $$
 d=\bar A\,M_c\sum_k|\lambda_k|a_kr_k,\quad \lambda=(u-c,u,u+c),\quad
 a_{1,3}=\frac{\Delta p^*\mp z\rho c\,\Delta u}{2c^2},\ a_2=\Delta\rho-\frac{\Delta p^*}{c^2},
 $$
 
-with $r_{1,3}=(1,\mp c/\rho,c^2)$, $r_2=(1,0,0)$ and $M_c=\partial(\rho,\rho u,\rho E)/\partial(\rho,u,p)$. Three modifications are made:
+with $r_{1,3}=(1,\mp c/\rho,c^2)$, $r_2=(1,0,0)$ and $M_c=\partial(\rho,\rho u,\rho E)/\partial(\rho,u,p)$. This is not a Roe matrix of the augmented system, so upwinding in supersonic flow is approximate. The review measured $|D^-|/|D^+|=9\cdot10^{-6}$ to $1.6\cdot10^{-2}$ for jumps of 1 % to 50 %. Roe-type dissipation fails on the 1-2-3 problem, as expected; that case is for the D6 fallback WP.
 
-1. **Low-Mach fix** (Rieper 2011): $z=\min(1,\max(M_{loc},M_{cut}))$. Plain Roe dissipation adds $\rho c\,\Delta u$ to the momentum equation. Relative to the $O(M^2)$ pressure variations of the incompressible limit this is $O(1/M)$, and it produces $O(M)$ pressure fluctuations (Guillard & Viozat 1999; Dellacherie 2010). With the fix the momentum dissipation is $\sim\rho|u|\Delta u$, which is consistent with $p=p_0+O(M^2)$. `low_mach_scaling_of_dissipation` measures $|d_{mom}|/M^2$ as $0.49, 0.40, 0.39, 0.39$ for $M=10^{-1}\dots10^{-4}$, against $3, 30, 300, 3000$ for plain Roe. Within a slab the pressure dissipation $\sim c\,\Delta p^*$ is unchanged and remains $O(M^2)$.
-2. **Hydrostatic correction** of the pressure jump: $\Delta p^*=\Delta p+\Delta\varphi\int_0^1A\rho\,d\sigma/\bar A$.
-3. **Harten entropy fix**, applied to the acoustic fields only ($\delta=0.1\,\bar c$, $C^1$). The contact speed $|u|$ is not modified.
+1. **Hydrostatic correction** of the pressure jump: $\Delta p^*=\Delta p+\Delta\varphi\int_0^1A\rho\,d\sigma/\bar A$. The discrete hydrostatic jump is specific to the path. For the exact isothermal jump $p_R=p_Le^{-\Delta\varphi/RT}$ the face residual is $O(\Delta\varphi^3)$ with equal areas and $O(\Delta\varphi^2)$ with an area jump (review of #41). With $C^0$ potential traces (below) the correction acts only at intended jumps.
+2. **Harten entropy fix**, applied to the acoustic fields only ($\delta=0.1\,\bar c$, $C^1$). The contact speed $|u|$ is not modified, so a stationary contact produces no dissipation. The value $0.1$ is a hand-picked constant; it is listed for D16 review below.
+3. **Low-Mach scaling** $z$, opt-in.
+   - **Default:** `dissipation::roe`, with $z=1$ (lead ruling on #41, D16).
+   - **Opt-in:** `dissipation::roe_lm` uses $z=\min(1,\max(M_{loc},M_{cut}))$ with $M_{loc}=\max(|u_L|/c_L,|u_R|/c_R)$, after Rieper (2011). It deviates from Rieper in two ways: it uses the side-wise maximum instead of the Roe-averaged Mach number, and it has the optional lower bound $M_{cut}$, which Rieper does not. No value of $M_{cut}$ is recommended (D16).
+   - **What the fix does:** it removes the $O(1/M)$ momentum dissipation $\rho c\,\Delta u$, giving $\sim\rho|u|\Delta u$ instead. `low_mach_scaling_of_dissipation` measures $|d_{mom}|/M^2=0.49, 0.40, 0.39, 0.39$ for $M=10^{-1}\dots10^{-4}$, against $3, 30, 300, 3000$ for Roe.
+   - **Where the problem comes from:** the low-Mach accuracy problem of Roe-type schemes was analysed by Guillard & Viozat (1999) in several dimensions. Dellacherie (2010) locates it in 2D/3D on Cartesian meshes, not in constant-area 1D. In quasi-1D the mechanism is the area variation: Dellacherie, Jung & Omnes (2021) treat the isentropic Euler system with porosity.
+   - **Why it is opt-in:** the fix leaves velocity jumps at rest almost undamped, because $z\to0$. This fails acoustically resolved low-Mach flows (Bruel, Delmas, Jung & Perrier 2019; Oßwald et al. 2016). The reviewer's finite-volume cases, re-run for this note (`/tmp/review41/py/t5.py`), give:
+
+| Case | Roe (default) | Roe-LM, $M_{cut}=0$ | Roe-LM, $M_{cut}=0.05$ | Roe-LM, $M_{cut}=0.3$ |
+|---|---|---|---|---|
+| Velocity sawtooth at rest (ideal gas, 32 cells), amplitude after 20 acoustic crossings, $\epsilon=0.1$ m/s | $8\cdot10^{-19}$ | $0.988$ | $0.135$ | — |
+| same, $\epsilon=10^{-3}$ m/s | $8\cdot10^{-19}$ | $0.9999$ | $0.135$ | — |
+| Water hammer (stiffened gas, $\pm1$ m/s, $M=6\cdot10^{-4}$, 200 cells), plateau $\max|u|/u_0$ | $3.6\cdot10^{-6}$ | $5.6\cdot10^{-2}$ | $3.8\cdot10^{-4}$ | $2.9\cdot10^{-6}$ |
+| Water hammer, total variation of $p/\Delta p_J$ (exact 2) | 2.00 | 2.13 | 2.01 | 2.00 |
+
+   Deriving a cutoff from the discretization (e.g. the acoustic CFL of the time-DG slab) is left to the L1-V gate WP, where the sawtooth, water hammer and Mach $10^{-3}$ accuracy are gate cases. $M_{cut}>M$ reintroduces a momentum dissipation $\rho cM_{cut}\Delta u$.
 
 **Rusanov** is available as `dissipation::rusanov`, with $d=\bar A s M_c\,\Delta w^*$. It is robust and intended as the basis for the low-order fallback.
+
+**Jacobian kinks.** Branches are differentiated on the active branch (C10). The residual is only $C^0$ at three places: $M_{loc}=1$, $M_{loc}=M_{cut}$ (roe_lm only), and $|u_L|/c_L=|u_R|/c_R$. At a stationary contact ($\bar u=0$, $\Delta\rho\ne0$), which is exactly the advertised well-balanced state, the frozen derivative of $|\bar u|\Delta\rho$ is $0$ while the one-sided derivatives are $\pm\tfrac12\Delta\rho$.
 
 ## Well-balancing
 
@@ -48,9 +83,13 @@ with $r_{1,3}=(1,\mp c/\rho,c^2)$, $r_2=(1,0,0)$ and $M_c=\partial(\rho,\rho u,\
 
 Rusanov is well-balanced in the same sense only for $\Delta\rho=0$, which is the case for a single fluid at an area jump.
 
+**Geometry requirement.** The potential traces must be $C^0$: the geometry layer interpolates $\varphi$ at the element ends rather than projecting it, so $\Delta\varphi=0$ on a continuous centerline. With $\Delta\varphi\ne0$, $A\rho E$ is still balanced by $\mathcal N_3$. However, $A\rho(E+\varphi)$ then has a face defect $\Delta\varphi\,(\int A\rho u\,d\sigma-\hat F_{mass})$: the review measured $4\cdot10^{-2}$ for $\Delta\varphi=10^{-2}$.
+
 **Proposition (elements).** Let $u\equiv0$ and let $A,\rho,p,\varphi$ be polynomials with $q\in P_N$, $\partial_\xi p=-\rho\,\partial_\xi\varphi$, and $Ap$, $p\,\partial_\xi A$, $A\rho\,\partial_\xi\varphi$ of degree $\le M$. Then $V=\Pi_N[\partial_\xi\mathcal I_M(Ap)-\mathcal I_M(p\partial_\xi A)+\mathcal I_M(A\rho\partial_\xi\varphi)]=\Pi_N[A(\partial_\xi p+\rho\partial_\xi\varphi)]=0$.
 
 *Proof.* $\mathcal I_M$ is exact for polynomials of degree at most $M$. The mass and energy rows vanish because $u=0$. $\square$
+
+**Degree condition.** For constant density, $q_3\propto A(p_0-\rho_0\varphi)$, so $q\in P_N$ requires $\deg A+\deg\varphi\le N$. This always holds for constant $A$ per element. Beyond it the state must be projected and the balance holds only up to the projection error. `volume_term_balance_beyond_degree_condition` measures this with $N=4$, $\varphi\in P_3$, $A\in P_2$: $\max|V_{mom}|/\max|A\rho\partial_\xi\varphi|=6.7\cdot10^{-2}$, for ideal gas, i.e. independent of the EOS. The review found $10^{-2}$–$10^{-3}$ for other combinations, including a projected bend.
 
 Examples:
 
@@ -58,13 +97,15 @@ Examples:
 - Stratified density in an inclined pipe.
 - The combination of both cases with area jumps and stationary density jumps across faces, which gives a vanishing lifted element operator.
 
-For a general EOS ($q_2=A\rho e(\rho,p)$ not polynomial) the hydrostatic state is not exactly representable. Element-interior well-balancing then holds only up to the projection error. This is an open item below.
+For a general EOS ($q_3=A\rho e(\rho,p)$ not polynomial) the hydrostatic state is not exactly representable either. In both cases, element-interior well-balancing holds only up to the projection error. This is open item 1 below.
 
 ## Element kernels
 
-- `volume_term<N,Mx,Mt>` computes $V=\Pi_N[\partial_\xi\mathcal I_Mf+\mathcal I_M(B\partial_\xi\tilde q)]$ on the padded tensor CGL grid ($M=2N+1$ by default). It applies the derivative to the **unprojected** interpolant and $\Pi_N$ last (T1 C5/C8, review finding B1). The gravity terms are products of unknowns and a geometry derivative, of degree $\le 2N-1\le M$, so for them this is exact-product-then-$\Pi_N$. The rational terms are padded interpolation followed by $\Pi_N$.
+`element_kernel<N, Mx = 2N+1, Mt = 2N+1>` is one consistent discretization. Its volume term and its face fluctuations use the same $\tau$-grid, so T1 hypothesis (H) cannot be broken by mismatched arguments. The polynomial operations use the typed coefficient/nodal API `stdg::cheb::typed` (#39): `to_nodes`, `from_nodes`, `project`, `derivative`.
+
+- `volume_term` computes $V=\Pi_N[\partial_\xi\mathcal I_Mf+\mathcal I_M(B\partial_\xi\tilde q)]$ on the padded tensor CGL grid. It applies the derivative to the **unprojected** interpolant and $\Pi_N$ last (T1 C5/C8, review finding B1). The gravity terms are products of unknowns and a geometry derivative, of degree $\le 2N-1\le M$, so for them this is exact-product-then-$\Pi_N$. The rational terms are padded interpolation followed by $\Pi_N$. There is one EOS evaluation per node. The function returns the worst status.
 - `volume_tangent` computes the exact directional derivative, for KINSOL $Jv$ and element-block assembly.
-- `face_fluctuations<N,Mt>` evaluates $D^\mp$ pointwise at the $M_t+1$ CGL $\tau$-nodes, then applies DCT-I and $\Pi_N$. The planes $\xi=\pm1$ are CGL lines of the padded grid, so the flux traces inside $D^\mp$ have the same representation as the volume flux (T1 (H)). This gives the element balance; see `spatial_operator_conserves_mass_and_energy`.
+- `face_fluctuations` evaluates $D^\mp$ pointwise at the $M_t+1$ CGL $\tau$-nodes, then applies DCT-I and $\Pi_N$, and returns the status.
 - `xi_trace`, `face_geometry`, `lift_right_face` ($+\ell^+\otimes D^-$) and `lift_left_face` ($+\ell^-\otimes D^+$) are helpers for the slab driver.
 
 ## Jacobians
@@ -80,15 +121,22 @@ All of these are checked against fourth-order finite differences.
 
 - G. Dal Maso, P.G. LeFloch, F. Murat, J. Math. Pures Appl. 74 (1995) 483–548.
 - C. Parés, SIAM J. Numer. Anal. 44 (2006) 300–321.
+- P.L. Roe, J. Comput. Phys. 43 (1981) 357–372.
 - F. Rieper, J. Comput. Phys. 230 (2011) 5263–5287.
 - H. Guillard, C. Viozat, Comput. Fluids 28 (1999) 63–86.
 - S. Dellacherie, J. Comput. Phys. 229 (2010) 978–1016.
+- S. Dellacherie, J. Jung, P. Omnes, ESAIM: M2AN 55 (2021) 1199–1237.
+- P. Bruel, S. Delmas, J. Jung, V. Perrier, J. Comput. Phys. 378 (2019) 723–759.
+- K. Oßwald, A. Siegmund, P. Birken, V. Hannemann, A. Meister, Int. J. Numer. Meth. Fluids 81 (2016) 71–86.
 - A. Harten, J. Comput. Phys. 49 (1983) 357–393.
 - O. Le Métayer, J. Massoni, R. Saurel, Int. J. Therm. Sci. 43 (2004) 265–276.
 
 ## Open items
 
-1. Element-interior well-balancing for a non-polynomial EOS, for example by reconstruction in equilibrium variables. This is to be benchmarked with IF97 surrogates (L2).
-2. Moving equilibria across area jumps, i.e. steady flow with $u\neq0$. These are not preserved exactly, because the dissipation sees the Bernoulli jumps.
-3. The resonance $u\approx\pm c$ at area jumps (T1 §10 item 5). The Roe-type linearization is not a Roe matrix of the augmented system.
-4. Choosing $M_{cut}>0$ against checkerboard modes at very low Mach. This is to be measured with the slab driver (L1 gate: Mach $10^{-3}$).
+1. **Element-interior well-balancing** fails for any element with variable area on a non-straight centerline beyond $\deg A+\deg\varphi\le N$, and for any non-polynomial EOS. A candidate fix is reconstruction in equilibrium variables, to be benchmarked with L1-V and L2.
+2. **Moving equilibria** across area jumps ($u\neq0$) are not preserved exactly.
+3. **Resonance** $u\approx\pm c$ at area jumps (T1 §10 item 5).
+4. **Low-Mach dissipation:** a discretization-derived cutoff or another all-speed scaling to replace the opt-in `roe_lm`. This is decided by the L1-V gate cases above.
+5. **$C^1$ blends** for `min(1, ·)` / `max(·, M_cut)` and the Rusanov speed, as for Harten, to remove the Jacobian jumps.
+6. **D16:** the Harten width $\delta=0.1\bar c$ is a hand-picked constant; to be derived or justified.
+7. **EOS interface for L2:** temperature/entropy outputs (needed for heat transfer and $(p,T)$/$(p,h)$ boundary data) and batched evaluation over spans. To be agreed on #51.
