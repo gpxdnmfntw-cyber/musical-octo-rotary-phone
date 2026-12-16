@@ -34,6 +34,11 @@ STDG_TEST(fit_errors_and_provenance) {
     STDG_CHECK(m.fit_error_rhocp() <= 64 * std::numeric_limits<real>::epsilon());
     STDG_CHECK(!m.provenance().source.empty() && !m.provenance().verified.empty());
   }
+  // The plateau cut (material.hpp) keeps the polynomial correlations at their degree:
+  // Zircaloy k quadratic and rho c_p linear, stainless steels linear (review N3).
+  STDG_CHECK(materials::zircaloy().k_series().size() == 3 && materials::zircaloy().rhocp_series().size() == 2);
+  for (const Material& m : {materials::ss304(), materials::ss316()})
+    STDG_CHECK(m.k_series().size() == 2 && m.rhocp_series().size() == 2);
 }
 
 // Check values printed in the sources (as read; see the provenance strings).
@@ -47,15 +52,16 @@ STDG_TEST(published_values) {
   const real t = 1.0;
   const real k95 = 100.0 / (7.5408 + 17.692 * t + 3.6142 * t * t) + 6400.0 / std::pow(t, 2.5) * std::exp(-16.35 / t);
   STDG_CHECK_CLOSE(materials::uo2(0.95).k(1000.0), k95, 1e-13 * k95);
-  // Alloy 690 datasheet points: the linear fit reproduces the table to its printed digits
+  // Alloy 690: only the four fit coefficients are committed (D30 §1.4, the datasheet values
+  // are not); the material is exactly the linear Chebyshev series they define.
   const Material a = materials::alloy690();
-  real dk = 0, dc = 0;
-  const real pk[][2] = {{100, 13.5}, {300, 17.3}, {500, 21.0}, {700, 24.8}, {1000, 30.1}};
-  for (const auto& p : pk) dk = std::max(dk, std::abs(a.k(p[0] + 273.15) - p[1]));
-  const real pc[][2] = {{25, 450}, {300, 525}, {600, 604}, {900, 684}, {1100, 738}};
-  for (const auto& p : pc) dc = std::max(dc, std::abs(a.rhocp(p[0] + 273.15) / 8190.0 - p[1]));
-  std::printf("  alloy 690 linear fit: max |k - table| = %.3f W/(m K), max |c_p - table| = %.2f J/(kg K)\n", dk, dc);
-  STDG_CHECK(dk <= 0.2 && dc <= 3.0);
+  STDG_CHECK(a.k_series().size() == 2 && a.rhocp_series().size() == 2);
+  STDG_CHECK(a.k_series()[0] == 22.152272727272727 && a.k_series()[1] == 9.9877272727272795);
+  STDG_CHECK(a.rhocp_series()[0] == 8190.0 * 594.28304688370010 &&
+             a.rhocp_series()[1] == 8190.0 * 143.60521919893088);
+  STDG_CHECK_CLOSE(a.k(0.5 * (298.15 + 1373.15)), 22.152272727272727, 1e-14 * 22.2);
+  std::printf("  alloy 690: k(298.15 K) = %.3f, k(1373.15 K) = %.3f W/(m K); c_p = %.1f, %.1f J/(kg K)\n",
+              a.k(298.15), a.k(1373.15), a.rhocp(298.15) / 8190.0, a.rhocp(1373.15) / 8190.0);
 }
 
 // e' = rho c_p (complex step), Theta(e(T)) = T, extension C^1 and monotone.

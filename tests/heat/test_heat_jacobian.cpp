@@ -97,7 +97,8 @@ STDG_TEST(station_blocks_complex_step) {
 
 namespace {
 
-/// Fluid data component: unknowns y[s][q][k] read by the port (residual u - data).
+/// Fluid data component: unknowns y[s][q][k] at the padded time nodes q, read by the port
+/// (residual u - data).
 class FluidData final : public dg::SlabComponent, public FluidPort {
 public:
   FluidData(std::size_t stations, std::size_t n1, std::vector<real> data)
@@ -121,12 +122,15 @@ public:
   }
   [[nodiscard]] std::size_t num_stations() const override { return nst_; }
   [[nodiscard]] real station_length(std::size_t) const override { return 0.1; }
-  void trace(const dg::SlabState& u, std::size_t s, std::size_t nv, std::span<real> y) const override {
+  void trace(const dg::SlabState& u, std::size_t s, std::size_t nv, std::span<const real> tau,
+             std::span<real> y) const override {
+    expects(tau.size() == n1_, "FluidData: data at the padded time nodes");
     const auto U = u.of(self);
     for (std::size_t k = 0; k < n1_ * nv; ++k) y[k] = U[s * n1_ * nv + k];
   }
   void trace_tangent(const dg::SlabState&, const dg::SlabState& v, std::size_t s, std::size_t nv,
-                     std::span<real> yd) const override {
+                     std::span<const real> tau, std::span<real> yd) const override {
+    expects(tau.size() == n1_, "FluidData: data at the padded time nodes");
     const auto V = v.of(self);
     for (std::size_t k = 0; k < n1_ * nv; ++k) yd[k] = V[s * n1_ * nv + k];
   }
@@ -143,7 +147,7 @@ private:
 STDG_TEST(jv_with_fluid_inputs) {
   const auto tb = sa::testing::make_liquid(2, 14e6, 17e6, 540, 615);
   const sa::entropy_eos eos(tb->view());
-  const std::size_t Nt = 2, n1 = Nt + 1, nst = 3;
+  const std::size_t Nt = 2, n1 = 2 * Nt + 2, nst = 3;  // n1: padded time nodes (D32 §8)
   std::vector<real> data;
   for (std::size_t s = 0; s < nst; ++s)
     for (std::size_t q = 0; q < n1; ++q) {
@@ -157,7 +161,10 @@ STDG_TEST(jv_with_fluid_inputs) {
   g.layers.push_back({materials::ss316(), 0.36, 1, 3});
   g.layers.push_back({materials::alloy690(), 0.40, 2, 4});
   HeatStructure hs(RadialModel(g), nst, {.time_degree = Nt, .steady = false});
-  hs.set_surface(Side::inner, std::make_shared<LiquidConvection>(eos, LiquidConvection::Options{.hydraulic_diameter = 0.7}), &fluid);
+  STDG_CHECK(hs.time_nodes() == n1);
+  hs.set_surface(Side::inner, std::make_shared<LiquidConvection>(eos, LiquidConvection::Options{
+                                    .hydraulic_diameter = 0.7,
+                                    .nusselt = {.correlation = TurbulentCorrelation::dittus_boelter, .prandtl_exponent = 0.3}}), &fluid);
   hs.set_surface(Side::outer, std::make_shared<Robin>(10.0, 300.0));
   hs.set_dt(0.5);
   hs.set_temperature([](std::size_t, real r) { return 580 - 100 * (r - 0.35); });

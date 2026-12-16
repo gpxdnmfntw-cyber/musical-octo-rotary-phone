@@ -5,15 +5,14 @@
 // coefficients are typed from that reading. Densities are constant (no thermal expansion:
 // the radial mesh is fixed, T5 Remark 1.2 / docs/heat.md "Decisions"). Material data are
 // physical facts; the sources are US-government reports (public domain), IAEA documents
-// (publication permitted with attribution) and, for alloy 690, a manufacturer datasheet
-// (numerical values only; see the decision note in docs/heat.md).
+// (publication permitted with attribution) and, for alloy 690, four fit coefficients
+// derived by this project from a manufacturer datasheet (D30 §1.4; the tabulated values are
+// not committed). The density of each material is its value at the temperature at which the
+// geometry is specified (D32 §6), so the mass per unit length is that of the drawing.
 
-#include <array>
 #include <cmath>
-#include <vector>
 
 #include "stdg/heat/material.hpp"
-#include "stdg/la/dense.hpp"
 
 namespace stdg::heat::materials {
 
@@ -71,7 +70,8 @@ inline Material zircaloy() {
       {"IAEA-TECDOC-1496, Thermophysical properties database of materials for light water "
        "reactors and heavy water reactors, IAEA, Vienna (2006), sect. 6.2.1.1, 6.2.1.4",
        "read in the IAEA PDF (te_1496_web.pdf); Table 1 of 6.2.1.4 reproduced (600 K: 15.67)",
-       "alpha phase only; constant density"});
+       "alpha phase only; constant density; the c_p is stated in TECDOC for Zircaloy-2 (no "
+       "measurements for Zircaloy-4), used here for PWR cladding"});
 }
 
 /// Stainless steel type 304/304L (Kim 1975, solid region): k = 8.116 + 0.01618 T W/(m K)
@@ -96,49 +96,31 @@ inline Material ss316() {
       [](real T) { return 7954.0 * 4184.0 * (0.1097 + 3.174e-5 * T); },
       {"C.S. Kim, Thermophysical properties of stainless steels, ANL-75-55 (1975), OSTI 4152287",
        "read in the OSTI scan: Eqs. (7), (30), Table 7, Table 10 (300 K: 0.1396 W/(cm K))",
-       "solid region; constant density"});
+       "solid region; constant density; Kim's 316 conductivity data end at 1200 K, so 1200-1700 K "
+       "is a linear extrapolation"});
 }
 
-namespace detail {
-/// Least-squares Chebyshev series of degree `deg` in x on [a, b] through (T_i, f_i).
-inline std::vector<real> lsq_series(const std::vector<std::array<real, 2>>& pts, real a, real b,
-                                    std::size_t deg) {
-  la::Dense A(pts.size(), deg + 1);
-  std::vector<real> rhs(pts.size());
-  for (std::size_t i = 0; i < pts.size(); ++i) {
-    const real x = (2.0 * pts[i][0] - a - b) / (b - a);
-    std::vector<real> e(deg + 1, 0.0);
-    for (std::size_t j = 0; j <= deg; ++j) {
-      e.assign(deg + 1, 0.0);
-      e[j] = 1.0;
-      A(i, j) = cheb::eval(e, x);
-    }
-    rhs[i] = pts[i][1];
-  }
-  return la::HouseholderQR(A).solve_ls(rhs);
-}
-}  // namespace detail
-
-/// Alloy 690 (INCONEL alloy 690, UNS N06690), SG tubes. Linear least-squares Chebyshev fits
-/// to Table 3 of Special Metals publication SMC-079 (2009): conductivity at 100..1000 C and
-/// specific heat at 25..1100 C (calculated values in the datasheet); density 8190 kg/m^3.
+/// Alloy 690 (INCONEL alloy 690, UNS N06690), SG tubes (D30 §1.4, D32 §4; ADR 0030, 0032).
+/// Derived data only: the four coefficients of two linear least-squares Chebyshev fits made by
+/// this project, in x = (2T - T_lo - T_hi)/(T_hi - T_lo) on [298.15, 1373.15] K, to Table 3 of
+/// Special Metals publication SMC-079 (2009): conductivity (10 values, 100-1000 C) and specific
+/// heat (12 values, 25-1100 C). The tabulated values themselves are not in the repository
+/// (D30 §1.3-1.4). Residuals of the fits against the table: max 0.18 W/(m K) (rms 0.075) for
+/// k, max 0.85 J/(kg K) (rms 0.41) for c_p. Below 100 C the conductivity fit is an
+/// extrapolation of the table. Density 8190 kg/m^3 (constant, D32 §6). The tube-wall
+/// conductivity is assumption U30 of the APR1400 model, range +-5 % (D32 §4).
 inline Material alloy690() {
-  constexpr real K0 = 273.15;
-  const std::vector<std::array<real, 2>> k = {
-      {100 + K0, 13.5}, {200 + K0, 15.4}, {300 + K0, 17.3}, {400 + K0, 19.1}, {500 + K0, 21.0},
-      {600 + K0, 22.9}, {700 + K0, 24.8}, {800 + K0, 26.6}, {900 + K0, 28.5}, {1000 + K0, 30.1}};
-  std::vector<std::array<real, 2>> c = {
-      {25 + K0, 450}, {100 + K0, 471}, {200 + K0, 497}, {300 + K0, 525}, {400 + K0, 551},
-      {500 + K0, 578}, {600 + K0, 604}, {700 + K0, 631}, {800 + K0, 658}, {900 + K0, 684},
-      {1000 + K0, 711}, {1100 + K0, 738}};
-  for (auto& p : c) p[1] *= 8190.0;
-  const real a = 298.15, b = 1373.15;
+  constexpr real a = 298.15, b = 1373.15, rho = 8190.0;
+  constexpr real k0 = 22.152272727272727, k1 = 9.9877272727272795;   // W/(m K)
+  constexpr real c0 = 594.28304688370010, c1 = 143.60521919893088;   // J/(kg K)
   return Material::from_series(
-      "Alloy690", a, b, detail::lsq_series(k, a, b, 1), detail::lsq_series(c, a, b, 1),
-      {"Special Metals Corporation, INCONEL alloy 690, publication SMC-079 (2009), Tables 2-3",
-       "read in the PDF from specialmetals.com; linear least-squares fit of the SI columns",
-       "manufacturer datasheet (numerical values only); annealed material; no public-domain "
-       "source for alloy 690 was found (decision requested in the WP-HS PR)"});
+      "Alloy690", a, b, {k0, k1}, {rho * c0, rho * c1},
+      {"Special Metals Corporation, INCONEL alloy 690, publication SMC-079 (2009), Table 3",
+       "read in the PDF from specialmetals.com; linear least-squares Chebyshev fits of k (10 "
+       "values) and c_p (12 values) made by this project; residuals max 0.18 W/(m K), 0.85 J/(kg K)",
+       "derived data only: four fit coefficients, the tabulated values are not committed (D30 "
+       "§1.4); manufacturer datasheet without stated terms; annealed material; k extrapolated "
+       "below 100 C; assumption U30 (+-5 %)"});
 }
 
 }  // namespace stdg::heat::materials

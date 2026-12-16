@@ -141,6 +141,38 @@ constexpr dual<n>& operator-=(dual<n>& a, const dual<n>& b) noexcept {
 }
 
 template <std::size_t n>
+constexpr dual<n>& operator*=(dual<n>& a, const dual<n>& b) noexcept {
+  return a = a * b;
+}
+template <std::size_t n>
+constexpr dual<n>& operator/=(dual<n>& a, const dual<n>& b) noexcept {
+  return a = a / b;
+}
+template <std::size_t n>
+constexpr dual<n>& operator+=(dual<n>& a, real b) noexcept {
+  a.v += b;
+  return a;
+}
+template <std::size_t n>
+constexpr dual<n>& operator-=(dual<n>& a, real b) noexcept {
+  a.v -= b;
+  return a;
+}
+template <std::size_t n>
+constexpr dual<n>& operator*=(dual<n>& a, real b) noexcept {
+  a.v *= b;
+  for (real& x : a.d) x *= b;
+  return a;
+}
+/// f(x) for a smooth scalar function with value fv = f(value(x)) and derivative df (chain
+/// rule through a function of one argument whose derivative is known analytically).
+template <std::size_t n>
+[[nodiscard]] constexpr dual<n> chain(const dual<n>& x, real fv, real df) noexcept {
+  dual<n> r(fv);
+  for (std::size_t i = 0; i < n; ++i) r.d[i] = df * x.d[i];
+  return r;
+}
+template <std::size_t n>
 [[nodiscard]] inline dual<n> sqrt(const dual<n>& a) noexcept {
   const real s = std::sqrt(a.v);
   dual<n> r(s);

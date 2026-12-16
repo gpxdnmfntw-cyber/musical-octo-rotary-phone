@@ -10,12 +10,15 @@
 // grid), Theta is globally defined and evaluated by a bracketed Newton iteration.
 //
 // Fitting (D15: every stored polynomial is Chebyshev): a correlation f(T) is interpolated at
-// the CGL nodes of degree 128 on [T_lo, T_hi] (cheb::values_to_coeffs) and the series is cut
-// at the smallest degree n for which the dropped tail sum_{k>n}|c_k| is below the rounding
-// error of evaluating the series itself, u * sum_k |c_k| (u = unit round-off; Clenshaw
-// evaluation error bound, Higham 2002 Sect. 3). No tolerance is chosen: the cut removes only
-// coefficients that cannot change an evaluated value. The fit error against the correlation
-// is measured and stored (`fit_error_*`, relative max on a 4x oversampled grid).
+// the CGL nodes of degree M = 128 on [T_lo, T_hi] (cheb::values_to_coeffs) and the series is
+// cut at the round-off plateau: n is the largest degree with |c_n| > (M+1) u max_k |c_k|
+// (u = unit round-off), the bound of the rounding error of a coefficient computed by the
+// DCT-I of M+1 values. Coefficients below it are interpolation noise (for an exact polynomial
+// of degree d they are the ~1e-16 |c_0| noise of every c_k, k > d) and are dropped. The same
+// plateau criterion as the transport surrogates (stdg::eos::transport) uses; no tolerance is
+// chosen (D16). An exact polynomial is recovered with its degree (Zircaloy k: 2, stainless
+// steels: 1; test_heat_materials). The fit error against the correlation is measured and
+// stored (`fit_error_*`, relative max on a 4x oversampled grid).
 
 #include <algorithm>
 #include <cmath>
@@ -52,15 +55,12 @@ inline std::vector<real> fit_chebyshev(const std::function<real(real)>& f, real 
   cheb::cgl_nodes(M, x);
   for (std::size_t k = 0; k <= M; ++k) v[k] = f(0.5 * (a + b) + 0.5 * (b - a) * x[k]);
   cheb::values_to_coeffs(v, c);
-  real total = 0;
-  for (const real ck : c) total += std::abs(ck);
+  real cmax = 0;
+  for (const real ck : c) cmax = std::max(cmax, std::abs(ck));
   const real u = 0.5 * std::numeric_limits<real>::epsilon();
+  const real plateau = static_cast<real>(M + 1) * u * cmax;
   std::size_t n = M;
-  real tail = 0;
-  while (n > 0 && tail + std::abs(c[n]) <= u * total) {
-    tail += std::abs(c[n]);
-    --n;
-  }
+  while (n > 0 && !(std::abs(c[n]) > plateau)) --n;
   c.resize(n + 1);
   return c;
 }
@@ -148,8 +148,11 @@ public:
 
   /// Real inverse of e by Newton with a maintained bracket (bisection when a Newton step
   /// leaves it); stops when the step or the bracket is at rounding level of T.
+  /// A non-finite enthalpy is an inadmissible state (D19): the result is NaN, not an
+  /// exception, so the residual is non-finite and the KINSOL wrapper reports it as
+  /// CallbackStatus::inadmissible (recoverable: KINSOL shortens the step).
   [[nodiscard]] real temperature_real(real H) const {
-    expects(std::isfinite(H), "heat::Material::temperature: non-finite enthalpy");
+    if (!std::isfinite(H)) return std::numeric_limits<real>::quiet_NaN();
     if (H <= 0) return Tlo_ + H / c_lo_;
     if (H >= e_hi_) return Thi_ + (H - e_hi_) / c_hi_;
     real lo = Tlo_, hi = Thi_;

@@ -132,7 +132,7 @@ void ldlt_solve(std::span<S> G, std::span<S> b, std::size_t n) {
     stack.pop_back();
     for (std::size_t k = 0; k <= N; ++k) {
       v[k] = cheb::eval(c, 0.5 * (I.lo + I.hi) + 0.5 * (I.hi - I.lo) * x[k]);
-      if (v[k] < thr) return false;
+      if (!(v[k] >= thr)) return false;  // also false for NaN (D19: no bisection on NaN)
     }
     cheb::values_to_coeffs(v, cc);
     real lb = cc[0];
@@ -374,10 +374,18 @@ public:
     }
   }
 
-  /// Element containing radius r (nullptr in a gap or outside).
+  /// Element containing radius r (nullptr in a gap or outside). The ends of an element are
+  /// matched to rounding: r within 4 u max(r, r_end) of e.ra or e.rb counts as that end, so
+  /// a radius computed differently from the mesh (e.g. the clad inner radius r_- + width
+  /// typed as one number) is found (review of PR #118, N6).
   [[nodiscard]] const Element* element_at(real r) const noexcept {
+    constexpr real u4 = 2 * std::numeric_limits<real>::epsilon();
     for (const Element& e : elems_)
       if (r >= e.ra && r <= e.rb) return &e;
+    for (const Element& e : elems_)
+      if (std::abs(r - e.ra) <= u4 * std::max(std::abs(r), std::abs(e.ra)) ||
+          std::abs(r - e.rb) <= u4 * std::max(std::abs(r), std::abs(e.rb)))
+        return &e;
     return nullptr;
   }
   /// Reference coordinate of radius r in element e.
@@ -466,6 +474,11 @@ public:
 
   /// Safeguard factor of T5 §5.2 for the conductivity series kc and threshold thr.
   [[nodiscard]] static real safeguard_factor(std::span<const real> kc, real thr) {
+    // A non-finite series comes from a non-finite enthalpy (D19): the residual is non-finite
+    // whatever the factor, so the search is skipped.
+    for (const real c : kc)
+      if (!std::isfinite(c)) return 1.0;
+    if (!std::isfinite(thr)) return 1.0;
     if (detail::series_min_at_least(kc, thr)) return 1.0;
     std::vector<real> ks(kc.begin(), kc.end());
     auto admissible = [&](real s) {

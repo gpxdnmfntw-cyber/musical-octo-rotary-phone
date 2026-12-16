@@ -54,7 +54,11 @@ struct Loop {
       : pipe(eos(), 2, 4, Nt, steady, length, area, mdot, p0, h_inlet()),
         rod(rod_model(), pipe.num_stations(), {.time_degree = Nt, .steady = steady}) {
     rod.set_surface(Side::outer,
-                    std::make_shared<LiquidConvection>(eos(), LiquidConvection::Options{.hydraulic_diameter = D_h}),
+                    std::make_shared<LiquidConvection>(
+                        eos(), LiquidConvection::Options{
+                                   .hydraulic_diameter = D_h,
+                                   .nusselt = {.correlation = TurbulentCorrelation::dittus_boelter,
+                                               .prandtl_exponent = 0.4}}),
                     &pipe);
     rod.set_power({{0, 1.0}}, std::move(P));
     pipe.attach(rod, Side::outer);
@@ -101,6 +105,15 @@ STDG_TEST(steady_single_pipe_heatup) {
   std::vector<real> U;
   lp.guess(U);
   lp.solve(ctx, U, true);
+  // D17 row magnitude T of the wall rows: with the fluid columns of the coupled assembly
+  // (provided by the port, D32 §9) and the own blocks alone
+  {
+    const std::vector<index_t> off{0, lp.sys.offset(lp.ir), lp.sys.size()};
+    const auto sc = lp.rod.compute_scaling(dg::SlabState(U, off), lp.ir);
+    std::printf("  D17 scaling: U = %.4e, T = %.4e (fluid columns: %s), T_own = %.4e, S = %.4e\n", sc.U, sc.T,
+                sc.fluid_columns ? "yes" : "no", sc.T_own, sc.S);
+    STDG_CHECK(sc.fluid_columns && sc.T >= sc.T_own);
+  }
   const auto U_p = lp.sys.slice(std::span<const real>(U), lp.ip);
   const real h_out = lp.pipe.outlet(U_p)[0];
   const real Q = P_lin * length;
