@@ -10,7 +10,7 @@
 //   * specific Helmholtz energy  f(rho, T) (IF97 region 3; any region via Legendre).
 // The relations used here are standard (e.g. Callen, "Thermodynamics and an
 // Introduction to Thermostatistics", 2nd ed., 1985, ch. 5 and 7; IAPWS R7-97(2012),
-// Tables 3, 12, 31, 39 for the property formulas in dimensionless form).
+// property relations of each region for the dimensionless forms).
 
 #include <array>
 

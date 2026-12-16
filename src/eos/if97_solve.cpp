@@ -149,7 +149,7 @@ double equilibrium_quality(double p, double h) {
   return (h - h1) / (h2 - h1);
 }
 
-/// Metastable-vapour domain of the supplementary equation (IF97 Sec. 6.2): p <= 10 MPa,
+/// Metastable-vapour domain of the supplementary equation (release, supplementary equation for the metastable-vapour region): p <= 10 MPa,
 /// between the saturated-vapour line and the 5 % equilibrium-moisture line.
 bool in_metastable_vapour_domain(const Properties& pr) {
   if (!(pr.T >= T_min && pr.T <= T_13 && pr.p > 0.0 && pr.p <= p_meta_max)) return false;

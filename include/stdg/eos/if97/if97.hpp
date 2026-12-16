@@ -63,7 +63,7 @@ enum class Equation : unsigned char {
 ///                metastable: 273.15 <= T <= 623.15 K, p < p_s(T), and either
 ///                x_eq(p,h) <= 0.05 (p >= 611.213 Pa) or (T <= 400 K, p >= -20 MPa).
 ///   region2      stable: IF97 region 2. metastable: metastable-vapour domain below.
-///   region2_meta metastable: p <= 10 MPa, p > p_s(T), x_eq(p,h) >= 0.95 (IF97 Sec. 6.2).
+///   region2_meta metastable: p <= 10 MPa, p > p_s(T), x_eq(p,h) >= 0.95 (its IF97 range).
 ///                Never `stable` (it is not an equation for stable states).
 ///   region3      stable: 623.15 <= T <= 863.15 K, p_B23(T) <= p <= 100 MPa, on the
 ///                stable side of p_s(T) (liquid side if rho > rhoc); metastable: same

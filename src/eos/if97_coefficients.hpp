@@ -130,7 +130,7 @@ inline constexpr std::array<Term, 43> r2_res{{
 }};
 
 // ---------------------------------------------------------------- region 2, metastable vapour
-// Eq. (18)/(19): ideal part as Table 10 except n0_1, n0_2 (release, Sec. 6.2);
+// Eq. (18)/(19): ideal part as Table 10 except n0_1, n0_2 (release, metastable-vapour section);
 // residual part, Table 16.
 inline constexpr double r2m_n01 = -0.96937268393049e1;
 inline constexpr double r2m_n02 = 0.10087275970006e2;

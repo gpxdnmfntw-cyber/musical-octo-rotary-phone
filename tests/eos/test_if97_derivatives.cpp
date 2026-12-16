@@ -112,7 +112,7 @@ STDG_TEST(region3_partials_fd) {
 }
 
 STDG_TEST(dimensional_scaling_matches_release_formulas) {
-  // Release Table 3 (region 1): v = (R T / p) pi gamma_pi, h = R T tau gamma_tau,
+  // Region-1 property relations of the release: v = (R T / p) pi gamma_pi, h = R T tau gamma_tau,
   // cp = -R tau^2 gamma_tautau at the Table 5 point (3 MPa, 300 K).
   const double p = 3e6, T = 300, pi = p / 16.53e6, tau = 1386.0 / T;
   const Partials d = dimensionless(Equation::region1, pi, tau);

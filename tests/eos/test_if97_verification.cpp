@@ -1,12 +1,10 @@
 // Computer-program verification values of IAPWS R7-97(2012), Tables 5, 15, 18, 33,
-// 35, 36, 42 and the B23 check value of Sec. 4. Each value printed in the release
-// has 9 significant digits; the release's own requirement is agreement to that
-// precision, so the tolerance is half a unit in the 9th digit relative to the
-// leading digit: |rel. error| <= 5e-9 * 10 / (leading mantissa) -> we use 5e-9 on
-// values normalised to [0.1, 1) mantissa, i.e. abs tol = 5e-10 * 10^(exponent+1).
-// Every value below was also confirmed against the `iapws` package and, except
-// Table 18 (metastable vapour, not in CoolProp), CoolProp's IF97 backend
-// (tools/if97/README in the PR description gives the procedure).
+// 35, 36, 42 and the B23 check value of the release. The release prints 9 significant
+// digits; the tolerance is half a unit in the 9th significant digit (ulp9 below), i.e.
+// the computed value must round to the printed one.
+// Before use, every value was confirmed against the `iapws` package and, except
+// Table 18 (metastable vapour; not available in CoolProp), CoolProp's IF97 backend
+// (all within the 9-digit rounding; procedure and numbers in PR #25).
 
 #include <cmath>
 
@@ -141,7 +139,7 @@ STDG_TEST(table35_36_region4) {
 }
 
 STDG_TEST(b23_check_value) {
-  // Sec. 4: T = 0.623150000e3 K <-> p = 0.165291643e2 MPa.
+  // B23 check value: T = 0.623150000e3 K <-> p = 0.165291643e2 MPa.
   CHECK9(p_b23(623.15) * 1e-6, 0.165291643e2);
   CHECK9(T_b23(0.165291643e2 * 1e6), 0.623150000e3);
 }
