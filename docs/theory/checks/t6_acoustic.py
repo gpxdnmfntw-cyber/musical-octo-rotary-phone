@@ -1,4 +1,4 @@
-"""T6 checks: linear acoustics on a star network (Prop. 4.3-4.5 of the chapter), space-time Chebyshev DG.
+"""T6 checks: linear acoustics on a star network (Props. 3.5, 4.2, 4.3, 7.1 of the chapter), space-time Chebyshev DG.
 
   p_t + kappa u_s = 0,  u_t + p_s/rho = 0  in every pipe (s=0 at the node),  kappa = rho c^2.
  Direct junction (V=0):  p*_i = p_J,  sum_i A_i u*_i = 0,           p*_i - rho c u*_i = p_i - rho c u_i
