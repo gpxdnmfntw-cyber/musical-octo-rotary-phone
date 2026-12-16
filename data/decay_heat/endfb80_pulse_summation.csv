@@ -1,5 +1,5 @@
 # Fission-pulse decay power f(t) [MeV/s per fission] of the fission products, ENDF/B-VIII.0 summation
-# (tools/decay_heat/generate.py @ 4594205d0828d0ae05df677cf0c514c8283b82fe); exact summation values (not the fit) at t = 0.1 s * 2^k.
+# (tools/decay_heat/generate.py @ 624bfd90088a7d4d2586d50ae5fb9514a7fd3906); exact summation values (not the fit) at t = 0.1 s * 2^k.
 # beta = E_LP + E_HP, gamma = E_EM, total = beta + gamma. Cases: U235 thermal, U238 fast (0.5 MeV),
 # PU239 thermal, PU241 thermal.
 t_s,U235_total_MeV_per_s,U235_beta_MeV_per_s,U235_gamma_MeV_per_s,U238_total_MeV_per_s,U238_beta_MeV_per_s,U238_gamma_MeV_per_s,PU239_total_MeV_per_s,PU239_beta_MeV_per_s,PU239_gamma_MeV_per_s,PU241_total_MeV_per_s,PU241_beta_MeV_per_s,PU241_gamma_MeV_per_s

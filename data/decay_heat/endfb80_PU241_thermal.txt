@@ -1,5 +1,5 @@
 # decay-heat data set; '#' starts a comment; keys are case-sensitive; one record per line
-# format: docs/theory/T4-point-kinetics.md section 3.2 (format_version 1)
+# format: docs/theory/T4-point-kinetics.md section 3.2 (format_version 1, per-nuclide energy_rec_J)
 # Fission-product decay heat after a fission pulse, PU241 thermal fission (ENDF/B-VIII.0 yields at 0.0253 eV), component: total
 #
 # SOURCE
@@ -16,7 +16,7 @@
 #   terms      : ENDF/B-VIII.0 is public evaluated nuclear data produced by CSEWG and distributed free of charge by NNDC/BNL; neither the library files nor the NNDC download pages (checked 2026-12-16) state a licence restriction; NNDC asks users to cite D.A. Brown et al., Nucl. Data Sheets 148 (2018) 1. This file contains only numbers derived by the processing below (fitted coefficients) and public decay constants and energies; it reproduces no ENDF file and no ANSI/ANS-5.1 data.
 #
 # PROCESSING (tools/decay_heat, MIT)
-#   tool commit: 4594205d0828d0ae05df677cf0c514c8283b82fe
+#   tool commit: 624bfd90088a7d4d2586d50ae5fb9514a7fd3906
 #   summation  : Bateman equations dN/dt = A N, N(0) = independent yields, for all radioactive fission
 #                products (1009 nuclides; half-lives < 1e-05 s collapsed into their daughters);
 #                N(t) = exp(A t) N(0) by matrix exponentials and repeated squaring on the grid
@@ -28,18 +28,18 @@
 #   fit error  : max |rel err| 4.90e-05; per decade: 1e-01:1.8e-05 1e+00:4.1e-05 1e+01:4.9e-05 1e+02:4.7e-05 1e+03:3.5e-05 1e+04:1.7e-05 1e+05:4.1e-06 1e+06:1.5e-06 1e+07:4.1e-06 1e+08:2.7e-06
 #   energy     : sum(alpha/lambda) = 13.0239 MeV; summation 0.1..1e+09 s 12.8450 MeV, 0..inf 13.3600 MeV;
 #                MT458 EB+EGD = 12.980 MeV, EB = 6.580, EGD = 6.400
-#   validity   : fit range 0.1 s .. 1e9 s; fission-pulse, no neutron capture in fission products (capture_correction none);
+#   validity   : fit range 0.1 s .. 1e9 s; NOT valid for t < 0.1 s (no data constrain the fit there);
+#                fission pulse, no neutron capture in fission products (capture_correction none);
 #                no uncertainty curve (alpha_sigma absent)
 #   actinide   : U-239 and Np-239 half-lives and mean decay energies (E_LP+E_EM+E_HP) from the same
 #                decay sublibrary; capture_per_fission r_c is reactor-specific and is NOT supplied here (written as 0)
 #
 format_version   1
 title            ENDF/B-VIII.0 summation, PU241 thermal fission pulse, total decay heat (exponential fit)
-source           summation calculation from ENDF/B-VIII.0 decay + fission yield sublibraries (tools/decay_heat @ 4594205d0828)
+source           summation calculation from ENDF/B-VIII.0 decay + fission yield sublibraries (tools/decay_heat @ 624bfd90088a)
 placeholder      no
-energy_rec_J     3.235996337e-11
 energy_convention total
-nuclide          PU241
+nuclide          PU241 energy_rec_J 3.235996337e-11
 group            PU241 2.056543588e-15 6.309573445e+00
 group            PU241 1.917711896e-16 3.981071706e+00
 group            PU241 2.196276928e-14 2.511886432e+00
@@ -98,3 +98,4 @@ group            PU241 3.114040090e-24 7.302030888e-10
 group            PU241 6.192899133e-26 1.000000000e-10
 actinide         capture_per_fission 0  U239 7.374856377e-14 4.926419194e-04  NP239 6.487690640e-14 3.405151448e-06
 capture_correction  none
+checksum         sha256 e045dd0c11c4e83f53b529f5c0a0cd20ee68fff4905683dbaa278db3beb97081

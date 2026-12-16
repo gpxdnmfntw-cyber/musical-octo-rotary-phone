@@ -1,6 +1,6 @@
 Validation of the ENDF/B-VIII.0 summation data set (exponential fits) against fission decay-heat measurements
-measurements: IAEA CoNDERC fission archive (https://www-nds.iaea.org/conderc/fission; acknowledgement: IAEA Nuclear Data Section),
-read from its conversion https://github.com/nuclidahq/nis @ 96f0e99cca2e74f9e9877db3d3cee3e327ae8a60 (benchmarks/fission_decay_heat); five official CSV files checked identical;
+measurements: IAEA Nuclear Data Section, CoNDERC fission decay heat (https://www-nds.iaea.org/conderc/fission),
+files https://www-nds.iaea.org/data/fission/expDataSystem/<case>/<file>.csv retrieved 2026-12-16, SHA-256 verified (tools/decay_heat/validate.py);
 measured values are not reproduced here. C/E = calculated / measured; z = (C - E) / sigma_E.
 
 case                                   qty     n       t range [s] mean C/E    min    max  rms z
@@ -60,16 +60,17 @@ PU241_thermal / Dickens_pulse          gamma  31      2.7- 1.2e+04    1.006  0.9
 PU241_thermal / Dickens_pulse          total  31      2.7- 1.2e+04    0.987  0.961  1.020   0.62
 
 references:
-  Akiyama: M. Akiyama et al., J. Nucl. Sci. Technol. 24 (1982) 709-722 (gamma) and 803-816 (beta)
-  Dickens: J.K. Dickens et al., Fission product energy release for times following thermal-neutron fission of U235 between 2 and 14000 seconds, ORNL/NUREG-14 (1979); J.K. Dickens, ORNL/TM-10094 (1986)
-  Jurney: E. Jurney, P. Bendt, T. England, Fission product gamma spectra, LA-7620-MS (1979)
-  Lott: M. Lott, G. Lhiaubet, F. Defreche, Journal of Nuclear Energy 27 (1973) 597-605
-  Lowell: W.A. Schier, G.P. Couchell, DOE/ER/40723-4, University of Massachusetts Lowell (1997)
-  MacMahon: T.D. MacMahon, R. Wellum, H.W. Wilson, Journal of Nuclear Energy 24 (1970) 493-501
-  McNair: A. McNair et al., Journal of Nuclear Energy 23 (1969) 73-86 (U235) and 697-703 (Pu239)
-  Scobie: J. Scobie, R.D. Scott, H.W. Wilson, Journal of Nuclear Energy 25 (1971) 1-10
+  Akiyama: M. Akiyama et al., J. At. Energy Soc. Japan 24 (1982) 709 (gamma) and 803 (beta) (files akiyama_nst_24_8_709_1982.pdf, akiyama_nst_24_10_803_1982.pdf on the CoNDERC page)
+  Dickens: J.K. Dickens et al., ORNL/NUREG-14 (1979) (U-235); J.K. Dickens, ORNL/TM-10094 (1986)
+  Jurney: E.T. Jurney, P.J. Bendt, T.R. England, LA-7620-MS (1979)
+  Lott: M. Lott, G. Lhiaubet, F. Defreche, J. Nucl. Energy 27 (1973) 597
+  Lowell: W.A. Schier, G.P. Couchell, University of Massachusetts Lowell, DOE/ER/40723-4 (1997)
+  MacMahon: T.D. MacMahon, R. Wellum, H.W. Wilson, J. Nucl. Energy 24 (1970) 493
+  McNair: A. McNair et al., J. Nucl. Energy 23 (1969) 73 and 697
+  Scobie: J. Scobie, R.D. Scott, H.W. Wilson, J. Nucl. Energy 25 (1971) 1
   Tobias: A. Tobias, Derivation of decay heat benchmarks for U235 and Pu239 by a least squares fit to measured data, CEGB (1989)
-  Yarnell: J.L. Yarnell, P.J. Bendt, LA-NUREG-6713 (1977) and LA-7452-MS (1978)
+  Yarnell: J.L. Yarnell, P.J. Bendt, LA-NUREG-6713 (1977), LA-7452-MS (1978)
+skipped: Baumung, Fisher (quantity in the file could not be identified unambiguously)
 
 sanity check (U-235 thermal): ratio fit / Way-Wigner-type power law c t^-1.2 MeV/s per fission, t = 10 s .. 100 d
   beta : ratio 0.63 .. 1.44  PASS (factor 2)
