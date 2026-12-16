@@ -46,3 +46,11 @@ precedence over agent decisions. See `PLAN.md` for design decisions.
 - Tests use `tests/test_util.hpp` and are registered with `stdg_add_test`.
 - Every numerical method needs a verification test (exactness or measured convergence order).
 - Never fabricate citations; cite primary literature in comments where a formula comes from.
+
+## Chebyshev throughout (PLAN.md D15)
+
+All polynomial data is Chebyshev and goes through `stdg::cheb`. Nonlinear functions are
+evaluated only at (padded) CGL nodes and projected back (DCT-I, then `l2_project`). Do not
+write local basis conversions or Vandermonde/quadrature code outside `stdg::cheb`; add the
+operator there instead. `tools/ci/check_chebyshev_only.py` runs in CI; an allowlist entry
+needs a written justification and lead approval in the PR.

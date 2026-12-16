@@ -15,7 +15,7 @@ using namespace stdg::cheb::testing;
 STDG_TEST(full_product_is_pointwise_product) {
   std::mt19937_64 rng(11);
   double worst = 0;
-  for_each_degree<1, 12>([&]<std::size_t N>() {
+  for_each_test_degree([&]<std::size_t N>() {
     for (int rep = 0; rep < 20; ++rep) {
       const auto a = random_coeffs<N + 1>(rng);
       const auto b = random_coeffs<N + 1>(rng);
@@ -41,7 +41,7 @@ STDG_TEST(full_product_equals_padded_collocation) {
   // degree 2N, multiply nodally, transform. Exact for the degree-2N product.
   std::mt19937_64 rng(12);
   double worst = 0;
-  for_each_degree<1, 12>([&]<std::size_t N>() {
+  for_each_test_degree([&]<std::size_t N>() {
     constexpr std::size_t P = 2 * N;
     const auto& x = cgl_nodes<P>();
     for (int rep = 0; rep < 10; ++rep) {
@@ -67,7 +67,7 @@ STDG_TEST(full_product_equals_padded_collocation) {
 
 STDG_TEST(truncated_product_is_truncation_of_full_product) {
   std::mt19937_64 rng(13);
-  for_each_degree<1, 12>([&]<std::size_t N>() {
+  for_each_test_degree([&]<std::size_t N>() {
     for (int rep = 0; rep < 10; ++rep) {
       const auto a = random_coeffs<N + 1>(rng);
       const auto b = random_coeffs<N + 1>(rng);
@@ -83,7 +83,7 @@ STDG_TEST(truncated_product_is_truncation_of_full_product) {
 
 STDG_TEST(product_of_chebyshev_polynomials_is_exact) {
   // T_m T_n = (T_{m+n} + T_{|m-n|}) / 2 exactly (no rounding: products of 1 and halves).
-  for_each_degree<1, 12>([]<std::size_t N>() {
+  for_each_test_degree([]<std::size_t N>() {
     for (std::size_t m = 0; m <= N; ++m)
       for (std::size_t n = 0; n <= N; ++n) {
         coeffs<N> a{}, b{};
@@ -100,7 +100,7 @@ STDG_TEST(product_of_chebyshev_polynomials_is_exact) {
 
 STDG_TEST(mul_xi_is_multiplication_by_xi) {
   std::mt19937_64 rng(14);
-  for_each_degree<1, 12>([&]<std::size_t N>() {
+  for_each_test_degree([&]<std::size_t N>() {
     for (int rep = 0; rep < 10; ++rep) {
       const auto c = random_coeffs<N + 1>(rng);
       const auto r = mul_xi(c);
