@@ -10,11 +10,13 @@
 //
 // Coastdown: the shaft ODE alone with the flow following the speed homologously (v = a,
 // theta = pi/4), no motor and no friction torque: I omega' = -tau_R (omega/omega_R)^2
-// (2 W_B(pi/4) = 1 exactly for the bundled data, a CGL sample angle of the fit). Solution
+// (2 W_B(pi/4) = 1 up to round-off: pi/4 is a sample angle of the fit, as M is a multiple
+// of 4, and the synthetic table holds beta = 1 there). Solution
 // omega(t) = omega_0 / (1 + k omega_0 t), k = tau_R/(I omega_R^2) (separation of variables).
 // The friction in the loop pipe uses the throughflow (mean face mass flux), see Loop::eval.
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -34,7 +36,9 @@ using namespace stdg::pump;
 namespace tc = stdg::pump::test_cases;
 namespace sv = stdg::solver;
 constexpr real eps = std::numeric_limits<real>::epsilon();
-constexpr real unit_roundoff = eps / 2;
+// Unit round-off u of D17 (gamma_n and u^(1/3)): DBL_EPSILON, the convention of SUNDIALS
+// (SUN_UNIT_ROUNDOFF) and of the kinetics slab (#115), so that all modules use the same u.
+constexpr real unit_roundoff = DBL_EPSILON;
 
 namespace {
 

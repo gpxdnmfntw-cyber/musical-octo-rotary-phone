@@ -5,9 +5,11 @@
 #include <limits>
 #include <numbers>
 #include <random>
+#include <utility>
 
 #include "pump_cases.hpp"
 #include "stdg/pump/homologous.hpp"
+#include "stdg/pump/input_report.hpp"
 #include "stdg/pump/pump.hpp"
 #include "test_util.hpp"
 
@@ -17,18 +19,48 @@ namespace tc = stdg::pump::test_cases;
 constexpr real eps = std::numeric_limits<real>::epsilon();
 constexpr real pi = std::numbers::pi;
 
-STDG_TEST(table_reads_and_octant_boundaries_agree) {
-  const auto d = read_homologous_tables(tc::data_file());
+STDG_TEST(synthetic_table_octant_boundaries_agree) {
+  const auto d = tc::synthetic_tables();
   STDG_CHECK(d.head.points().size() == 88);
   STDG_CHECK(d.torque.points().size() == 88);
   // Shared boundary points (12 per quantity: 8 octant boundaries plus the 4 axis points)
-  // carry identical values in the source.
+  // are generated from the same (a, v), so they carry identical values.
   STDG_CHECK(d.head.boundary_mismatch() == 0.0);
   STDG_CHECK(d.torque.boundary_mismatch() == 0.0);
   STDG_CHECK(!d.head.provenance.empty());
   // Rated point: h = beta = 1 at a = v = 1, W = 1/2.
   STDG_CHECK(d.head.w(std::sqrt(0.5), std::sqrt(0.5)) == 0.5);
   STDG_CHECK(d.torque.w(std::sqrt(0.5), std::sqrt(0.5)) == 0.5);
+  // The closed-form characteristic itself has W(pi/4) = 1/2 up to the round-off of e_0.
+  STDG_CHECK(std::abs(tc::synthetic_head().w_theta(pi / 4) - 0.5) <= 16 * eps);
+  STDG_CHECK(std::abs(tc::synthetic_torque().w_theta(pi / 4) - 0.5) <= 16 * eps);
+}
+
+STDG_TEST(input_contracts) {
+  const auto d = tc::synthetic_tables();
+  // M must be a positive multiple of 4 (ADR 0031 section 2).
+  for (std::size_t M : {0ul, 2ul, 6ul, 30ul, 129ul}) {
+    bool threw = false;
+    try {
+      (void)fit_table(d.head, M);
+    } catch (const contract_violation&) {
+      threw = true;
+    }
+    STDG_CHECK(threw);
+  }
+  // Non-finite or zero (c, s) is rejected before any table lookup (it used to read past the
+  // end of the abscissae through std::upper_bound).
+  const real nan = std::numeric_limits<real>::quiet_NaN();
+  const real inf = std::numeric_limits<real>::infinity();
+  for (auto [c, s] : {std::pair{nan, 0.5}, std::pair{0.5, nan}, std::pair{inf, 0.0}, std::pair{0.0, 0.0}}) {
+    bool threw = false;
+    try {
+      (void)d.head.w(c, s);
+    } catch (const contract_violation&) {
+      threw = true;
+    }
+    STDG_CHECK(threw);
+  }
 }
 
 STDG_TEST(fit_is_exact_for_trigonometric_polynomials) {
@@ -78,23 +110,55 @@ STDG_TEST(fit_is_exact_for_trigonometric_polynomials) {
   STDG_CHECK(derr <= 1e4 * eps);
 }
 
-STDG_TEST(fit_accuracy_against_the_table) {
-  const auto d = read_homologous_tables(tc::data_file());
-  std::printf("  M     head max/rms        torque max/rms\n");
-  real eh16 = 0, eb16 = 0, eh256 = 0, eb256 = 0;
-  for (std::size_t M : {16ul, 32ul, 64ul, 128ul, 256ul}) {
+STDG_TEST(fit_accuracy_against_the_synthetic_table) {
+  const auto d = tc::synthetic_tables();
+  std::printf("  M     head max/rms        torque max/rms      rated residual head/torque\n");
+  real eh64 = 0, eb64 = 0, eh1024 = 0, eb1024 = 0;
+  const real r = std::sqrt(0.5);
+  for (std::size_t M : {16ul, 32ul, 64ul, 128ul, 256ul, 512ul, 1024ul}) {
     const auto fh = fit_table(d.head, M), fb = fit_table(d.torque, M);
-    std::printf("  %-4zu  %.3e %.3e   %.3e %.3e\n", M, fh.max_error, fh.rms_error, fb.max_error,
-                fb.rms_error);
-    if (M == 16) { eh16 = fh.max_error; eb16 = fb.max_error; }
-    if (M == 256) { eh256 = fh.max_error; eb256 = fb.max_error; }
+    const real rh = fh.curve.w(r, r) - 0.5, rb = fb.curve.w(r, r) - 0.5;
+    std::printf("  %-4zu  %.3e %.3e   %.3e %.3e   %.1e %.1e\n", M, fh.max_error, fh.rms_error,
+                fb.max_error, fb.rms_error, rh, rb);
+    // pi/4 is a sample angle (4 | M) and the table holds W = 1/2 there: the fit passes
+    // through the rated point up to the round-off of the DCT-I of length M+1 (M eps).
+    STDG_CHECK(std::abs(rh) <= static_cast<real>(M) * eps);
+    STDG_CHECK(std::abs(rb) <= static_cast<real>(M) * eps);
+    if (M == 64) { eh64 = fh.max_error; eb64 = fb.max_error; }
+    if (M == 1024) { eh1024 = fh.max_error; eb1024 = fb.max_error; }
   }
   // The table interpolant is continuous with a derivative jump at every table point, so the
-  // trigonometric interpolant converges at first order there (algebraic, T6 §11 item 10).
-  const real oh = std::log(eh16 / eh256) / std::log(16.0), ob = std::log(eb16 / eb256) / std::log(16.0);
-  std::printf("  observed order M=16..256: head %.2f, torque %.2f\n", oh, ob);
+  // trigonometric interpolant converges algebraically there (T6 §11 item 10); with a kink at
+  // every table point the observed rate is about one. The kinks of a smooth characteristic
+  // sampled at step 0.1 are small (derivative jumps O(0.1 |W''|)), and below M = 64 the
+  // sample spacing pi/M does not resolve the table spacing (88 points, about 0.07 rad), so the
+  // error is pre-asymptotic there and not monotone; the order is measured from M = 64 on.
+  const real oh = std::log(eh64 / eh1024) / std::log(16.0), ob = std::log(eb64 / eb1024) / std::log(16.0);
+  std::printf("  observed order M=64..1024: head %.2f, torque %.2f\n", oh, ob);
   STDG_CHECK(oh >= 1.0);
   STDG_CHECK(ob >= 1.0);
+}
+
+STDG_TEST(input_report_at_M_and_2M) {
+  const auto d = tc::synthetic_tables();
+  // Operating point of the DCD (91.7 % flow at rated speed), as an example.
+  const InputReport rep = input_report(d, 128, tc::rated(), 1.0, 0.917);
+  std::printf("%s", rep.format().c_str());
+  STDG_CHECK(rep.fits[0].M == 128 && rep.fits[1].M == 256);
+  for (const auto& f : rep.fits) {
+    STDG_CHECK(std::abs(f.head_rated_residual) <= static_cast<real>(f.M) * eps);
+    STDG_CHECK(std::abs(f.torque_rated_residual) <= static_cast<real>(f.M) * eps);
+  }
+  // The fits approximate the closed-form characteristic within the table interpolation
+  // error (linear interpolation at step 0.1, |W''| = O(10): 0.1^2/8 * 10 ~ 1e-2) plus the
+  // fit error at the table points.
+  const real th = std::atan2(0.917, 1.0), r2 = 1 + 0.917 * 0.917;
+  const real h_exact = r2 * tc::synthetic_head().w_theta(th);
+  std::printf("  closed form: h(1, 0.917) = %.6f\n", h_exact);
+  STDG_CHECK(std::abs(rep.fits[1].head_ratio - h_exact) <= 2e-2 + 2 * rep.fits[1].head_max_error);
+  // The head falls with flow at the operating point (ADR 0023 section 3).
+  STDG_CHECK(rep.fits[0].head_slope < 0 && rep.fits[1].head_slope < 0);
+  STDG_CHECK(rep.admissibility.admissible());
 }
 
 STDG_TEST(suter_form_is_periodic_and_continuous) {
@@ -123,7 +187,7 @@ STDG_TEST(suter_form_is_periodic_and_continuous) {
     const real th = 2 * pi * k / 64.0, r = 1e-7;
     mx = std::max(mx, std::abs(m.head(r * std::cos(th), r * std::sin(th))) / (m.rated.head * r * r));
   }
-  STDG_CHECK(mx <= 4.0);  // max |W_H| of the data is 3.29/2 + fit error
+  STDG_CHECK(mx <= 4.0);  // bound on max |W_H| of the synthetic data plus the fit error
   STDG_CHECK(m.head(0.0, 0.0) == 0.0);
   // Rated point.
   std::printf("  h(1,1) = %.6f, beta(1,1) = %.6f\n", m.head(1.0, 1.0) / m.rated.head,
@@ -136,8 +200,9 @@ STDG_TEST(second_law_admissibility_of_the_data) {
   std::printf("  eta_R = %.3f: min (W_B cos - eta W_H sin) = %.4f at theta = %.3f\n",
               m.rated.efficiency(), a.min_value, a.theta_min);
   STDG_CHECK(a.admissible());
-  // eta_R = 1 (no rated losses) violates it near the rated point: dissipation must be > 0.
-  m.rated.torque = m.rated.density * m.gravity * m.rated.head * m.rated.flow / m.rated.speed;
+  // eta_R > 1 violates it at the rated point itself: there W_H = W_B = 1/2, so
+  // W_B cos - eta_R W_H sin = (1 - eta_R)/(2 sqrt 2) < 0.
+  m.rated.torque = m.rated.density * m.gravity * m.rated.head * m.rated.flow / (1.02 * m.rated.speed);
   const auto b = m.admissibility();
   std::printf("  eta_R = %.3f: min = %.4f at theta = %.3f\n", m.rated.efficiency(), b.min_value,
               b.theta_min);

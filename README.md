@@ -15,7 +15,7 @@ Per layer (layer definitions and gates: PLAN.md §3). "Merged" means merged into
 | L2 Water/steam EOS | Partly merged | Merged: reference IAPWS-IF97 (`stdg::eos::if97`), runtime candidate (A) surrogate `s(rho,e)` (`stdg::eos::surrogate_a`) with its Euler adapter, and the neutral EOS benchmark harness (`benchmarks/eos/`, protocol in `docs/eos/benchmark-protocol.md`). Candidate (B) `f(rho,T)` is not yet merged and no candidate has been chosen |
 | L2b Kinetics and decay heat | Partly merged | Merged: decay-heat data from ENDF/B-VIII.0 summation (`data/decay_heat/`, `tools/decay_heat/`). In progress: point kinetics, decay heat and poisoning in space-time DG |
 | L3–L6 | Not started | No code |
-| L7 Components | Started early | Merged: the reactor coolant pump (`stdg::pump`): homologous head and torque curves as Chebyshev series in Suter form, shaft dynamics in the time-DG slab, the pump volume node of T6 §8.3 for single-phase stiffened-gas fluid; bundled generic PWR pump data (`data/pump/`, not APR1400 data). Not yet coupled to the DG pipes (needs the port-flux face of L1-B). Pressurizer, steam generators, safety injection tanks, valves, trips: not started |
+| L7 Components | Started early | Merged: the reactor coolant pump (`stdg::pump`): homologous head and torque curves as Chebyshev series in Suter form, shaft dynamics in the time-DG slab, the pump volume node of T6 §8.4 for single-phase stiffened-gas fluid; the generic PWR pump set (INAC 2015, not APR1400 data) is read from a user-supplied file (D30, D31; instructions in `data/pump/`). Not yet coupled to the DG pipes (needs the port-flux face of L1-B). Pressurizer, steam generators, safety injection tanks, valves, trips: not started |
 | L8 and later | Not started | No code |
 
 Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and critical flow) and T7 (analytic Jacobians and Chebyshev-structured preconditioners) are under review in open pull requests. Decision D17 (solver scaling) is adopted (PLAN.md §1, ADR 0017); its implementation is in progress.
@@ -33,7 +33,7 @@ Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and c
 | `include/stdg/euler/` | Quasi-1D single-phase Euler kernels: state, EOS concept, fluctuations, element residual, dual numbers |
 | `include/stdg/net/` | Pipe network input format, topology, components, boundary conditions, time series |
 | `include/stdg/precond/` | Network preconditioner: block-line LU with low-rank couplings, junction Schur complement, reuse |
-| `include/stdg/pump/` | Pump component: homologous Chebyshev curves (`homologous.hpp`), pump model and shaft time-DG rows (`pump.hpp`), pump volume node `PumpNode<Nt>` (`node.hpp`), scalar helpers for exact Jacobians and complex step (`scalar.hpp`) |
+| `include/stdg/pump/` | Pump component: homologous Chebyshev curves (`homologous.hpp`), pump model and shaft time-DG rows (`pump.hpp`), pump volume node `PumpNode<Nt>` (`node.hpp`), input report (`input_report.hpp`), scalar helpers for exact Jacobians and complex step (`scalar.hpp`) |
 | `include/stdg/eos/if97/` | Reference IAPWS-IF97 and thermodynamic potentials (under `include/stdg/eos/`) |
 | `include/stdg/eos/surrogate_a/` | Candidate (A) Chebyshev EOS surrogate `s(rho,e)`, tables, jets, Euler adapter |
 | `include/stdg/verify/` | Exact and manufactured reference solutions and gate helpers for L1 |
@@ -42,17 +42,18 @@ Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and c
 | `src/geom/` | Centerline curves and mesh |
 | `src/net/` | Network parsing, build, layout, time series |
 | `src/precond/` | Network preconditioner kernels |
-| `src/pump/` | Homologous tables, reader and Chebyshev fit; port data from a built network |
+| `src/pump/` | Homologous tables, reader and Chebyshev fit; input report; port data from a built network |
 | `src/solver/` | KINSOL wrapper, block-Jacobi, dense LU, solver context |
 | `tests/` | Test harness (`tests/test_util.hpp`) and per-module tests: `cheb`, `core`, `dg`, `eos`, `euler`, `geom`, `net`, `precond`, `pump`, `solver`, `verify` |
 | `benchmarks/eos/` | EOS benchmark harness (`bench_eos`) and report script |
 | `cmake/Sundials.cmake` | Fetches and builds the pinned SUNDIALS; defines `stdg::sundials` |
 | `tools/ci/` | CI checks: `check_chebyshev_only.py` (D15) and `check_readme_sync.py` (README entries) |
 | `tools/decay_heat/` | Generator for the decay-heat data files (see its README) |
+| `tools/pump/` | Normalization, SHA-256 check and low-order fit of a user-supplied homologous pump table |
 | `tools/if97/` | IF97 coefficient check, cross-check against independent implementations, reference evaluator |
 | `tools/verification/` | Symbolic manufactured-solution generator and checker, with pinned `requirements.txt` |
 | `data/decay_heat/` | Public decay-heat data (ENDF/B-VIII.0 summation), fit and validation reports; provenance in its README |
-| `data/pump/` | Public four-quadrant homologous pump tables (generic PWR coolant pump); provenance in its README |
+| `data/pump/` | No data file: citation, transcription instructions, file format and SHA-256 of the user-supplied homologous pump tables (D30, D31) |
 | `prototypes/python/` | P0 Python reference prototype of the space-time DG and its recorded results |
 | `docs/` | Documentation; see the index below |
 | `docs/decisions/` | Architecture decision records |
@@ -119,7 +120,7 @@ Some scripts import further packages (for example `iapws` in the T3 checks); ins
 - [docs/pump.md](docs/pump.md): pump component (WP-PUMP): homologous curves, shaft, pump volume node, adapter requirements.
 - [docs/verification/L1.md](docs/verification/L1.md): L1 verification cases, norms and orders.
 - [docs/eos/benchmark-protocol.md](docs/eos/benchmark-protocol.md): EOS benchmark protocol.
-- [data/pump/README.md](data/pump/README.md): homologous pump data and its provenance.
+- [data/pump/README.md](data/pump/README.md): homologous pump data: source, transcription, format, SHA-256.
 - [data/decay_heat/README.md](data/decay_heat/README.md) and [tools/decay_heat/README.md](tools/decay_heat/README.md): decay-heat data and its generator.
 - [prototypes/python/RESULTS.md](prototypes/python/RESULTS.md): Python prototype results.
 

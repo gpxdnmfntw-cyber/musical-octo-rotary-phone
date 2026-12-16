@@ -1,6 +1,6 @@
 #pragma once
 // Pump model: rated data, homologous head and torque, friction torque, shaft dynamics in
-// the time-DG slab, two-phase degradation interface (WP-PUMP, issue #82; T6 §8.3).
+// the time-DG slab, two-phase degradation interface (WP-PUMP, issue #82; T6 §8.4).
 //
 // Head and hydraulic torque (T6 Definition 8.1):
 //     H = H_R r^2 W_H(c, s),   tau_hyd = tau_R (rho/rho_R) r^2 W_B(c, s),
@@ -10,10 +10,12 @@
 // and gradient zero at a = v = 0, which is used exactly there (no regularisation).
 //
 // Friction torque (bearings, seals, windage), a data input: tau_fr = f1 a + f2 a|a|
-// (C^1 in a; opposes the rotation in both directions). The sign convention of every torque:
-// positive tau_hyd and tau_fr decelerate a positive speed.
+// (C^1 in a; opposes the rotation in both directions), with f1 = f2 = 0 by default and no
+// other library default (ADR 0031 section 7). It acts on the shaft only and is not a heat
+// source of the fluid: the fluid energy receives tau_hyd omega (node.hpp). The sign
+// convention of every torque: positive tau_hyd and tau_fr decelerate a positive speed.
 //
-// Shaft (T6 §8.3): I d omega/dt = tau_motor - tau_hyd - tau_fr. In the slab t in
+// Shaft (T6 §8.4): I d omega/dt = tau_motor - tau_hyd - tau_fr. In the slab t in
 // [t_a, t_b], tau = (2t - t_a - t_b)/dt, the speed is a Chebyshev series of degree Nt and
 // satisfies the upwind time-DG form of cheb/lifting.hpp,
 //     L_tau omega^ - l^- omega_prev - (dt/2) Pi_Nt [ g ] = 0,   g = (tau_m - tau_hyd - tau_fr)/I,
@@ -24,7 +26,7 @@
 // Second-law admissibility (T6 Proposition 8.2(b)): the power dissipated in the pump,
 // tau_hyd omega - rho g H Q, is non-negative in all four quadrants iff
 //     W_B(theta) cos theta - eta_R W_H(theta) sin theta >= 0,  eta_R = rho_R g H_R Q_R/(tau_R omega_R).
-// admissibility() reports the minimum over theta; it does not reject (D16, T6 §8.3: a check
+// admissibility() reports the minimum over theta; it does not reject (D16, T6 §8.4: a check
 // to run on input data).
 
 #include <array>
@@ -62,13 +64,14 @@ struct RatedData {
   }
 };
 
-/// Friction torque tau_fr = f1 a + f2 a|a| [N m], a = omega/omega_R.
+/// Friction torque tau_fr = f1 a + f2 a|a| [N m], a = omega/omega_R. Both default to zero;
+/// not deposited in the fluid (ADR 0031 section 7).
 struct FrictionTorque {
   real linear = 0;     ///< f1
   real quadratic = 0;  ///< f2
 };
 
-/// Two-phase degradation (interface only; T6 §8.3: degradation multipliers are data and
+/// Two-phase degradation (interface only; T6 §8.4: degradation multipliers are data and
 /// belong to L7). The form common to system codes (e.g. MELCOR's homologous pump model,
 /// SAND2019-13343PE, read 2026-12-16): W = W_1 - M(alpha) (W_1 - W_2), with W_1 the
 /// single-phase curve, W_2 the fully degraded curve and M a multiplier in the void fraction.

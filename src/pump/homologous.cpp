@@ -139,6 +139,10 @@ real HomologousTable::boundary_mismatch() const {
 }
 
 real HomologousTable::w(real c, real s) const {
+  // A non-finite (c, s) would select no octant consistently and interp() would read past
+  // the end of the abscissae (std::upper_bound returns end() for NaN).
+  expects(std::isfinite(c) && std::isfinite(s) && (c != 0 || s != 0),
+          "HomologousTable::w: (c, s) must be finite and not both zero");
   Mode m;
   Form f;
   real x;
@@ -202,7 +206,9 @@ HomologousData read_homologous_tables(const std::string& path) {
 }
 
 HomologousCurve HomologousCurve::fit(const std::function<real(real, real)>& w, std::size_t M) {
-  expects(M >= 2, "HomologousCurve::fit: need M >= 2");
+  // D31 section 2: M a multiple of 4, so that theta = pi/4 (the rated point a = v = 1) is one
+  // of the sample angles pi j/M and the fitted curve passes through the rated value.
+  expects(M >= 4 && M % 4 == 0, "HomologousCurve::fit: M must be a positive multiple of 4");
   std::vector<real> c(M + 1), even(M + 1), odd_s(M + 1);
   cheb::cgl_nodes(M, c);
   for (std::size_t j = 0; j <= M; ++j) {

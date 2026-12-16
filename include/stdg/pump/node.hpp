@@ -1,6 +1,6 @@
 #pragma once
 // The pump as a volume node of the pipe network (WP-PUMP, issue #82; T6 Def 3.1, Def 4.1,
-// §8.3, PR #59), single phase, written against the merged stdg::net node interface
+// §8.4), single phase, written against the merged stdg::net node interface
 // (net::NodeCondition) and the stdg::precond node unknowns (one dense group of node
 // unknowns per node, attached to the end elements of its pipes).
 //
@@ -35,7 +35,7 @@
 // rho^ = rho(p*, s_i). K = k_out (u* > 0) or k_in (u* <= 0) of the connection. Pump flow
 // Q = mdot_d/rho_J (volumetric, node density), a = omega/omega_R, v = Q/Q_R, head and
 // torque from PumpModel. The pump work tau_hyd omega is the energy source of the node;
-// its part beyond rho_J g H Q heats the node inventory (T6 §8.3: a volume is required).
+// its part beyond rho_J g H Q heats the node inventory (T6 §8.4: a volume is required).
 //
 // Fluxes (T6 Def 4.1(i), Prop 4.2). The flux of port i into its pipe, in the pipe's own
 // coordinate, is f(q*) = (A rho^ u*_s, A(rho^ u*_s^2 + p*), A rho^ u*_s H*), u*_s = -sigma u*,

@@ -1,5 +1,5 @@
 #pragma once
-// Four-quadrant homologous pump curves (WP-PUMP, issue #82; theory: T6 §8.3, PR #59).
+// Four-quadrant homologous pump curves (WP-PUMP, issue #82; theory: T6 §8.4).
 //
 // Variables: speed ratio a = omega/omega_R, flow ratio v = Q/Q_R, r^2 = a^2 + v^2 and the
 // point (c, s) = (a, v)/r = (cos theta, sin theta) on the unit circle, theta = atan2(v, a)
@@ -86,7 +86,8 @@ struct HomologousTable {
   /// boundaries); reported, not rejected (D16).
   [[nodiscard]] real boundary_mismatch() const;
   /// W at the point (c, s) of the unit circle, by linear interpolation in the abscissa of the
-  /// octant that contains it (|s| <= |c|: A octant, else V octant).
+  /// octant that contains it (|s| <= |c|: A octant, else V octant). Requires finite (c, s),
+  /// not both zero (contract_violation otherwise).
   [[nodiscard]] real w(real c, real s) const;
 };
 
@@ -108,7 +109,10 @@ class HomologousCurve {
 public:
   HomologousCurve() = default;
 
-  /// Interpolant of w(c, s) from samples at c_j = cos(pi j/M), s = +-sin(pi j/M), M >= 2.
+  /// Interpolant of w(c, s) from samples at c_j = cos(pi j/M), s = +-sin(pi j/M). M is an
+  /// input without a library default and must be a positive multiple of 4 (D31 section 2,
+  /// ADR 0031): then theta = pi/4 is a sample angle and the curve takes the rated value
+  /// there exactly up to round-off.
   [[nodiscard]] static HomologousCurve fit(const std::function<real(real c, real s)>& w,
                                            std::size_t M);
   /// From the cosine coefficients e_0..e_M and the sine coefficients o_1..o_{M-1}
