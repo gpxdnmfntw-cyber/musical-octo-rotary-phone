@@ -41,6 +41,11 @@ foreach(_d IN LISTS _stdg_src_dirs)
   endif()
 endforeach()
 
+# Benchmark harnesses (WP L2-BM). Each benchmarks/<name>/CMakeLists.txt guards its own build.
+if(EXISTS ${PROJECT_SOURCE_DIR}/benchmarks/eos/CMakeLists.txt)
+  add_subdirectory(${PROJECT_SOURCE_DIR}/benchmarks/eos)
+endif()
+
 if(STDG_BUILD_TESTS)
   enable_testing()
   # stdg_add_test(<name> SOURCES <files...> [LIBS <targets...>] [LABELS <labels...>])
