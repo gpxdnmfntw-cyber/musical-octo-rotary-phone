@@ -1,1 +1,0 @@
-/usr/bin/c++ -O3 -DNDEBUG CMakeFiles/test_surrogate_a.dir/test_surrogate_a.cpp.o -o test_surrogate_a  ../../src/eos/libstdg_if97.a 

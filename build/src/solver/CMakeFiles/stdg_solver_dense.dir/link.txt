@@ -1,2 +1,0 @@
-/usr/bin/ar qc libstdg_solver_dense.a CMakeFiles/stdg_solver_dense.dir/dense_lu.cpp.o CMakeFiles/stdg_solver_dense.dir/block_jacobi.cpp.o
-/usr/bin/ranlib libstdg_solver_dense.a

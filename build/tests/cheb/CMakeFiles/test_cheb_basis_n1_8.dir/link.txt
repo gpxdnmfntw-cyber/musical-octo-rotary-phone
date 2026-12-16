@@ -1,1 +1,0 @@
-/usr/bin/c++ -O3 -DNDEBUG CMakeFiles/test_cheb_basis_n1_8.dir/test_cheb_basis.cpp.o -o test_cheb_basis_n1_8 

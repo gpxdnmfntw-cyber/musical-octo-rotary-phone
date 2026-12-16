@@ -1,1 +1,0 @@
-/usr/bin/c++ -O3 -DNDEBUG CMakeFiles/test_precond_line.dir/test_precond_line.cpp.o -o test_precond_line  ../../src/precond/libstdg_precond.a ../../src/solver/libstdg_solver_dense.a 

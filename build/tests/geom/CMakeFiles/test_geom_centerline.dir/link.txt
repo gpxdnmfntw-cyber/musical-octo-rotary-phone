@@ -1,1 +1,0 @@
-/usr/bin/c++ -O3 -DNDEBUG CMakeFiles/test_geom_centerline.dir/test_geom_centerline.cpp.o -o test_geom_centerline  ../../src/geom/libstdg_geom.a 

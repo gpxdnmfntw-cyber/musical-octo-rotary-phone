@@ -1,1 +1,0 @@
-/usr/bin/c++ -O3 -DNDEBUG CMakeFiles/mms_dump.dir/mms_dump.cpp.o -o mms_dump 

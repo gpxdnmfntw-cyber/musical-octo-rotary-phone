@@ -1,1 +1,0 @@
-/usr/bin/c++ -O3 -DNDEBUG CMakeFiles/test_dg_jacobian.dir/test_dg_jacobian.cpp.o -o test_dg_jacobian  ../../src/dg/libstdg_dg.a ../../src/solver/libstdg_solver.a ../../src/solver/libstdg_solver_dense.a ../../_deps/sundials-build/src/kinsol/libsundials_kinsol.a ../../_deps/sundials-build/src/sundials/libsundials_core.a -lm 

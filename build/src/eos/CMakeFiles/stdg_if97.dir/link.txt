@@ -1,2 +1,0 @@
-/usr/bin/ar qc libstdg_if97.a CMakeFiles/stdg_if97.dir/potential.cpp.o CMakeFiles/stdg_if97.dir/if97_basic.cpp.o CMakeFiles/stdg_if97.dir/if97_solve.cpp.o
-/usr/bin/ranlib libstdg_if97.a

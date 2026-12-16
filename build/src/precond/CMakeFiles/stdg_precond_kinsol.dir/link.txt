@@ -1,2 +1,0 @@
-/usr/bin/ar qc libstdg_precond_kinsol.a CMakeFiles/stdg_precond_kinsol.dir/network_preconditioner.cpp.o
-/usr/bin/ranlib libstdg_precond_kinsol.a

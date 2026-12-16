@@ -1,2 +1,0 @@
-/usr/bin/ar qc libstdg_dg.a CMakeFiles/stdg_dg.dir/slab_system.cpp.o CMakeFiles/stdg_dg.dir/block_tridiagonal.cpp.o
-/usr/bin/ranlib libstdg_dg.a
