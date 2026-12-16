@@ -34,7 +34,7 @@ The reviewer of PR #72 recommends the second as the single owning type, a non-ow
 7. Indicators that do not change the status stay separate from it: `stability()` of PR #72, and `in_transition_band` of ADR 0035.
 8. The decision between candidates (A) and (B) (PLAN.md §4) is taken only on runtimes that pass item 6, so that both evaluate the tables that L2-A verified.
 
-### Follow-up work package: WP-EOS1, EOS runtimes on table format v1
+### Follow-up work package: WP-EOS1 (issue #125), EOS runtimes on table format v1
 
 - **Scope.**
   1. The span view of item 2, with a test that it aliases the table storage.
