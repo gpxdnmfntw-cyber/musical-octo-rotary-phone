@@ -16,7 +16,7 @@ Per layer (layer definitions and gates: PLAN.md §3). "Merged" means merged into
 | L2b Kinetics and decay heat | Partly merged | Merged: decay-heat data from ENDF/B-VIII.0 summation (`data/decay_heat/`, `tools/decay_heat/`). In progress: point kinetics, decay heat and poisoning in space-time DG |
 | L3 and later | Not started | No code |
 
-Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and critical flow) and T7 (analytic Jacobians and Chebyshev-structured preconditioners) are under review in open pull requests. Decision D17 (nondimensionalization) is pending and is not yet in PLAN.md.
+Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and critical flow) and T7 (analytic Jacobians and Chebyshev-structured preconditioners) are under review in open pull requests. Decision D17 (solver scaling) is adopted (PLAN.md §1, ADR 0017); its implementation is in progress.
 
 ## Repository layout
 
@@ -97,9 +97,9 @@ Some scripts import further packages (for example `iapws` in the T3 checks); ins
 
 ## Documentation
 
-- [PLAN.md](PLAN.md): design decisions D1–D16, governing equations, layered roadmap, mathematics track, open benchmark items.
+- [PLAN.md](PLAN.md): design decisions D1–D17, governing equations, layered roadmap, mathematics track, open benchmark items.
 - [CONTRIBUTING.md](CONTRIBUTING.md): issue, branch, pull request, CI and gate workflow, code rules.
-- [docs/decisions/](docs/decisions/README.md): architecture decision records 0001–0014.
+- [docs/decisions/](docs/decisions/README.md): architecture decision records 0001–0017.
 - [docs/theory/](docs/theory/README.md): theory manual, the mathematical reference the code is reviewed against.
   - [T1 space-time DG](docs/theory/T1-spacetime-dg.md)
   - [T2 n-phase Baer–Nunziato model](docs/theory/T2-nphase-bn.md)
@@ -120,6 +120,7 @@ Some scripts import further packages (for example `iapws` in the T3 checks); ins
 
 - **Chebyshev throughout (D15).** Every stored or exchanged polynomial is a Chebyshev series built with `stdg::cheb`; nonlinear terms are evaluated only at (padded) CGL nodes. Enforced by `python3 tools/ci/check_chebyshev_only.py .` in CI and the PR checklist.
 - **KINSOL default tolerances only (D16).** Nonlinear stopping uses KINSOL defaults; no hand-picked tolerance gates in library defaults or tests. Conditioning and positivity indicators are reported, not used to reject, unless the quantity is exactly invalid.
+- **SI everywhere, per-slab solver scaling (D17).** Unknowns are stored in SI units; the solver scaling is two diagonal vectors recomputed for every slab: `u_scale` from the acoustic magnitude of the slab-start state, `f_scale` from the predictor residual with a round-off floor. No reference Mach number, velocity or pressure.
 
 ## README upkeep
 
