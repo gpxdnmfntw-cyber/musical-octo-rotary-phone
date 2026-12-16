@@ -113,7 +113,7 @@ double abs_sum(const std::array<real, M>& c) {
   return s;
 }
 
-/// Test points: CGL-like and irrational interior points plus the endpoints.
+/// Test points: interior points (short decimals, some close to CGL nodes) plus the endpoints.
 inline constexpr std::array<double, 9> test_points{-1.0, -0.9876, -0.7071, -0.3333, 0.0,
                                                    0.1234,  0.5,     0.95,    1.0};
 
