@@ -57,6 +57,19 @@ $-\tfrac{2}{\Delta s}[\widehat{\partial_\xi\mathcal I_Nf}+\widehat{\mathcal I_N(
 
 Every layer: unit tests, verification report (`docs/gates/Lx.md`), independent review agent, gate issue closed by the lead.
 
+## 3b. Mathematics track (`docs/theory/`)
+
+The theory manual is written ahead of / alongside the layer that implements it and is the reference the code is reviewed against. Each chapter: assumptions, governing equations, discrete formulation, propositions with proofs (or clearly labelled proof sketches/conjectures), implementation consequences (exact formulas, Jacobian structure, test cases), and verified references. Derivations are checked by scripts in `docs/theory/checks/` (Python + SymPy/NumPy, not part of the C++ build). Every chapter gets an adversarial mathematical review before merge.
+
+| Chapter | Content | Needed by |
+|---|---|---|
+| T1 | Space-time Chebyshev DG for path-conservative systems: strong form, Legendre-test lifting, time upwinding (Padé equivalence), conservation, collocation/aliasing, slab residual and Jacobian structure, block-Jacobi preconditioning | L0-D, L1 |
+| T2 | Area-averaged n-phase BN model: closures $P_{kl},V_{kl}$, entropy inequality, eigenstructure/hyperbolicity/resonance, entropy-consistent relaxation, $\partial_sA$ term and well-balancing, vanishing-phase regularization | L1, L3, L4 |
+| T3 | Chebyshev IF97 surrogates: thermodynamic consistency, stability (concavity) conditions, metastable extension, derivative error propagation, Jacobians for (A) $s(\rho,e)$ and (B) $f(\rho,T)$ | L2 |
+| T4 | Point kinetics, ANS-5.1 decay heat, I/Xe and Pm/Sm in time-DG: stability, positivity, accuracy, feedback Jacobians | L2b |
+| T5 | Radial conduction in Chebyshev DG: $r$-weighted forms, regularity at $r=0$, wall coupling, conjugate interface conditions | L5a |
+| T6 | Junctions and critical flow for n-phase BN (path-conservative junction Riemann problem, choking) | L6 |
+
 ## 4. Open benchmark items (decided by data, not upfront)
 
 EOS surrogate (A) vs (B); dealiasing (none vs padded); positivity (constraints vs transform); N-phase closures; preconditioner variants; polynomial degree range (expected $N=2$–$6$).
