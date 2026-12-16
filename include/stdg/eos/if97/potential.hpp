@@ -7,7 +7,7 @@
 // A potential of two variables is stored with all partial derivatives up to total
 // order three. Two potentials are used:
 //   * specific Gibbs energy      g(p, T)   (IF97 regions 1, 2, 2-metastable, 5),
-//   * specific Helmholtz energy  f(rho, T) (IF97 region 3; any region via Legendre).
+//   * specific Helmholtz energy  f(rho, T) (IF97 region 3; any region via Legendre transform of g).
 // The relations used here are standard (e.g. Callen, "Thermodynamics and an
 // Introduction to Thermostatistics", 2nd ed., 1985, ch. 5 and 7; IAPWS R7-97(2012),
 // property relations of each region for the dimensionless forms).

@@ -24,3 +24,4 @@ Closes #<issue>  · Layer: L? · WP: L?-?
 - [ ] All CTest tests pass locally
 - [ ] Only files owned by this WP were modified
 - [ ] References cited are real and checked
+- [ ] Chebyshev throughout (PLAN.md D15): every stored/exchanged polynomial is a Chebyshev series built with `stdg::cheb`; nonlinear terms are evaluated only at (padded) CGL nodes; no local basis conversions; `tools/ci/check_chebyshev_only.py` passes
