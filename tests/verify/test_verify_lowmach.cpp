@@ -11,9 +11,10 @@
 //        in a slow inlet ramp at M = 1e-4 every slab converges and no slab is accepted at
 //        iteration 0 (KIN_INITIAL_GUESS_OK), i.e. no slab is frozen.
 //   LM-1 (convergence, N = 0 member): the steady pressure variation (p - p_out)/(rho u_in^2)
-//        converges with order >= N + 1 = 1 (one-sided for this member, see the test) for
-//        M = 1e-2, 1e-3, 1e-4, the steady state being reached by KINSOL itself (a slab
-//        accepted at iteration 0 ends the march).
+//        converges with the expected order N + 1 = 1, two-sided verdict (PLAN.md D24, ADR 0024
+//        §8), against the exact compressible (isentropic quasi-1D) steady state on 16 ... 256
+//        cells for M = 1e-2, 1e-3, 1e-4, the steady state being reached by KINSOL itself (a
+//        slab accepted at iteration 0 ends the march).
 // Reported, not gated: algebraic error against a fully converged (dense Newton) solve in
 // Mach-scaled norms, mass defect, Newton/Krylov counts, and the same ramp with acoustic
 // residual scaling (f_scale = 1/U), which freezes slabs.
@@ -215,6 +216,30 @@ void print(const char* name, const RampReport& r) {
               r.worst.dp, r.worst.du, r.mass);
 }
 
+/// Exact compressible steady state of the quasi-1D nozzle (PLAN.md D24, ADR 0024 §8): the
+/// isentropic flow of the stiffened gas with constant mass flow rho_in u0 (A_in = 1), total
+/// enthalpy and entropy, at area A (A_in = A_out = 1). With d = rho/rho_in - 1, P = p_out + p_inf
+/// and a2 = gamma P / rho_in, the total enthalpy balance is
+///   a2/(gamma-1) ((1+d)^(gamma-1) - 1) + u0^2/2 (1/((1+d)^2 A^2) - 1) = 0,
+/// solved by Newton from d = 0 (subsonic branch) until the update stops decreasing. Returns
+/// (p - p_out)/(rho_in u0^2) = P ((1+d)^gamma - 1) / (rho_in u0^2).
+real exact_pressure_variation(const FvNozzle& m, real u0, real A) {
+  const real g = m.eos.gamma, P = m.p_out + m.eos.p_inf, a2 = g * P / m.rho_in;
+  real d = 0, prev = std::numeric_limits<real>::infinity();
+  for (int it = 0; it < 100; ++it) {
+    const real b = 1 + d;
+    const real f = a2 / (g - 1) * std::expm1((g - 1) * std::log1p(d)) +
+                   0.5 * u0 * u0 * (1 / (b * b * A * A) - 1);
+    const real fp = a2 * std::pow(b, g - 2) - u0 * u0 / (b * b * b * A * A);
+    const real step = f / fp;
+    if (!(std::abs(step) < prev)) break;  // stagnation at round-off
+    d -= step;
+    prev = std::abs(step);
+    if (step == 0) break;
+  }
+  return P * std::expm1(g * std::log1p(d)) / (m.rho_in * u0 * u0);
+}
+
 }  // namespace
 
 // LM-3: exact steady state accepted at iteration 0; slow ramp at M = 1e-4 never frozen.
@@ -258,7 +283,7 @@ STDG_TEST(lm1_nozzle_mach_scaled_order_real_kinsol) {
   sv::Context ctx;
   for (const real mach : {1e-2, 1e-3, 1e-4}) {
     std::vector<real> hs, es;
-    for (const index_t K : {16, 32, 64, 128}) {
+    for (const index_t K : {16, 32, 64, 128, 256}) {
       FvNozzle m(K, 0.3);
       m.flux.kind = euler::dissipation::roe_lm;
       const real c = m.sound_speed(), u0 = mach * c;
@@ -285,14 +310,12 @@ STDG_TEST(lm1_nozzle_mach_scaled_order_real_kinsol) {
         steady = r.stats.initial_guess_returns > 0;
       }
       STDG_CHECK(ok && steady);
-      // Discretization error of (p - p_out)/(rho u_in^2) against the incompressible limit
-      // (1/2)(1 - (A_in/A_i)^2) at the cell area A_i, A_in = A_out = 1 (O(M^2) compressibility
-      // is below the h-error).
+      // Discretization error of (p - p_out)/(rho u_in^2) against the exact compressible
+      // steady state at the cell area A_i (the area the scheme uses in cell i).
       const real dyn = m.rho_in * u0 * u0;
       real e1 = 0;
       for (index_t i = 0; i < K; ++i) {
-        const real A = m.ai(i);  // the area the scheme uses in cell i
-        const real exact = 0.5 * (1 - 1 / (A * A));
+        const real exact = exact_pressure_variation(m, u0, m.ai(i));
         e1 += m.h() * std::abs((m.primitive(q, i).p - m.p_out) / dyn - exact);
       }
       // Algebraic error against a fully converged solve.
@@ -306,17 +329,16 @@ STDG_TEST(lm1_nozzle_mach_scaled_order_real_kinsol) {
       hs.push_back(m.h());
       es.push_back(e1);
     }
-    // N = 0 member: judged one-sided (order >= N + 1). The observed orders settle at 1.005-1.007
-    // on 16..128 cells (error constant with boundary-cell contributions), which the two-sided
-    // verdict, built for the DG runs of LM-1, rejects for an uncertainty of 1e-3; it is printed.
-    // The two-sided gate applies to the N >= 1 runs with the L1-B system slab (#67).
+    // Two-sided verdict (ADR 0024 §8). The N >= 1 runs need the L1-B system slab (#67).
     const real p_exp = verify::l1::expected_order(*gate, 0);
-    const auto v1 = verify::order_verdict(hs, es, p_exp, false);
     const auto v2 = verify::order_verdict(hs, es, p_exp, true);
-    std::printf("  M %.0e: orders %.4f %.4f (limit %.4f): one-sided %s, two-sided %s\n", mach,
-                v1.p_prev, v1.p_last, v1.p_limit, v1.pass ? "pass" : "FAIL",
-                v2.pass ? "pass" : "fail (reported)");
-    STDG_CHECK(v1.pass);
+    std::printf("  M %.0e: orders", mach);
+    for (std::size_t k = 1; k < hs.size(); ++k) {
+      std::printf(" %.4f", std::log(es[k - 1] / es[k]) / std::log(hs[k - 1] / hs[k]));
+    }
+    std::printf(" (last %.4f, prev %.4f, limit %.4f): two-sided %s\n", v2.p_last, v2.p_prev,
+                v2.p_limit, v2.pass ? "pass" : "FAIL");
+    STDG_CHECK(v2.pass);
   }
 }
 
