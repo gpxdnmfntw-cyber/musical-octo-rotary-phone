@@ -122,6 +122,127 @@ template <std::size_t k, std::size_t m>
   return jacobian_diff(A, B, x, row_scale(B, x));
 }
 
+/// Flux magnitudes for comparing fluctuations with zero: the D17 unknown magnitudes
+/// A alpha_k rho_k (1, c_k, c_k^2) times the phase sound speed c_k; volume-fraction rows:
+/// alpha_l times the largest signal speed.
+template <std::size_t n>
+[[nodiscard]] qvec<real, n> flux_magnitude(const state<real, n>& w) {
+  qvec<real, n> U = unknown_magnitude(w);
+  const real smax = max_speed(w);
+  for (std::size_t l = 1; l < n; ++l) U[index_alpha(l)] *= smax;
+  for (std::size_t k = 0; k < n; ++k)
+    for (std::size_t j = 0; j < 3; ++j) U[index_u(n, k, j)] *= std::sqrt(w.ph[k].c2);
+  return U;
+}
+
+/// max_i |v_i| / scale_i.
+template <std::size_t m>
+[[nodiscard]] real max_rel(const std::array<real, m>& v, const std::array<real, m>& scale) {
+  real s = 0;
+  for (std::size_t i = 0; i < m; ++i) s = std::max(s, std::abs(v[i]) / scale[i]);
+  return s;
+}
+
+namespace detail_test {
+inline void axpy(real a, real x, real& y) { y += a * x; }
+template <std::size_t m>
+void axpy(real a, const std::array<real, m>& x, std::array<real, m>& y) {
+  for (std::size_t i = 0; i < m; ++i) y[i] += a * x[i];
+}
+}  // namespace detail_test
+
+/// Composite Simpson rule on [a, b] with 2 * half intervals (reference quadrature of the
+/// tests); f returns a real or an array of reals.
+template <class F>
+[[nodiscard]] auto simpson(F&& f, real a, real b, std::size_t half) {
+  const real h = (b - a) / static_cast<real>(2 * half);
+  auto sum = f(a);
+  detail_test::axpy(1.0, f(b), sum);
+  for (std::size_t i = 1; i < 2 * half; ++i)
+    detail_test::axpy(i % 2 == 1 ? 4.0 : 2.0, f(a + h * static_cast<real>(i)), sum);
+  decltype(sum) out{};
+  detail_test::axpy(h / 3.0, sum, out);
+  return out;
+}
+
+/// Solve M x = b by Gaussian elimination with partial pivoting (test-local dense solver).
+template <std::size_t m>
+[[nodiscard]] std::array<real, m> solve(std::array<std::array<real, m>, m> M, std::array<real, m> b) {
+  for (std::size_t c = 0; c < m; ++c) {
+    std::size_t piv = c;
+    for (std::size_t i = c + 1; i < m; ++i)
+      if (std::abs(M[i][c]) > std::abs(M[piv][c])) piv = i;
+    std::swap(M[c], M[piv]);
+    std::swap(b[c], b[piv]);
+    for (std::size_t i = c + 1; i < m; ++i) {
+      const real f = M[i][c] / M[c][c];
+      for (std::size_t j = c; j < m; ++j) M[i][j] -= f * M[c][j];
+      b[i] -= f * b[c];
+    }
+  }
+  std::array<real, m> x{};
+  for (std::size_t c = m; c-- > 0;) {
+    real s = b[c];
+    for (std::size_t j = c + 1; j < m; ++j) s -= M[c][j] * x[j];
+    x[c] = s / M[c][c];
+  }
+  return x;
+}
+
+/// Density of a stiffened gas at (p, T).
+[[nodiscard]] inline real density(const stiffened_gas& e, real p, real T) {
+  return (p + e.p_inf) / ((e.gamma - 1) * e.cv * T);
+}
+
+/// The steam of the tests with its entropy constant chosen such that water and pure steam are
+/// saturated (g_0 = g_1) at (p, T): fixes one point of the saturation line of the pair.
+[[nodiscard]] inline stiffened_gas saturated_steam(real p, real T) {
+  stiffened_gas st = steam;
+  const real g0 = water.internal_energy(density(water, p, T), p) + p / density(water, p, T) -
+                  T * water.caloric(density(water, p, T), water.internal_energy(density(water, p, T), p)).s;
+  const real r1 = density(st, p, T), e1 = st.internal_energy(r1, p);
+  const real g1 = e1 + p / r1 - T * st.caloric(r1, e1).s;
+  st.s_ref -= (g0 - g1) / T;
+  return st;
+}
+
+/// Newton tolerance of backward_euler on the scaled update. The scaled residual has a rounding
+/// floor of about eps times the condition of the liquid pressure, (p + gamma p_inf)/p = 340
+/// for the stiffened-gas water at 7 MPa, times the stiffness dt * rate; measured floor 4e-13.
+inline constexpr real newton_tol = 1e-10;
+
+/// One backward-Euler step q1 = q0 + dt S(q1) of the relaxation ODE by Newton's method with
+/// the exact source Jacobian, started from the value of q1 on entry (continuation in dt: the
+/// caller passes the solution of the previous, smaller dt); the step is halved while the
+/// trial is inadmissible. Returns the
+/// number of iterations, or -1 without convergence (full step with scaled update below
+/// newton_tol; scaling: D17 magnitude of q0).
+template <class Law>
+int backward_euler(const Law& L, const std::array<real, Law::m>& q0, real A, real dt, std::array<real, Law::m>& q1) {
+  constexpr std::size_t m = Law::m;
+  const std::array<real, 2> a{A, 0.0};
+  const auto U = L.unknown_magnitude(q0, a);
+  for (int it = 1; it <= 100; ++it) {
+    const auto S = L.source(q1, a);
+    auto J = L.source_jacobian(q1, a);
+    std::array<real, m> rhs{};
+    for (std::size_t i = 0; i < m; ++i) {
+      rhs[i] = -(q1[i] - q0[i] - dt * S[i]) / U[i];
+      for (std::size_t j = 0; j < m; ++j) J[i][j] = ((i == j ? 1.0 : 0.0) - dt * J[i][j]) * U[j] / U[i];
+    }
+    const auto d = solve(J, rhs);
+    real lam = 1;
+    std::array<real, m> trial{};
+    for (int h = 0; h < 50; ++h, lam *= 0.5) {
+      for (std::size_t i = 0; i < m; ++i) trial[i] = q1[i] + lam * d[i] * U[i];
+      if (L.admissible(trial, a)) break;
+    }
+    q1 = trial;
+    if (lam == 1.0 && max_abs(d) <= newton_tol) return it;
+  }
+  return -1;
+}
+
 /// Element coefficients U[c][b][a] of the degree-N interpolant of q(xi, tau) (m components).
 template <std::size_t m, std::size_t N, class F>
 [[nodiscard]] std::vector<real> interpolate_element(F&& f) {
