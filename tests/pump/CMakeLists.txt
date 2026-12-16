@@ -1,0 +1,8 @@
+stdg_add_test(test_pump_curves SOURCES test_pump_curves.cpp LIBS stdg::pump LABELS pump)
+stdg_add_test(test_pump_node SOURCES test_pump_node.cpp LIBS stdg::pump LABELS pump)
+target_compile_definitions(test_pump_curves PRIVATE STDG_PUMP_DATA="${PROJECT_SOURCE_DIR}/data/pump")
+target_compile_definitions(test_pump_node PRIVATE STDG_PUMP_DATA="${PROJECT_SOURCE_DIR}/data/pump")
+if(TARGET stdg::solver)
+  stdg_add_test(test_pump_loop SOURCES test_pump_loop.cpp LIBS stdg::pump stdg::solver LABELS pump)
+  target_compile_definitions(test_pump_loop PRIVATE STDG_PUMP_DATA="${PROJECT_SOURCE_DIR}/data/pump")
+endif()
