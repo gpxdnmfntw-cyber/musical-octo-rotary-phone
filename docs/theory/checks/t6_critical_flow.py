@@ -12,7 +12,11 @@
      mass flux moves from the frozen value (theta -> infinity) to the HEM value (theta -> 0)
  C4  licensing-reproduction option (Section 6.6): slip-maximised equilibrium flux, K^3 = v_g/v_f
  C5  subcooled stagnation: the two non-equilibrium throat relations of Def. 6.7(ii) have one root (toy EOS)
- C6  prescribed-flux cap on the half-Riemann break as a complementarity condition in the back pressure
+ C6  prescribed-flux EQUALITY at a pipe port (rejected, D18): vanishing pivot at chi -> 1, no root for chi > 1
+ C7  critical-flow junction (Def. 6.7(iv)): unique root for every reservoir pressure, closed form (clamp)
+ C8  pivots of the junction row: 1 when choked; zero-flow block with the node balance
+ C9  pipe end -> volume node -> critical-flow junction: flow = min(pipe delivery, C_D A_b G_c)
+ C10 toy EOS: ratio of the slip-maximised flux to the frozen sonic flux of the one-velocity model
 The outlet condition of C3 is decided by the sign of the outgoing characteristic u - c only.
 """
 import numpy as np
@@ -174,29 +178,203 @@ check("C5 subcooled stagnation (20 K): the two non-equilibrium throat relations 
       "p_sat(T0)/p0 = %.3f, p_t/p0 = %.3f, x_E,t = %.4f, G = %.0f; G_HEM = %.0f (p_t/p0 = %.3f); Bernoulli to vacuum %.0f kg/m2s"
       % (psat0 / p0, pt_hf / p0, xE_t, G_hf, G_hem_s, pe_s / p0, G_bern))
 
-# ------------------------------------------------------------------ C6
-# prescribed-flux cap on the half-Riemann break of C2 as a complementarity condition in the back pressure p_b:
-#   min(p_b - p_res, G_cap - G(p_b)) = 0,  G(p_b) = exit flux of the fan ending at max(p_b, p_sonic)
-def capped(pres, Gcap):
-    Gfree = exit_flux(pres)[0]
-    if Gfree <= Gcap:
-        return pres, Gfree
-    pb = brentq(lambda p: exit_flux(p)[0] - Gcap, p_son, 1.0, xtol=1e-15)
-    return pb, exit_flux(pb)[0]
+# ------------------------------------------------------------------ C6: why a prescribed-flux equality at a pipe port was rejected (D18)
+# Pipe end with outflow u > 0.  Star state on the outgoing characteristic relation (C) with the pipe entropy:
+#   p*(u) = p - rho c (u - u_t),  rho^ = rho (p*/p)^(1/g).   Equality row: chi G_crit(p0*, h0*) - rho^ u* = 0,
+# with the perfect-gas critical flux at the stagnation state of the star state.
+GAM = np.sqrt(gg) * (2 / (gg + 1)) ** ((gg + 1) / (2 * (gg - 1)))     # G_crit = GAM sqrt(p0 rho0)
 
 
-Gson = exit_flux(0.0)[0]
-ok = True
-for CD in (0.6, 0.8, 1.0):
-    Gcap = CD * 0.9 * Gson                               # any prescribed flux; 0.9 G_sonic stands for the tabulated G_c
-    pr = np.linspace(1.0, 0.0, 801)
-    res = np.array([capped(p, Gcap) for p in pr])
-    Gs = res[:, 1]
-    comp = np.minimum(res[:, 0] - pr, Gcap - Gs)
-    ok &= np.max(np.abs(comp)) < 1e-12 and np.all(np.diff(Gs) > -1e-13) and abs(Gs[-1] - Gcap) < 1e-12 \
-        and np.max(np.abs(Gs - np.minimum([exit_flux(p)[0] for p in pr], Gcap))) < 1e-12 and np.max(np.abs(np.diff(Gs))) < 2e-3
-check("C6 flux cap as complementarity in the back pressure: mdot = min(mdot_Riemann, C_D A G_c), continuous and monotone in p_res; "
-      "uncapped when C_D G_c exceeds the sonic flux", ok and capped(0.0, 1.2 * Gson)[1] == Gson, "C_D = 0.6, 0.8, 1.0 with G_c = 0.9 G_sonic; residual of the complementarity row < 1e-12")
+def port_star(u, w):
+    r, ut, p = w
+    ps = p - r * np.sqrt(gg * p / r) * (u - ut)
+    rh = r * (ps / p) ** (1 / gg)
+    ch = np.sqrt(gg * ps / rh)
+    m2 = (u / ch) ** 2
+    return ps, rh, ch, ps * (1 + 0.5 * (gg - 1) * m2) ** (gg / (gg - 1)), rh * (1 + 0.5 * (gg - 1) * m2) ** (1 / (gg - 1))
+
+
+def eq_only(u, w, chi):
+    ps, rh, ch, p0s, r0s = port_star(u, w)
+    return chi * GAM * np.sqrt(p0s * r0s) - rh * u
+
+
+def scalar_newton(row, u, maxit=60):
+    for it in range(maxit):
+        with np.errstate(invalid="ignore"):
+            f = row(u)
+            d = (row(u + 1e-7) - f) / 1e-7
+        if not (np.isfinite(f) and np.isfinite(d)) or d == 0:
+            return u, it, np.inf
+        if abs(f) < 1e-13:
+            return u, it, abs(f)
+        u -= f / d
+    return u, maxit, abs(f)
+
+
+def mach_of_CD(CD):
+    """subsonic Mach number with A*/A = C_D"""
+    f = lambda M: M * ((gg + 1) / 2) ** ((gg + 1) / (2 * (gg - 1))) * (1 + 0.5 * (gg - 1) * M * M) ** (-(gg + 1) / (2 * (gg - 1))) - CD
+    return brentq(f, 1e-12, 1.0, xtol=1e-15)
+
+
+wrest = np.array([rho0, 0.0, 1.0])
+rows, ok, piv = [], True, []
+for chi in (0.6, 0.8, 0.95, 0.999):
+    u, it, res = scalar_newton(lambda u_: eq_only(u_, wrest, chi), 0.0)
+    ch = port_star(u, wrest)[2]
+    d = (eq_only(u + 1e-7, wrest, chi) - eq_only(u - 1e-7, wrest, chi)) / 2e-7
+    piv.append(d)
+    ok &= res < 1e-13 and abs(u / ch - mach_of_CD(chi)) < 1e-9 and d < 0
+    rows.append("chi=%.3f: M*=%.4f, pivot %.3f" % (chi, u / ch, d))
+ug = np.linspace(1e-6, 1.2, 4001)
+for chi in (1.2, 1.45):
+    with np.errstate(invalid="ignore"):
+        a3 = np.array([eq_only(u_, wrest, chi) for u_ in ug])
+    u, it, res = scalar_newton(lambda u_: eq_only(u_, wrest, chi), 0.0)
+    ok &= np.nanmin(a3) > 0 and not (res < 1e-10)
+    rows.append("chi=%.2f: no root on the star curve, Newton fails after %d steps" % (chi, it))
+check("C6 prescribed-flux EQUALITY at a pipe port (rejected, D18): the pivot tends to 0 as the prescribed flux approaches the sonic flux (chi -> 1), "
+      "and there is no root for chi > 1", ok and abs(piv[-1]) < 0.05 * abs(piv[0]), "; ".join(rows))
+
+# ------------------------------------------------------------------ C7-C9: critical-flow junction (Def. 6.7(iv), Prop. 6.8)
+mid = lambda a, b, c: np.maximum(c, np.minimum(a, b))
+
+
+def cfj_row(g_, pJ, rJ, pR, rR, CD, fac=1.0):
+    """row of the critical-flow junction between node J and reservoir/node R; g_ > 0 from J to R.
+    G_c = fac * perfect-gas critical flux at the node state (fac stands for 'another correlation')."""
+    GJ, GR = fac * GAM * np.sqrt(pJ * rJ), fac * GAM * np.sqrt(pR * rR)
+    vhat = np.where(g_ >= 0, 1 / rJ, 1 / rR)
+    return mid(g_ + CD * GR, vhat * g_ * np.abs(g_) / (2 * CD ** 2) - (pJ - pR), g_ - CD * GJ)
+
+
+def cfj_closed(pJ, rJ, pR, rR, CD, fac=1.0):
+    vhat = 1 / rJ if pJ >= pR else 1 / rR
+    gorf = CD * np.sign(pJ - pR) * np.sqrt(2 * abs(pJ - pR) / vhat)
+    return float(np.clip(gorf, -CD * fac * GAM * np.sqrt(pR * rR), CD * fac * GAM * np.sqrt(pJ * rJ)))
+
+
+ok, worst, nbr = True, 0.0, set()
+gs = np.linspace(-3.0, 3.0, 6001)
+prs = np.linspace(0.0, 2.5, 251)
+for CD in (0.6, 1.0):
+    gprev = None
+    for pR in prs:
+        rR = rho0 * max(pR, 1e-12)                       # reservoir at the temperature of the node
+        r = cfj_row(gs, 1.0, rho0, pR, rR, CD)
+        ok &= np.all(np.diff(r) >= -1e-14) and r[0] < 0 < r[-1]                              # non-decreasing with a sign change: one root
+        gr = brentq(lambda g_: float(cfj_row(g_, 1.0, rho0, pR, rR, CD)), -3.0, 3.0, xtol=1e-15)
+        gc = cfj_closed(1.0, rho0, pR, rR, CD)
+        worst = max(worst, abs(gr - gc))
+        parts = [gr + CD * GAM * np.sqrt(pR * rR), 0.0, gr - CD * GAM * np.sqrt(rho0)]
+        nbr.add("choked J->R" if abs(parts[2]) < 1e-12 else "choked R->J" if abs(parts[0]) < 1e-12 else "orifice")
+        if gprev is not None:
+            ok &= gr <= gprev + 1e-13 and gprev - gr < 2 * np.sqrt(2 * (prs[1] - prs[0]) * 2.5 * rho0)   # Hoelder-1/2 bound of the orifice law
+        gprev = gr
+check("C7 critical-flow junction row mid(g + C_D G_c(R), v g|g|/(2 C_D^2) - (p_J - p_R), g - C_D G_c(J)): non-decreasing in g, exactly one root for "
+      "every reservoir pressure (0 ... 2.5 p_J), equal to clamp(orifice flux, -C_D G_c(R), C_D G_c(J)); continuous and monotone in p_R through reversal",
+      ok and worst < 1e-12 and nbr == {"choked J->R", "choked R->J", "orifice"}, "max |root - closed form| = %.1e; branches met: %s" % (worst, ", ".join(sorted(nbr))))
+
+# C8: pivots.  Unknowns (g, p_J); second row: backward-Euler mass balance of an isentropic node, V (rho_J - rho_old)/dt + A_b g = 0
+h_ = 1e-7
+dr = lambda g_, pJ, pR, CD: ((cfj_row(g_ + h_, pJ, rho0 * pJ ** (1 / gg), pR, rho0 * pR ** (1 / gg), CD) - cfj_row(g_ - h_, pJ, rho0 * pJ ** (1 / gg), pR, rho0 * pR ** (1 / gg), CD)) / (2 * h_),
+                             (cfj_row(g_, pJ + h_, rho0 * pJ ** (1 / gg), pR, rho0 * pR ** (1 / gg), CD) - cfj_row(g_, pJ - h_, rho0 * pJ ** (1 / gg), pR, rho0 * pR ** (1 / gg), CD)) / (2 * h_))   # at fixed donor density
+piv_ch = [dr(cfj_closed(1.0, rho0, 0.05, rho0 * 0.05 ** (1 / gg), CD), 1.0, 0.05, CD)[0] for CD in (0.3, 0.6, 1.0)]
+gu = cfj_closed(1.0, rho0, 0.95, rho0 * 0.95 ** (1 / gg), 0.6)
+piv_un = dr(gu, 1.0, 0.95, 0.6)
+Ab, Vn, dtn = 0.37, 0.2, 0.01
+J0 = np.array([[0.0, -1.0], [Ab, Vn * rho0 / gg / dtn]])           # at g = 0, p_J = p_R = 1: d(row)/dg = v|g|/C_D^2 = 0, d(row)/dp_J = -1
+d0 = dr(0.0, 1.0, 1.0, 0.6)
+check("C8 pivots of the junction row: d(row)/dg = 1 in the choked branch for every C_D; v|g|/C_D^2 and d(row)/dp_J = -1 (at fixed donor density) in the orifice branch; "
+      "at zero flow the 2x2 block with the node mass balance has determinant A_b",
+      max(abs(p_ - 1) for p_ in piv_ch) < 1e-7 and abs(piv_un[0] - abs(gu) / rho0 / 0.36) < 1e-6 and abs(piv_un[1] + 1) < 1e-6
+      and abs(d0[0]) < 1e-6 and abs(d0[1] + 1) < 1e-6 and abs(np.linalg.det(J0) - Ab) < 1e-14,
+      "choked pivots %s (C_D = 0.3, 0.6, 1); orifice: %.4f, %.4f; zero flow: (%.1e, %.4f), det = %.2f = A_b" % (", ".join("%.6f" % p_ for p_ in piv_ch), piv_un[0], piv_un[1], d0[0], d0[1], np.linalg.det(J0)))
+
+
+# C9: pipe end -> volume node -> critical-flow junction -> reservoir.  Implicit (backward Euler) first-order FV pipe at rest (area 1),
+# node of volume Vn at the pipe state, junction of area Ab opened at t = 0.  Pipe port: rows (C), (M) with K = 0 and the sonic cap.
+def blowdown(CD, Ab, fac=1.0, n=60, nstep=40, pR=0.01, Vn=0.02):
+    dx = 1.0 / n
+    dt = 0.6 * dx
+    rR = rho0 * pR
+
+    def cons(W):
+        return np.array([W[0], W[0] * W[1], W[2] / (gg - 1) + 0.5 * W[0] * W[1] ** 2])
+
+    def fl(W):
+        return np.array([W[0] * W[1], W[0] * W[1] ** 2 + W[2], W[1] * (gg / (gg - 1) * W[2] + 0.5 * W[0] * W[1] ** 2)])
+
+    def resid(x, Qold, node_old):
+        W = x[:3 * n].reshape(3, n)
+        us, rJ, pJ, g_ = x[3 * n:]
+        Wl = np.concatenate([W[:, :1] * np.array([[1], [-1], [1]]), W], axis=1)      # wall at the far end
+        Q, F = cons(Wl), fl(Wl)
+        sp_ = np.maximum(np.abs(Wl[1, :-1]) + np.sqrt(gg * Wl[2, :-1] / Wl[0, :-1]), np.abs(Wl[1, 1:]) + np.sqrt(gg * Wl[2, 1:] / Wl[0, 1:]))
+        Fh = 0.5 * (F[:, :-1] + F[:, 1:]) - 0.5 * sp_ * (Q[:, 1:] - Q[:, :-1])
+        ps, rh, ch, p0s, r0s = port_star(us, W[:, -1])
+        Fp = fl(np.array([rh, us, ps]))                                               # port flux f(q*), used by pipe AND node
+        Fh = np.concatenate([Fh, Fp[:, None]], axis=1)
+        r = (cons(W) - Qold) / dt + (Fh[:, 1:] - Fh[:, :-1]) / dx
+        port = min(p0s - pJ, ch - us)                                                 # (M): p0(w*) = p_J, or the sonic cap
+        hJ = gg / (gg - 1) * pJ / rJ
+        mass = Vn * (rJ - node_old[0]) / dt - Fp[0] + Ab * g_
+        ener = Vn * (pJ - node_old[1]) / (gg - 1) / dt - Fp[2] + Ab * g_ * hJ
+        return np.concatenate([r.ravel() * dt, [port, mass * dt, ener * dt, float(cfj_row(g_, pJ, rJ, pR, rR, CD, fac))]])
+    x = np.concatenate([np.array([np.full(n, rho0), np.zeros(n), np.ones(n)]).ravel(), [0.0, rho0, 1.0, 0.0]])
+    worst, its = 0.0, 0
+    for step in range(nstep):
+        Qold = cons(x[:3 * n].reshape(3, n))
+        node_old = (x[3 * n + 1], x[3 * n + 2])
+        for it in range(40):
+            with np.errstate(invalid="ignore"):
+                f0 = resid(x, Qold, node_old)
+            if not np.all(np.isfinite(f0)):
+                return None, np.inf, step
+            if np.max(np.abs(f0)) < 1e-11:
+                break
+            J = np.empty((len(x), len(x)))
+            for j in range(len(x)):
+                xp = x.copy()
+                xp[j] += 1e-7
+                J[:, j] = (resid(xp, Qold, node_old) - f0) / 1e-7
+            x = x - np.linalg.solve(J, f0)
+        worst = max(worst, np.max(np.abs(resid(x, Qold, node_old))))
+        its = max(its, it)
+    us, rJ, pJ, g_ = x[3 * n:]
+    ps, rh, ch = port_star(us, x[:3 * n].reshape(3, n)[:, -1])[:3]
+    return dict(Mstar=us / ch, Gpipe=rh * us, g=g_, pJ=pJ, Gc=fac * GAM * np.sqrt(pJ * rJ)), worst, its
+
+
+rows, ok = [], True
+Gson = exit_flux(0.0)[0]                                 # the most the pipe delivers from rest (sonic simple wave, C2)
+for CD, Ab, fac in ((0.6, 0.5, 1.0), (0.8, 1.0, 1.0), (1.0, 1.0, 1.45)):
+    o, worst, its = blowdown(CD, Ab, fac)
+    eff = CD * Ab * fac
+    Me = mach_of_CD(min(eff, 1.0))
+    ce = c0 / (1 + 0.5 * (gg - 1) * Me)
+    Gex = rho0 * (ce / c0) ** (2 / (gg - 1)) * Me * ce   # exit flux of the simple wave from rest with A*/A = min(eff, 1)
+    choked = abs(o["g"] - CD * o["Gc"]) < 1e-10
+    ok &= worst < 1e-10 and choked and abs(Ab * o["g"] / o["Gpipe"] - 1) < 0.01 and abs(o["Gpipe"] / Gex - 1) < 0.03 \
+        and ((o["Mstar"] < 0.999) if eff < 1 else abs(o["Mstar"] - 1) < 1e-6) and o["Gpipe"] <= Gson * 1.0001
+    rows.append("C_D A_b G_c/G_c = %.2f: junction flow A_b g = %.4f = C_D A_b G_c(Y_J) (p_J = %.3f), pipe flow %.4f, simple wave %.4f, port Mach %.4f, max Newton steps %d"
+                % (eff, Ab * o["g"], o["pJ"], o["Gpipe"], Gex, o["Mstar"], its))
+check("C9 pipe -> volume node -> critical-flow junction, implicit blowdown from rest: Newton converges in all cases; the flow is C_D A_b G_c(Y_J), and it equals "
+      "min(what the pipe delivers, C_D A_b G_c): for a correlation flux above the pipe's sonic flux the node pressure falls and the port is sonic (flow %.4f)" % Gson,
+      ok, "; ".join(rows))
+
+# C10: toy two-phase EOS at 1 MPa: ratio of the slip-maximised flux to the sonic (frozen-composition) flux of the one-velocity model
+xs = (0.02, 0.05, 0.1, 0.2, 0.5, 0.8)
+chi = []
+for x0 in xs:
+    s0 = x0 * tp.s_pT(1, p0, T0) + (1 - x0) * tp.s_pT(0, p0, T0)
+    h0 = x0 * tp.h_pT(1, p0, T0) + (1 - x0) * tp.h_pT(0, p0, T0)
+    chi.append(moody(x0)[1] / critical(lambda p: frozen_state(p, x0, s0), h0, 0.02 * p0, 0.9999 * p0)[1])
+chi = np.array(chi)
+check("C10 toy EOS, 1 MPa saturated: slip-maximised flux / frozen sonic flux of the one-velocity model > 1 at every quality tested "
+      "(illustrative EOS and pressure only; not representative of 7-15.5 MPa with IF97)", np.all(chi > 1),
+      "ratio = " + ", ".join("%.2f" % c for c in chi) + " at x0 = " + ", ".join("%.2f" % x for x in xs))
 
 # ------------------------------------------------------------------ C3
 pt = np.logspace(3.5, np.log10(4e6), 1500)
