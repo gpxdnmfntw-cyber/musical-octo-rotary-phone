@@ -16,7 +16,18 @@
 // tau-subcell, G_b = G(a_L[b], a_R[b]), where a DG side contributes the exact tau-subcell
 // average of its trace; the FV side uses G_b directly, the DG side its L2 projection in tau
 // (subcell_constant_projection_matrix), whose tau-integral is sum_b h_b G_b. The flux is
-// therefore single valued and the scheme conservative for any flag pattern.
+// therefore single valued, and Delta mass = residual mass is an exact identity for any flag
+// pattern and any iterate; the accepted slab conserves mass to its residual mean.
+//
+// D15 exception (note section 1.4): the FV rows and mixed faces evaluate the flux f at
+// subcell averages, not at (padded) CGL nodes. The unknowns, the stored data and the maps
+// A, E, P stay Chebyshev; only this first-order flux evaluation deviates from D15's rule for
+// nonlinear terms.
+//
+// Admissibility (PLAN.md D19, note section 4): only exact conditions act. A DG element whose
+// admissibility certificate fails is switched to FV rows; an FV element with an inadmissible
+// subcell value makes the candidate inadmissible, and march_subcell recovers by the PTC retry
+// and optional slab subdivision of D24 or stops with a failure. It never accepts it.
 //
 // Flags are data of the component: they are constant during a Newton solve (T1 C10) and
 // changed only by the a-posteriori loop march_subcell between solves.
@@ -36,6 +47,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "stdg/cheb/bounds.hpp"
@@ -134,6 +146,11 @@ public:
     expects(dt > 0, "SubcellScalarSlab::set_dt: dt > 0");
     dt_ = dt;
   }
+  /// Slab-start data: the tau = +1 trace polynomial of every element (Chebyshev, D15).
+  /// For an FV-encoded element (start_encoding()[e] == 1) this polynomial is the encoding of
+  /// its subcell averages and is NOT admissible data: it may leave the range of those
+  /// averages and the admissible range (note section 5.1). Read such elements through
+  /// start_subcells(e); only DG-encoded traces are certified admissible.
   [[nodiscard]] std::span<const real> trace() const noexcept { return prev_; }
   [[nodiscard]] std::span<const real> trace(index_t e) const noexcept {
     return std::span<const real>(prev_).subspan(static_cast<std::size_t>(e) * n1, n1);
@@ -153,11 +170,33 @@ public:
     std::copy(enc.begin(), enc.end(), enc_fv_.begin());
   }
 
-  /// Optional admissible range of u (physical admissibility, e.g. u >= 0): certified on the
-  /// whole space-time element by the detector.
+  /// Optional admissible set lower < u < upper (open, as the hard conditions of PLAN.md D19,
+  /// e.g. A rho > 0; for a scalar law also the invariant region of its entropy solutions).
+  /// A non-finite value is always inadmissible. Certified on the whole space-time element
+  /// for DG elements, checked at every subcell value for FV elements.
   void set_admissible_range(std::optional<real> lower, std::optional<real> upper) {
+    expects(!(lower && upper) || *lower < *upper, "set_admissible_range: lower < upper");
     lower_ = lower;
     upper_ = upper;
+  }
+  /// Exact pointwise admissibility of a value (D19): finite and strictly inside the range.
+  [[nodiscard]] bool admissible_value(real v) const noexcept {
+    return std::isfinite(v) && (!lower_ || v > *lower_) && (!upper_ || v < *upper_);
+  }
+  /// Value range of the slab-start data (enclosure ends for DG-encoded elements, subcell
+  /// averages for FV-encoded ones), each end moved outwards by the certificate round-off
+  /// estimate of its element. For a scalar law the entropy solution from these data stays
+  /// in [lo, hi], so (lo, hi) is an admissible set that contains the data.
+  [[nodiscard]] std::pair<real, real> data_range() const {
+    std::vector<real> lo(ne()), hi(ne());
+    start_ranges(lo, hi);
+    real a = std::numeric_limits<real>::infinity(), b = -a;
+    for (std::size_t e = 0; e < ne(); ++e) {
+      const real rnd = round_off(std::span<const real>(prev_).subspan(e * n1, n1));
+      a = std::min(a, lo[e] - rnd);
+      b = std::max(b, hi[e] + rnd);
+    }
+    return {a, b};
   }
 
   /// Slab-start data: unweighted L2 projection of u0 on every element (as ScalarSlab).
@@ -184,8 +223,9 @@ public:
       for (std::size_t a = 0; a < n1; ++a) U[e * nb + a] = prev_[e * n1 + a];
   }
 
-  /// Accept a converged slab: its tau = +1 trace becomes the slab-start data, with the
-  /// encoding given by the flags it was solved with.
+  /// Accept a slab vector (march_subcell accepts only converged, admissible candidates): its
+  /// tau = +1 trace becomes the slab-start data, with the encoding given by the flags it was
+  /// solved with.
   void accept(std::span<const real> U) {
     expects(U.size() == static_cast<std::size_t>(size()), "SubcellScalarSlab::accept: size");
     for (std::size_t e = 0; e < ne(); ++e) {
@@ -205,8 +245,9 @@ public:
   }
 
   /// Mass change implied by a residual R of the current flag pattern:
-  /// Delta mass = residual_mass(R) exactly (round-off) for ANY iterate, because the face
-  /// fluxes are single valued. DG rows: (dx/2) int int R; FV rows: (dx/2) sum_b sum_a h_a R.
+  /// Delta mass = residual_mass(R) is an exact identity (to round-off) for ANY iterate,
+  /// because the face fluxes are single valued; the mass is therefore conserved to the
+  /// residual mean of the accepted candidate (KINSOL tolerance), not exactly. DG rows: (dx/2) int int R; FV rows: (dx/2) sum_b sum_a h_a R.
   [[nodiscard]] real residual_mass(std::span<const real> R) const {
     real s = 0;
     for (std::size_t e = 0; e < ne(); ++e) {
@@ -262,6 +303,38 @@ public:
     tangent(u.of(self), v.of(self), jv);
     return true;
   }
+  /// KINSOL scaling, the hook of ScalarSlab (L0-D, PLAN.md D16) applied to both row sets:
+  ///   u_scale = 1/s,  s = max(|u^n|, |U0|) over the slab;
+  ///   f_scale_e = uround^(1/3) / rho_e,  rho_e = gamma_nb ||J_e||_inf s,
+  /// with J_e the exact diagonal element block at U0 (DG or FV rows, per the current flags)
+  /// and gamma_n = n u / (1 - n u). The default fnormtol = uround^(1/3) then stops when
+  /// |R_i| <= rho_e, the a-priori rounding level of the row. Without it KINSOL measures the
+  /// residual absolutely (|R| <= 6e-6), which is above the data near vacuum.
+  void scaling(const SlabState& u0, index_t self, std::span<real> u_scale,
+               std::span<real> f_scale) const override {
+    const auto U = u0.of(self);
+    real smag = 0;
+    for (const real x : prev_) smag = std::max(smag, std::abs(x));
+    for (const real x : U) smag = std::max(smag, std::abs(x));
+    if (!(smag > 0) || !std::isfinite(smag)) smag = 1;  // zero data: residual measured absolutely
+    std::fill(u_scale.begin(), u_scale.end(), 1 / smag);
+    constexpr real u = std::numeric_limits<real>::epsilon() / 2;
+    constexpr real gamma = static_cast<real>(nb) * u / (1 - static_cast<real>(nb) * u);
+    const real fnormtol = std::cbrt(std::numeric_limits<real>::epsilon());  // KINSOL uround^(1/3)
+    std::vector<real> B(nb * nb);
+    for (index_t e = 0; e < elements(); ++e) {
+      element_block(U, e, 0, B);
+      real nrm = 0;
+      for (std::size_t r = 0; r < nb; ++r) {
+        real row = 0;
+        for (std::size_t c = 0; c < nb; ++c) row += std::abs(B[r * nb + c]);
+        nrm = std::max(nrm, row);
+      }
+      const real rho = gamma * nrm * smag;
+      const real fs = rho > 0 && std::isfinite(rho) ? fnormtol / rho : 1;
+      std::fill_n(f_scale.begin() + static_cast<std::ptrdiff_t>(off(e)), nb, fs);
+    }
+  }
 
   // ------------------------------------------------------------------ residual, Jacobians
   void residual(std::span<const real> U, std::span<real> r) const {
@@ -305,20 +378,38 @@ public:
   }
 
   // ------------------------------------------------------------------ detection
+  /// Outcome of the a-posteriori test of a slab vector (note section 4). Only exact
+  /// conditions (PLAN.md D19) make an element troubled or the candidate inadmissible; the
+  /// discrete maximum principle is reported (D16).
   struct Detection {
-    std::vector<char> troubled;  ///< newly troubled elements (among the unflagged ones)
-    index_t admissibility = 0;   ///< admissible-range certificate failed
-    index_t dmp_rough = 0;       ///< maximum principle violated and coefficients rough
-    index_t dmp_smooth = 0;      ///< maximum principle violated but smooth: accepted
-    index_t radius = 1;          ///< stencil radius used (elements)
+    std::vector<char> troubled;   ///< DG elements to switch to the subcell fallback
+    index_t refuted = 0;          ///< DG: an attained value outside the admissible range
+    index_t undecided = 0;        ///< DG: certificate undecided (cost cap); flagged, safe side
+    index_t nonfinite = 0;        ///< elements with a non-finite unknown (DG: flagged)
+    index_t fv_inadmissible = 0;  ///< FV: a subcell value outside the admissible range or
+                                  ///< not finite; flagging cannot repair it (candidate inadmissible)
+    // reported only:
+    index_t dmp_violations = 0;  ///< DG: an attained value outside the data range of the domain
+                                 ///< of dependence (beyond the certificate round-off)
+    index_t dmp_undecided = 0;   ///< DG: maximum-principle certificate undecided
+    real dmp_excess = 0;         ///< max attained excess over that data range (lower bound)
+    index_t radius = 1;          ///< domain-of-dependence radius used (elements)
     [[nodiscard]] bool any() const noexcept {
       return std::any_of(troubled.begin(), troubled.end(), [](char c) { return c != 0; });
     }
+    /// An FV element has an inadmissible subcell value. With troubled DG elements present
+    /// this may be caused by their traces at mixed faces; otherwise flags cannot repair it.
+    [[nodiscard]] bool inadmissible() const noexcept { return fv_inadmissible > 0; }
   };
 
   /// A-posteriori detection on a slab vector U solved with the current flags.
-  /// `algebraic_error`: max-norm of the slab residual at U (units of u).
-  [[nodiscard]] Detection detect(std::span<const real> U, real algebraic_error) const {
+  ///   DG element: admissible range certified on the whole space-time element (exact up to the
+  ///               certificate's round-off estimate); refuted or undecided -> troubled.
+  ///   FV element: every subcell value W[b][a] (all time levels) strictly inside the range and
+  ///               finite; otherwise the candidate is inadmissible (D19).
+  ///   Reported: the maximum principle over the domain of dependence (radius()).
+  [[nodiscard]] Detection detect(std::span<const real> U) const {
+    expects(U.size() == static_cast<std::size_t>(size()), "SubcellScalarSlab::detect: size");
     Detection d;
     d.troubled.assign(ne(), 0);
     std::vector<real> lo(ne()), hi(ne());
@@ -326,73 +417,123 @@ public:
     d.radius = radius(U);
     const auto r = static_cast<std::size_t>(d.radius);
     for (std::size_t e = 0; e < ne(); ++e) {
-      if (flag_[e] != 0) continue;
       const auto Ue = U.subspan(e * nb, nb);
-      if ((lower_ && cert2_.certify_above(Ue, *lower_) != cheb::Certificate::certified) ||
-          (upper_ && cert2_.certify_below(Ue, *upper_) != cheb::Certificate::certified)) {
-        d.troubled[e] = 1;
-        ++d.admissibility;
+      const bool finite = std::all_of(Ue.begin(), Ue.end(), [](real x) { return std::isfinite(x); });
+      if (!finite) ++d.nonfinite;
+      if (flag_[e] != 0) {
+        bool ok = finite;
+        if (ok) {
+          const auto W = subcell_values(U, static_cast<index_t>(e));
+          for (const real w : W) ok = ok && admissible_value(w);
+        }
+        if (!ok) ++d.fv_inadmissible;
         continue;
       }
+      if (!finite) {
+        d.troubled[e] = 1;
+        continue;
+      }
+      const cheb::Certificate cl = lower_ ? cert2_.certify_above(Ue, *lower_) : cheb::Certificate::certified;
+      const cheb::Certificate cu = upper_ ? cert2_.certify_below(Ue, *upper_) : cheb::Certificate::certified;
+      if (cl == cheb::Certificate::refuted || cu == cheb::Certificate::refuted) {
+        d.troubled[e] = 1;
+        ++d.refuted;
+        continue;
+      }
+      if (cl == cheb::Certificate::undecided || cu == cheb::Certificate::undecided) {
+        d.troubled[e] = 1;
+        ++d.undecided;
+        continue;
+      }
+      // reported: maximum principle over the domain of dependence, widened by the round-off
+      // estimates of the data range and of the candidate only (no algebraic-error term)
       real m = std::numeric_limits<real>::infinity(), M = -m;
       for (std::size_t s = 0; s <= 2 * r && s < ne(); ++s) {
         const std::size_t q = (e + ne() - (r % ne()) + s) % ne();
         m = std::min(m, lo[q]);
         M = std::max(M, hi[q]);
       }
-      const real delta = algebraic_error;
-      if (cert2_.certify_above(Ue, m - delta) == cheb::Certificate::certified &&
-          cert2_.certify_below(Ue, M + delta) == cheb::Certificate::certified)
-        continue;
-      if (decay_rough(Ue, n1, n1).rough) {
-        d.troubled[e] = 1;
-        ++d.dmp_rough;
-      } else {
-        ++d.dmp_smooth;
+      const real rnd = round_off(Ue);
+      const auto bl = cert2_.certify_above(Ue, m - rnd);
+      const auto bu = cert2_.certify_below(Ue, M + rnd);
+      if (bl == cheb::Certificate::refuted || bu == cheb::Certificate::refuted) {
+        ++d.dmp_violations;
+        if (bl == cheb::Certificate::refuted) d.dmp_excess = std::max(d.dmp_excess, m - cert2_.min(Ue).hi);
+        if (bu == cheb::Certificate::refuted) d.dmp_excess = std::max(d.dmp_excess, cert2_.max(Ue).lo - M);
+      } else if (bl == cheb::Certificate::undecided || bu == cheb::Certificate::undecided) {
+        ++d.dmp_undecided;
       }
     }
     return d;
   }
 
-  /// Flagged elements whose slab-start polynomial (after accept) is a legitimate DG datum:
-  /// admissible, inside the range of the data of itself and its two neighbours, not rough.
+  /// Admissibility of the slab-start data (input check): DG-encoded elements by the
+  /// certificate on the trace polynomial, FV-encoded elements by their subcell averages.
+  /// Returns the number of elements with a refuted certificate or an inadmissible or
+  /// non-finite subcell value; `undecided` receives the number of undecided certificates.
+  [[nodiscard]] index_t inadmissible_start(index_t* undecided = nullptr) const {
+    index_t bad = 0, und = 0;
+    for (std::size_t e = 0; e < ne(); ++e) {
+      if (enc_fv_[e] != 0) {
+        const auto w = start_subcells(static_cast<index_t>(e));
+        if (!std::all_of(w.begin(), w.end(), [&](real x) { return admissible_value(x); })) ++bad;
+        continue;
+      }
+      const auto c = std::span<const real>(prev_).subspan(e * n1, n1);
+      const auto cl = lower_ ? cert1_.certify_above(c, *lower_) : cheb::Certificate::certified;
+      const auto cu = upper_ ? cert1_.certify_below(c, *upper_) : cheb::Certificate::certified;
+      const bool finite = std::all_of(c.begin(), c.end(), [](real x) { return std::isfinite(x); });
+      if (!finite || cl == cheb::Certificate::refuted || cu == cheb::Certificate::refuted)
+        ++bad;
+      else if (cl == cheb::Certificate::undecided || cu == cheb::Certificate::undecided)
+        ++und;
+    }
+    if (undecided != nullptr) *undecided = und;
+    return bad;
+  }
+
+  /// Flagged elements whose slab-end polynomial (after accept) is admissible DG data: the
+  /// admissible range is certified on the whole element (the same exact test as for DG
+  /// candidates; undecided keeps the flag).
   [[nodiscard]] std::vector<char> releasable() const {
     std::vector<char> rel(ne(), 0);
-    std::vector<real> lo(ne()), hi(ne());
-    start_ranges(lo, hi);
     for (std::size_t e = 0; e < ne(); ++e) {
       if (flag_[e] == 0) continue;
       const auto c = std::span<const real>(prev_).subspan(e * n1, n1);
-      const real m = std::min({lo[left(e)], lo[e], lo[right(e)]});
-      const real M = std::max({hi[left(e)], hi[e], hi[right(e)]});
+      const bool finite = std::all_of(c.begin(), c.end(), [](real x) { return std::isfinite(x); });
       const bool adm =
+          finite &&
           (!lower_ || cert1_.certify_above(c, *lower_) == cheb::Certificate::certified) &&
           (!upper_ || cert1_.certify_below(c, *upper_) == cheb::Certificate::certified);
-      // closed range test via the enclosure ends (the subcell values attain m and M)
-      const bool in_range = cert1_.min(c).lo >= m - round_off(c) && cert1_.max(c).hi <= M + round_off(c);
-      rel[e] = (adm && in_range && !decay_rough(c, n1).rough) ? 1 : 0;
+      rel[e] = adm ? 1 : 0;
     }
     return rel;
   }
 
-  /// ceil(CFL): number of elements spanned by the physical domain of dependence of a slab,
-  /// from the wave-speed bound at the padded nodes of U and of the slab-start data.
+  /// ceil(nu lambda_max): number of elements spanned by the physical domain of dependence of
+  /// a slab. lambda_max = max(max_speed(lo), max_speed(hi)) over the value range [lo, hi] of
+  /// the slab-start data and of U, which bounds max_speed on [lo, hi] when max_speed is
+  /// convex in u (|f'| for a convex or linear flux: Burgers, linear advection). Value
+  /// ranges: enclosure ends for DG polynomials, subcell values for FV elements and
+  /// FV-encoded start data (their polynomials are not data, note section 5.1).
   [[nodiscard]] index_t radius(std::span<const real> U) const {
-    real smax = 0;
+    std::vector<real> lo(ne()), hi(ne());
+    start_ranges(lo, hi);
+    real vmin = *std::min_element(lo.begin(), lo.end());
+    real vmax = *std::max_element(hi.begin(), hi.end());
     for (std::size_t e = 0; e < ne(); ++e) {
-      for (std::size_t kt = 0; kt < g1; ++kt)
-        for (std::size_t kx = 0; kx < g1; ++kx) {
-          real u = 0;
-          for (std::size_t b = 0; b < n1; ++b)
-            for (std::size_t a = 0; a < n1; ++a) u += Vg_(kt, b) * Vg_(kx, a) * U[e * nb + b * n1 + a];
-          smax = std::max(smax, law_.max_speed(u));
+      const auto Ue = U.subspan(e * nb, nb);
+      if (flag_[e] != 0) {
+        for (const real w : subcell_values(U, static_cast<index_t>(e))) {
+          vmin = std::min(vmin, w);
+          vmax = std::max(vmax, w);
         }
-      for (std::size_t kx = 0; kx < g1; ++kx) {
-        real u = 0;
-        for (std::size_t a = 0; a < n1; ++a) u += Vg_(kx, a) * prev_[e * n1 + a];
-        smax = std::max(smax, law_.max_speed(u));
+      } else {
+        vmin = std::min(vmin, cert2_.min(Ue).lo);
+        vmax = std::max(vmax, cert2_.max(Ue).hi);
       }
     }
+    const real smax = std::max(law_.max_speed(vmin), law_.max_speed(vmax));
     const real cfl = dt_ / mesh_.dx() * smax;
     if (!std::isfinite(cfl)) return elements();
     return std::clamp<index_t>(static_cast<index_t>(std::ceil(cfl)), 1, elements());
@@ -415,7 +556,7 @@ private:
     for (std::size_t i = 0; i < nb; ++i) out[i] = {U[e * nb + i], seed ? V[e * nb + i] : 0.0};
   }
 
-  /// Range of the slab-start data per element: subcell values (FV encoding) or the rigorous
+  /// Range of the slab-start data per element: subcell values (FV encoding) or the
   /// enclosure ends of the polynomial (DG encoding).
   void start_ranges(std::vector<real>& lo, std::vector<real>& hi) const {
     for (std::size_t e = 0; e < ne(); ++e) {
@@ -615,130 +756,243 @@ private:
 struct SubcellMarchOptions {
   SlabSystem::Preconditioner preconditioner = SlabSystem::Preconditioner::line;
   /// Keep the flags of the previous slab as the first guess and release elements whose
-  /// data became a legitimate DG datum (true), or start every slab unflagged (false).
+  /// slab-end polynomial is certified admissible (true), or start every slab unflagged.
   bool sticky = true;
   /// KINSOL options. The defaults are KINSOL's own tolerances (PLAN.md D16) with the
-  /// pseudo-transient continuation fallback of the solver module switched on.
+  /// pseudo-transient continuation fallback of the solver module switched on (D24).
   solver::KinsolOptions kinsol = [] {
     solver::KinsolOptions o;
     o.ptc.mode = solver::PtcMode::fallback;
     return o;
   }();
+  /// D24 recovery of a candidate that more flags cannot repair (not converged with every
+  /// element FV, or an inadmissible FV subcell value): one re-solve with PTC from the
+  /// initial guess (PtcMode::only; same equations, same tests). On by default; skipped when
+  /// the failed solve already ran PTC from the initial guess (the `fallback` mode above).
+  bool ptc_retry = true;
+  /// D24 opt-in: if the slab still fails, split it into two slabs of half the size, at most
+  /// `max_subdivisions` levels deep. Path parameters: they change how a slab is reached,
+  /// never what is accepted.
+  bool halve_dt = false;
+  int max_subdivisions = 5;
 };
 
 struct SubcellMarchStats {
-  index_t slabs = 0;
+  index_t slabs = 0;           ///< accepted slabs (sub-slabs of a subdivision count singly)
   long solves = 0;             ///< Newton solves (>= slabs; extra ones are re-solves)
   long newton = 0;             ///< nonlinear iterations, all solves
   long krylov = 0;             ///< Krylov iterations, all solves
-  long failed_solves = 0;      ///< candidates rejected because the solver did not converge
+  long failed_solves = 0;      ///< solves that did not converge
   long max_solves_per_slab = 0;
-  long troubled_element_slabs = 0;  ///< sum over slabs of the number of FV elements
-  index_t admissibility = 0, dmp_rough = 0, dmp_smooth = 0, released = 0;
-  bool converged = true;       ///< every slab was accepted
+  long troubled_element_slabs = 0;  ///< sum over accepted slabs of the number of FV elements
+  // detection, summed over all tested candidates (Detection)
+  index_t refuted = 0;          ///< DG elements flagged: admissibility refuted (exact)
+  index_t undecided = 0;        ///< DG elements flagged: certificate undecided (cost cap)
+  index_t nonfinite = 0;        ///< elements with non-finite unknowns
+  index_t fv_inadmissible = 0;  ///< FV elements with an inadmissible subcell value
+  index_t dmp_violations = 0;   ///< reported: DG elements outside the domain-of-dependence range
+  index_t dmp_undecided = 0;    ///< reported
+  real dmp_max_excess = 0;      ///< reported: largest attained excess, accepted candidates
+  index_t released = 0;
+  // recovery (D24)
+  long inadmissible_candidates = 0;  ///< converged candidates rejected as inadmissible
+  long ptc_retries = 0;
+  long subdivisions = 0;             ///< slabs split in two
+  long start_undecided = 0;          ///< undecided certificates of the initial data (reported)
+  bool converged = true;  ///< every slab was accepted
   std::string first_failure;
   real max_mass_defect = 0;    ///< max |Delta mass - residual_mass(R)| over slabs (round-off)
   real max_residual_mass = 0;  ///< max |residual_mass(R)| over slabs (solver tolerance)
   real max_fnorm = 0;          ///< max ||R||_inf of the accepted slabs
 };
 
+namespace detail {
+
+/// One slab of size slab.dt() with the a-posteriori loop; flags in/out. Returns true and
+/// leaves the accepted candidate in U, or false (flags undefined, message in `why`).
+template <ScalarLaw Law, std::size_t N>
+bool subcell_slab_attempt(solver::KinsolSolver& kin, SlabSystem& sys,
+                          SubcellScalarSlab<Law, N>& slab, const SubcellMarchOptions& mo,
+                          std::vector<char>& flags, std::vector<real>& U, std::vector<real>& R,
+                          SubcellMarchStats& st, std::string& why) {
+  const std::size_t K = flags.size();
+  long solves = 0;
+  bool ptc_only = false, retried = false;
+  auto finite = [](std::span<const real> v) {
+    return std::all_of(v.begin(), v.end(), [](real x) { return std::isfinite(x); });
+  };
+  auto all_fv = [&] { return std::all_of(flags.begin(), flags.end(), [](char c) { return c != 0; }); };
+  // Recovery of a candidate that flags cannot repair: one PTC-only re-solve (D24), unless
+  // the failed solve already went through PTC from the initial guess (fallback mode).
+  bool last_used_ptc = false;
+  auto retry = [&](const std::string& reason) {
+    const bool ptc_from_guess = last_used_ptc && mo.kinsol.ptc.restart_from_initial_guess;
+    if (mo.ptc_retry && !retried && !ptc_from_guess) {
+      retried = true;
+      ptc_only = true;
+      ++st.ptc_retries;
+      return true;
+    }
+    why = reason;
+    return false;
+  };
+  for (;;) {
+    slab.set_flags(flags);
+    slab.initial_guess(U);
+    if (ptc_only) {
+      solver::PtcOptions p = mo.kinsol.ptc;
+      p.mode = solver::PtcMode::only;
+      kin.set_ptc(p);
+    }
+    const solver::SolveResult r = kin.solve(U);
+    if (ptc_only) {
+      kin.set_ptc(mo.kinsol.ptc);
+      ptc_only = false;
+    }
+    last_used_ptc = r.used_ptc;
+    ++solves;
+    ++st.solves;
+    st.newton += r.stats.nonlinear_iterations;
+    st.krylov += r.stats.linear_iterations;
+    st.max_solves_per_slab = std::max(st.max_solves_per_slab, solves);
+    std::vector<char> add(K, 0);
+    if (!r.converged()) {
+      ++st.failed_solves;
+      if (all_fv()) {
+        if (retry("not converged with every element FV: " + r.message)) continue;
+        return false;
+      }
+      // Detection on the last iterate (not a solution; its radius is that of the iterate).
+      if (finite(U)) {
+        const auto d = slab.detect(U);
+        add = d.troubled;
+        for (index_t w = 0; w < d.radius; ++w) {
+          const std::vector<char> old = add;
+          for (std::size_t e = 0; e < K; ++e)
+            if (old[(e + 1) % K] != 0 || old[(e + K - 1) % K] != 0) add[e] = 1;
+        }
+      }
+    } else {
+      const auto d = slab.detect(U);
+      st.refuted += d.refuted;
+      st.undecided += d.undecided;
+      st.nonfinite += d.nonfinite;
+      st.fv_inadmissible += d.fv_inadmissible;
+      st.dmp_violations += d.dmp_violations;
+      st.dmp_undecided += d.dmp_undecided;
+      // An FV element can be inadmissible because a DG neighbour of the same candidate is
+      // (its trace enters the mixed face): flag the troubled DG elements first. Only when no
+      // DG element is troubled is the candidate inadmissible beyond repair by flags.
+      if (!d.any() && d.inadmissible()) {
+        ++st.inadmissible_candidates;
+        if (retry("inadmissible FV subcell values in " + std::to_string(d.fv_inadmissible) +
+                  " element(s)"))
+          continue;
+        return false;
+      }
+      if (!d.any()) {
+        sys.residual(U, R);
+        real fn = 0;
+        for (const real v : R) fn = std::max(fn, std::abs(v));
+        st.max_fnorm = std::max(st.max_fnorm, fn);
+        st.dmp_max_excess = std::max(st.dmp_max_excess, d.dmp_excess);
+        return true;
+      }
+      add = d.troubled;
+    }
+    bool grew = false;
+    for (std::size_t e = 0; e < K; ++e)
+      if (add[e] != 0 && flags[e] == 0) {
+        flags[e] = 1;
+        grew = true;
+      }
+    if (!grew) std::fill(flags.begin(), flags.end(), char{1});  // last resort: all FV
+  }
+}
+
+/// Advance by one slab of size h; on failure split it (opt-in, D24).
+template <ScalarLaw Law, std::size_t N>
+bool subcell_advance(solver::KinsolSolver& kin, SlabSystem& sys, SubcellScalarSlab<Law, N>& slab,
+                     const SubcellMarchOptions& mo, std::vector<char>& flags, std::vector<real>& U,
+                     std::vector<real>& R, SubcellMarchStats& st, real h, int level,
+                     const std::function<void(std::span<const real>)>& on_slab) {
+  const std::size_t K = flags.size();
+  slab.set_dt(h);
+  if (!mo.sticky) std::fill(flags.begin(), flags.end(), char{0});
+  const std::vector<char> start = flags;
+  std::string why;
+  if (!subcell_slab_attempt(kin, sys, slab, mo, flags, U, R, st, why)) {
+    flags = start;
+    slab.set_flags(flags);
+    if (mo.halve_dt && level < mo.max_subdivisions) {
+      ++st.subdivisions;
+      return subcell_advance(kin, sys, slab, mo, flags, U, R, st, h / 2, level + 1, on_slab) &&
+             subcell_advance(kin, sys, slab, mo, flags, U, R, st, h / 2, level + 1, on_slab);
+    }
+    st.converged = false;
+    st.first_failure = "slab at t = " + std::to_string(slab.time()) + ", dt = " +
+                       std::to_string(h) + ": " + why;
+    return false;
+  }
+  ++st.slabs;
+  for (const char c : flags) st.troubled_element_slabs += c != 0 ? 1 : 0;
+  if (on_slab) on_slab(U);
+  sys.residual(U, R);
+  const real m0 = slab.mass();
+  const real dm_res = slab.residual_mass(R);
+  slab.accept(U);
+  const real dm = slab.mass() - m0;
+  st.max_residual_mass = std::max(st.max_residual_mass, std::abs(dm_res));
+  st.max_mass_defect = std::max(st.max_mass_defect, std::abs(dm - dm_res));
+  if (mo.sticky) {
+    const auto rel = slab.releasable();
+    for (std::size_t e = 0; e < K; ++e)
+      if (rel[e] != 0) {
+        flags[e] = 0;
+        ++st.released;
+      }
+    // released elements are DG data from now on
+    slab.set_flags(flags);
+    slab.mark_start_encoding(flags);
+  }
+  return true;
+}
+
+}  // namespace detail
+
 /// March nsteps slabs of size dt with the a-posteriori troubled-cell loop:
-///   solve with frozen flags -> detect -> flag the new troubled elements -> re-solve.
-/// Flags only grow within a slab, so at most (elements + 1) solves are needed; a candidate
-/// on which the solver fails is treated as inadmissible (flag what the detector finds on
-/// the last iterate, widened by the domain of dependence; if nothing, flag everything).
+///   solve with frozen flags -> detect -> flag the newly troubled DG elements -> re-solve.
+/// Flags only grow within a slab attempt, so at most (elements + 1) solves are needed. A
+/// candidate on which the solver fails flags what the detector finds on the last iterate,
+/// widened by the domain of dependence (if nothing, everything). A candidate that flags
+/// cannot repair (inadmissible FV subcell values, or no convergence with every element FV)
+/// is never accepted: D24 recovery (PTC retry, then optional subdivision), else the march
+/// stops with converged = false. Inadmissible slab-start data stop the march before the
+/// first solve (input error).
 template <ScalarLaw Law, std::size_t N>
 SubcellMarchStats march_subcell(
     solver::Context& ctx, SubcellScalarSlab<Law, N>& slab, index_t nsteps, real dt,
     const SubcellMarchOptions& mo = {},
     const std::function<void(std::span<const real>)>& on_slab = {}) {
+  expects(dt > 0, "march_subcell: dt > 0");
+  SubcellMarchStats st;
+  index_t und = 0;
+  if (const index_t bad = slab.inadmissible_start(&und); bad > 0) {
+    st.converged = false;
+    st.first_failure = "inadmissible slab-start data in " + std::to_string(bad) + " element(s)";
+    return st;
+  }
+  st.start_undecided = und;
   slab.set_dt(dt);
   SlabSystem sys;
   sys.add(slab);
   solver::KinsolSolver kin(ctx, sys.problem({mo.preconditioner, true}), mo.kinsol);
   const auto n = static_cast<std::size_t>(sys.size());
-  const auto K = static_cast<std::size_t>(slab.elements());
   std::vector<real> U(n), R(n);
-  std::vector<char> flags(K, 0);
-  SubcellMarchStats st;
-  auto finite = [](std::span<const real> v) {
-    return std::all_of(v.begin(), v.end(), [](real x) { return std::isfinite(x); });
-  };
-  for (index_t s = 0; s < nsteps; ++s) {
-    if (!mo.sticky) std::fill(flags.begin(), flags.end(), char{0});
-    long solves = 0;
-    bool accepted = false;
-    while (!accepted) {
-      slab.set_flags(flags);
-      slab.initial_guess(U);
-      const solver::SolveResult r = kin.solve(U);
-      ++solves;
-      ++st.solves;
-      st.newton += r.stats.nonlinear_iterations;
-      st.krylov += r.stats.linear_iterations;
-      const bool all = std::all_of(flags.begin(), flags.end(), [](char c) { return c != 0; });
-      std::vector<char> add(K, 0);
-      if (!r.converged()) {
-        ++st.failed_solves;
-        if (all) {
-          st.converged = false;
-          st.first_failure = r.message;
-          return st;
-        }
-        if (finite(U)) {
-          const auto d = slab.detect(U, 0.0);
-          add = d.troubled;
-          for (index_t w = 0; w < d.radius; ++w) {
-            const std::vector<char> old = add;
-            for (std::size_t e = 0; e < K; ++e)
-              if (old[(e + 1) % K] != 0 || old[(e + K - 1) % K] != 0) add[e] = 1;
-          }
-        }
-      } else {
-        sys.residual(U, R);
-        real fn = 0;
-        for (const real v : R) fn = std::max(fn, std::abs(v));
-        const auto d = slab.detect(U, fn);
-        st.admissibility += d.admissibility;
-        st.dmp_rough += d.dmp_rough;
-        st.dmp_smooth += d.dmp_smooth;
-        if (!d.any()) {
-          st.max_fnorm = std::max(st.max_fnorm, fn);
-          accepted = true;
-          break;
-        }
-        add = d.troubled;
-      }
-      bool grew = false;
-      for (std::size_t e = 0; e < K; ++e)
-        if (add[e] != 0 && flags[e] == 0) {
-          flags[e] = 1;
-          grew = true;
-        }
-      if (!grew) std::fill(flags.begin(), flags.end(), char{1});  // last resort: all FV
-    }
-    st.max_solves_per_slab = std::max(st.max_solves_per_slab, solves);
-    ++st.slabs;
-    for (const char c : flags) st.troubled_element_slabs += c != 0 ? 1 : 0;
-    if (on_slab) on_slab(U);
-    const real m0 = slab.mass();
-    const real dm_res = slab.residual_mass(R);
-    slab.accept(U);
-    const real dm = slab.mass() - m0;
-    st.max_residual_mass = std::max(st.max_residual_mass, std::abs(dm_res));
-    st.max_mass_defect = std::max(st.max_mass_defect, std::abs(dm - dm_res));
-    if (mo.sticky) {
-      const auto rel = slab.releasable();
-      for (std::size_t e = 0; e < K; ++e)
-        if (rel[e] != 0) {
-          flags[e] = 0;
-          ++st.released;
-        }
-      // released elements are DG data from now on
-      slab.set_flags(flags);
-      slab.mark_start_encoding(flags);
-    }
-  }
+  std::vector<char> flags(slab.flags().begin(), slab.flags().end());
+  for (index_t s = 0; s < nsteps; ++s)
+    if (!detail::subcell_advance(kin, sys, slab, mo, flags, U, R, st, dt, 0, on_slab)) break;
+  slab.set_dt(dt);
   return st;
 }
 

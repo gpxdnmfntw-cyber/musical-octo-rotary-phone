@@ -2,29 +2,38 @@
 // Range certificates for Chebyshev series on [-1,1] and [-1,1]^2. Owner: WP L1-D.
 //
 // For p = sum_{k,j} c[k][j] T_j(xi) T_k(tau) and any box B, |T_n| <= 1 on the reference
-// interval gives the rigorous enclosure
+// interval gives the enclosure (exact in real arithmetic)
 //     c00 - S <= p <= c00 + S   on [-1,1]^2,   S = sum_{(k,j) != (0,0)} |c[k][j]|,
-// which is exact for constants and exact in each variable for series of degree 1. Applied
+// which is attained for series of degree 1 in each variable without a mixed term. Applied
 // to the Chebyshev coefficients of p restricted to a sub-box (the restriction of a
-// polynomial is a polynomial, so the re-expansion is exact), it converges quadratically
-// in the box size. RangeCertifier bisects adaptively (depth first, allocation-free after
-// construction) and either
+// polynomial is a polynomial, so the re-expansion is exact in real arithmetic), it
+// converges quadratically in the box size. RangeCertifier bisects adaptively (depth first,
+// allocation-free after construction) and either
 //   * certifies  min p > threshold  (every leaf has lower bound > threshold),
 //   * refutes it (a sampled value <= threshold is found: corners and centre of a box), or
 //   * encloses the minimum, lo <= min p <= hi, with hi an attained value.
 // Cost of a certificate: O(1) boxes when the margin min p - threshold is comparable with the
 // variation of p; O(log(variation/margin)) levels for an isolated minimiser; if p comes
-// within a margin of the threshold along a curve (2D), O(sqrt(variation/margin)) boxes,
-// capped by `max_boxes`, after which the answer is `undecided`.
+// within a margin of the threshold along a curve (2D), O(sqrt(variation/margin)) boxes.
 // The data stay Chebyshev throughout (D15): a box is represented by the Chebyshev
 // coefficients of the restriction, obtained with the half-interval restriction matrices
 // (values at the CGL nodes of the half interval, then the DCT-I).
 //
-// Floating point: the bounds are computed in double precision without directed rounding.
-// Every lower bound is reduced by the first-order round-off estimate
+// Floating point: the bounds are computed in double precision without directed rounding,
+// and the restriction matrices are themselves rounded. Every lower bound is reduced by the
+// first-order round-off estimate
 //     rnd = 8 eps (depth + 1) n0 n1 sum |c_root|
-// (each restriction is a matrix product with entries of size O(1)); this is an estimate,
-// not interval arithmetic. A box is never split below `max_depth` = 48 levels.
+// (each restriction is a matrix product with entries of size O(1)). This is an estimate,
+// not interval arithmetic: "certified" below means certified up to this estimate.
+//
+// Path parameters (they decide how much work is done, never what is certified; PLAN.md
+// D24): `max_depth` = 48 and `max_boxes`. A box that is not decided when either limit is
+// reached ends the search with `undecided` (enclosure: `resolved = false`, lo stays a lower
+// bound). Callers must count `undecided` separately from `refuted` and resolve it to the
+// safe side; dg::SubcellScalarSlab switches such an element to the subcell fallback and
+// reports the count. A cap derived from the rounding level bounds nothing useful: by
+// Prop. 3.2 of the note a minimum attained along a curve within a margin of the order of
+// rnd needs O(sqrt(variation / rnd)) ~ 1e7 boxes (note section 3).
 //
 // Layout: c[k * n0 + j], j = xi-degree (fastest, extent n0), k = tau-degree (extent n1),
 // as for the space-time element arrays of stdg::dg. n1 = 1 gives the 1D case.
@@ -42,9 +51,9 @@
 namespace stdg::cheb {
 
 enum class Certificate {
-  certified,  ///< min over the box is > threshold
-  refuted,    ///< a point with value <= threshold was found
-  undecided,  ///< depth limit reached within round-off of the threshold
+  certified,  ///< min over the box is > threshold (up to the round-off estimate)
+  refuted,    ///< a point with value <= threshold was found (non-finite data: refuted)
+  undecided,  ///< max_depth or max_boxes reached before a decision
 };
 
 /// Enclosure lo <= min p <= hi of the minimum of a series (hi is an attained value).
@@ -83,9 +92,10 @@ inline std::vector<real> half_restriction_matrix(std::size_t n, bool upper) {
 class RangeCertifier {
 public:
   static constexpr int max_depth = 48;
-  /// Cost cap: after this many boxes no box is split any more, so a certificate that was
-  /// not reached reads `undecided` and an enclosure is returned unresolved (lo stays
-  /// rigorous). Callers treat `undecided` like `refuted` (safe side).
+  /// Cost cap (path parameter): after this many boxes no box is split any more, so a
+  /// certificate that was not reached reads `undecided` and an enclosure is returned
+  /// unresolved (lo stays a lower bound). Callers count `undecided` separately and resolve
+  /// it to the safe side.
   long max_boxes = 4096;
 
   RangeCertifier(std::size_t n0, std::size_t n1 = 1)

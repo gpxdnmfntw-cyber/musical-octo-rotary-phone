@@ -70,7 +70,7 @@ STDG_TEST(min_enclosure_random) {
       const real bm = brute_min(c, n0, n1, n1 > 1 ? 200 : 4000);
       STDG_CHECK(e.resolved);
       STDG_CHECK(e.lo <= e.hi);
-      STDG_CHECK(e.lo <= bm + 1e-14);             // rigorous lower bound
+      STDG_CHECK(e.lo <= bm + 1e-14);             // lower bound
       STDG_CHECK(e.hi - e.lo <= tol + 1e-10);     // tight (round-off estimate ~ 1e-11)
       const auto M = cert.max(c, tol);
       std::vector<real> neg(c);
@@ -112,6 +112,16 @@ STDG_TEST(certify_thresholds) {
     // "undecided" (never a wrong "refuted")
     const auto cs = cert.certify_above(ps, 0.0);
     STDG_CHECK(s >= 1e-3 ? cs == Certificate::certified : cs != Certificate::refuted);
+    if (s < 1e-3) {
+      // the cap is a path parameter: it decides cost and `undecided`, never a wrong answer
+      RangeCertifier big(N + 1, N + 1);
+      big.max_boxes = 1L << 22;
+      const auto cb = big.certify_above(ps, 0.0);
+      std::printf("  margin %.0e on a curve: cap %ld -> %s, cap %ld -> %s\n", s, cert.max_boxes,
+                  cs == Certificate::certified ? "certified" : "undecided", big.max_boxes,
+                  cb == Certificate::certified ? "certified" : "undecided");
+      STDG_CHECK(cb == Certificate::certified);
+    }
     ps[0] -= 2 * s;
     STDG_CHECK(cert.certify_above(ps, 0.0) == Certificate::refuted);
     STDG_CHECK(cert.certify_below(ps, 10.0) == Certificate::certified);
