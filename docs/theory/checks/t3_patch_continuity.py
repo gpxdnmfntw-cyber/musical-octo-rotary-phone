@@ -7,7 +7,7 @@ potential f that is represented by two Chebyshev patches meeting at x = 1.
      error of the derivative).  If the root of P(x) = P* falls into the jump,
      Newton cannot reduce the residual below ~eta/2 (it cycles) (R9.1).
  (b) Partition-of-unity blend of the two potentials on the overlap with a C^2
-     weight: the blended potential is C^2, P is C^1, Newton converges
+     weight (stored and evaluated as a Chebyshev series, D15): the blended potential is C^2, P is C^1, Newton converges
      quadratically to the unique root (P9.2), and the blend error obeys the
      Leibniz bound of P9.2.
 """
@@ -42,14 +42,17 @@ A, B = Patch1(0.4, 1.15, N), Patch1(0.85, 2.0, N)
 a, b = 0.85, 1.15                                        # overlap
 
 
+# Quintic smoothstep as a Chebyshev series in tau = 2 u - 1 (D15; exact rational
+# coefficients, verified in t3_blend.py): W = 1/2 + (75/128) T1 - (25/256) T3 + (3/256) T5.
+W_CHEB = np.array([1 / 2, 75 / 128, 0, -25 / 256, 0, 3 / 256])
+
+
 def weight(t):
-    """C^2 quintic smoothstep: w = 1 for t <= a, 0 for t >= b; returns w, w', w''."""
-    u = np.clip((t - a) / (b - a), 0.0, 1.0)
-    h = 1.0 / (b - a)
-    w = 1 - (10 * u ** 3 - 15 * u ** 4 + 6 * u ** 5)
-    w1 = -(30 * u ** 2 - 60 * u ** 3 + 30 * u ** 4) * h
-    w2 = -(60 * u - 180 * u ** 2 + 120 * u ** 3) * h * h
-    return w, w1, w2
+    """C^2 weight: w = 1 for t <= a, 0 for t >= b; returns w, w', w'' (Clenshaw on the Chebyshev series)."""
+    tau = np.clip(2 * (t - a) / (b - a) - 1, -1.0, 1.0)
+    h = 2.0 / (b - a)
+    return (1 - C.chebval(tau, W_CHEB), -C.chebval(tau, C.chebder(W_CHEB)) * h,
+            -C.chebval(tau, C.chebder(W_CHEB, 2)) * h * h)
 
 
 def P_switch(t, m, xs):
@@ -126,6 +129,10 @@ chk.ok(all(act[m] <= bound[m] * (1 + 1e-9) for m in range(3)),
        "P9.2: blend errors of value, first and second derivative obey the Leibniz bound")
 chk.ok(abs(W1 * (b - a) - 1.875) < 1e-3 and abs(W2 * (b - a) ** 2 - 5.7735) < 1e-2,
        "quintic smoothstep constants: max|w'| = 1.875/L, max|w''| = 5.774/L^2 (L = overlap width)")
+uu = np.linspace(0, 1, 1001)
+mono = 10 * uu ** 3 - 15 * uu ** 4 + 6 * uu ** 5
+chk.ok(np.max(np.abs(C.chebval(2 * uu - 1, W_CHEB) - mono)) < 1e-14,
+       "the Chebyshev series of the weight equals the quintic smoothstep 10u^3 - 15u^4 + 6u^5 (to rounding)")
 # continuity of the blend at the ends of the overlap
 jmp = max(abs(float(blend(np.array(a + 1e-12), m) - A.d(a, m))) for m in range(3))
 jmp = max(jmp, max(abs(float(blend(np.array(b - 1e-12), m) - B.d(b, m))) for m in range(3)))

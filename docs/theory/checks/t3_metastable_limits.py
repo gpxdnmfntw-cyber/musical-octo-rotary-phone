@@ -207,9 +207,9 @@ chk.ok(abs(float(tc.region3(tc.region1(float(tc.psat(550.0)), 550.0)["rho"], 550
            - float(tc.psat(550.0))) > 10e6,
        "region 3 cannot be continued far below 623.15 K (liquid branch off by > 10 MPa at 550 K)")
 
-print("  Mismatch region 3 - region 1 on the boundary T = 623.15 K (same p, 16.6..100 MPa):")
+print("  Mismatch region 3 - region 1 on the boundary T = 623.15 K (same p, p_sat = 16.529..100 MPa, 400 points):")
 m13 = {}
-for pM in np.linspace(16.6, 100.0, 60):
+for pM in np.linspace(float(tc.psat(623.15)) / 1e6, 100.0, 400):
     p = pM * 1e6
     a1 = tc.region1(p, 623.15)
     r3 = brentq(lambda r: float(tc.region3(r, 623.15)["p"]) - p, 520.0, 900.0, xtol=1e-10)
