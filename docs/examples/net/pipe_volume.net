@@ -1,0 +1,37 @@
+stdg-net 1
+# A mass-flow inlet feeds a pipe with a sudden expansion (piecewise area law, area jump at
+# s = 2) that discharges into a 0D volume; the volume has a closed-end stub and drains
+# through a second pipe into a reservoir.
+
+pipe INLET
+  point 0 0 0
+  point 1 0 0.5
+  point 2 0 1.0
+  point 3 0 1.5
+  point 4 0 2.0
+  area piece 0 2 const 0.002
+  area piece 2 end const 0.008
+  degree 4
+  elements 6
+endpipe
+
+pipe DRAIN
+  point 0 0 0
+  point 0 0 -3
+  area cheb 0.02 0.005 0.001
+  degree 4
+  h_max 1.0
+endpipe
+
+pipe STUB
+  point 0 0 0
+  point 0 1 0
+  area const 0.001
+  degree 2
+  elements 1
+endpipe
+
+massflow IN INLET:start mdot=ramp(0,1,0,5.0) T=500
+volume TANK INLET:end DRAIN:start STUB:start V=4.0
+reservoir SINK DRAIN:end p=2.0e5 T=320
+wall CAP STUB:end
