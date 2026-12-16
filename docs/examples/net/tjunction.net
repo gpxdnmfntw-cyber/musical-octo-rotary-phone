@@ -1,0 +1,38 @@
+stdg-net 1
+# T-junction: a reservoir feeds a header pipe that splits into a straight run and a
+# perpendicular branch with a throttling valve; both leave through back-pressure boundaries.
+
+gravity 0 0 -9.80665
+
+pipe HEADER
+  point 0 0 0
+  point 2 0 0
+  area const 0.01
+  degree 3
+  h_max 0.5
+endpipe
+
+pipe RUN
+  point 2 0 0
+  point 5 0 0
+  area linear 0.01 0.005   # nozzle-like contraction
+  degree 3
+  h_max 0.5
+endpipe
+
+pipe BRANCH
+  point 2 0 0
+  point 2 3 0
+  point 2 3 1
+  corner 1
+  area const 0.004
+  degree 3
+  h_max 0.5
+endpipe
+
+valve THROTTLE open=ramp(0,5,1,0.25) k_open=0.2
+
+reservoir SRC HEADER:start p=1.5e5 T=300
+junction T1 HEADER:end RUN:start k=0.1 BRANCH:start k_in=0.5 k_out=0.8 valve=THROTTLE
+outflow OUT1 RUN:end p=1.0e5
+outflow OUT2 BRANCH:end p=cheb(0,10,1.0e5,2e3)
