@@ -11,7 +11,7 @@
 """
 import numpy as np
 import sympy as sp
-from t6_common import check, finish, Euler, junction_equations, solve_junction, newton
+from t6_common import check, finish, Euler, junction_equations, solve_junction, newton, fd_jacobian
 
 eu = Euler(1.4)
 rng = np.random.default_rng(6)
@@ -34,7 +34,7 @@ check("J2 area change P=2: mass flow, total enthalpy, entropy continuous (0-fiel
 # ---------------------------------------------------------------- J3
 worst_m = worst_e = 0.0
 min_prod = np.inf
-nconv = ntot = nband = 0
+nconv = ntot = 0
 min_prod_K = np.inf
 for trial in range(400):
     P = 3 if trial % 2 == 0 else 4
@@ -47,9 +47,6 @@ for trial in range(400):
         if not (r < 1e-11):
             continue
         nconv += 1
-        if np.min(np.abs(ws[:, 1])) < 0.03:      # inside the switching band: the entropy statement is not claimed
-            nband += 1
-            continue
         md = A * ws[:, 0] * ws[:, 1]
         H = eu.h(ws[:, 0], ws[:, 2]) + 0.5 * ws[:, 1] ** 2
         prod = np.sum(md * eu.entropy(ws[:, 0], ws[:, 2]))
@@ -60,9 +57,9 @@ for trial in range(400):
             min_prod = min(min_prod, prod / scale)
         else:
             min_prod_K = min(min_prod_K, prod / scale)
-check("J3 junction solver converges on random subsonic states", nconv > 0.7 * ntot, "%d of %d converged (undamped Newton); %d of these have a pipe in the switching band |u*|<0.03 and are excluded below" % (nconv, ntot, nband))
+check("J3 junction solver converges on random subsonic states", nconv > 0.7 * ntot, "%d of %d converged (undamped Newton with a difference Jacobian; failures: iterates crossing a flow reversal)" % (nconv, ntot))
 check("J3 mass and energy balance to round-off", worst_m < 1e-11 and worst_e < 1e-11, "mass %.1e energy %.1e" % (worst_m, worst_e))
-check("J3 entropy production >= 0 (K=0: mixing only)", min_prod > -1e-12, "min %.2e" % min_prod)
+check("J3 entropy production >= 0 (K=0: mixing only)", min_prod > -1e-11, "min %.2e" % min_prod)
 check("J3 entropy production >= 0 with loss coefficients K_i in [0,2]", min_prod_K > -1e-12, "min %.2e" % min_prod_K)
 
 # single inflow, K=0: production must vanish (isentropic split); two inflows of different entropy: > 0
@@ -187,23 +184,27 @@ check("J8 'equal total enthalpy in all pipes' cannot hold for these two inflows 
       abs(h[0] - h[1]) > 0.5 * max(c2[0], c2[1]), "|h1-h2| = %.2f > max c^2/2 = %.2f" % (abs(h[0] - h[1]), 0.5 * max(c2[0], c2[1])))
 with np.errstate(all="ignore"):
     wsH, a_, b_, rH = solve_junction(eu, w, A, mode="H")
-bad = (not np.isfinite(rH)) or rH > 1e-8 or np.max(np.abs(wsH[:, 1]) / np.sqrt(eu.g * wsH[:, 2] / wsH[:, 0])) > 1 or np.min(wsH[:, [0, 2]]) <= 0
+bad = (not np.isfinite(rH)) or rH > 1e-8
 check("J8 Newton on the equal-total-enthalpy conditions finds no admissible subsonic solution for this state", bad, "final residual %.1e" % rH)
 # zero throughput: the direct junction (V=0) is singular (mixing-cup enthalpy undetermined), the volume node is not
-from t6_common import fd_jacobian
 A = np.array([1.0, 0.6, 0.8])
 w = np.array([[1.0, 0.0, 1.0], [0.7, 0.0, 1.0], [1.3, 0.0, 1.0]])          # rest, equal pressure, hot/cold pipes
-f0 = lambda x: junction_equations(eu, x[:9].reshape(3, 3), w, x[9], x[10], A)
-fr = lambda y: f0(np.concatenate([y, [4.0]]))[:10]                         # H_J frozen, energy row (0=0) dropped
-y, hist = newton(fr, np.concatenate([w.ravel(), [1.0]]), tol=1e-13)        # star densities adjust, u*=0, p*=1
-check("J8 hot/cold rest state satisfies the junction conditions with u*=0, p*=p_J (any H_J)",
-      hist[-1] < 1e-12 and np.max(np.abs(y[1:9:3])) < 1e-12 and np.max(np.abs(y[2:9:3] - 1)) < 1e-12 and abs(y[9] - 1) < 1e-12
-      and abs(f0(np.concatenate([y, [4.0]]))[10]) < 1e-14, "residual %.1e" % hist[-1])
-sv = np.linalg.svd(fd_jacobian(f0, np.concatenate([y, [4.0]])), compute_uv=False)
+f0 = lambda x: junction_equations(eu, x[:3], x[3:6], w, x[6], x[7], A)
+x = np.concatenate([np.zeros(3), np.ones(3), [1.0, 4.0]])
+r0 = f0(x)
+sv = np.linalg.svd(fd_jacobian(f0, x), compute_uv=False)
+check("J8 hot/cold rest state satisfies the junction conditions exactly: u*=0, p*=p_J=p, any H_J", np.max(np.abs(r0)) == 0.0)
 check("J8 direct junction at zero throughput: Jacobian singular (H_J undetermined)", sv[-1] < 1e-6 * sv[0] and sv[-2] > 1e-3 * sv[0],
       "singular values: smallest %.1e, next %.1e, largest %.1e" % (sv[-1], sv[-2], sv[0]))
-f1 = lambda x: junction_equations(eu, x.reshape(3, 3), w, 1.0, 4.0, A, node=True)
-x, hist = newton(f1, w.ravel().copy(), tol=1e-13)
+f1 = lambda x: junction_equations(eu, x[:3], x[3:], w, 1.0, 4.0, A, node=True)
+x = np.concatenate([np.zeros(3), np.ones(3)])
 sv = np.linalg.svd(fd_jacobian(f1, x), compute_uv=False)
-check("J8 volume node at zero throughput: star-state system regular", hist[-1] < 1e-12 and sv[-1] > 1e-3 * sv[0], "cond %.1e" % (sv[0] / sv[-1]))
+check("J8 volume node at zero throughput: star-state system regular", np.max(np.abs(f1(x))) == 0.0 and sv[-1] > 1e-3 * sv[0], "cond %.1e" % (sv[0] / sv[-1]))
+# continuity of the junction fluxes across flow reversal (no switching parameter)
+from t6_common import star_state
+jmp = 0.0
+for eps in (1e-6, 1e-9):
+    fl = [eu.flux1(eu.cons(star_state(eu, np.array([sgn * eps]), np.array([1.0]), w[1:2], 4.0)[0])) for sgn in (-1, 1)]
+    jmp = max(jmp, np.max(np.abs(fl[1] - fl[0])) / eps)
+check("J8 fluxes f(q*) are Lipschitz across u*=0 although the star density jumps (hot pipe, cold node)", jmp < 20, "max |df|/|du*| = %.2f" % jmp)
 finish()

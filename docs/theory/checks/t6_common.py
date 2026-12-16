@@ -236,55 +236,60 @@ class Euler:
 
 
 # ----------------------------------------------------------------------------- Euler junction conditions
-def upwind_weight(u, delta):
-    """C^1 switch: 0 for u<=-delta (flow towards the node), 1 for u>=delta (flow into the pipe)."""
-    x = np.clip(u / delta, -1.0, 1.0)
-    return 0.5 + 0.75 * x - 0.25 * x ** 3
+def star_state(eu, us, ps, wpipe, HJ):
+    """Star states from (u*, p*): the thermodynamic state is taken upwind along the u-characteristic,
+    u* <= 0 (flow towards the node): entropy of the pipe trace;  u* > 0: total enthalpy H_J of the node.
+    No switching parameter: the mass, momentum and energy fluxes are continuous in u* at u*=0."""
+    rho, p = wpipe[..., 0], wpipe[..., 2]
+    rin = rho * (ps / p) ** (1 / eu.g)
+    rout = eu.g / (eu.g - 1) * ps / (HJ - 0.5 * us ** 2)
+    return np.stack([np.where(us > 0, rout, rin), us, ps], axis=-1)
 
 
-def junction_equations(eu, wstar, wpipe, pJ, HJ, A, Kloss=None, node=False, mode="p0", delta=0.02):
-    """Pointwise junction conditions (Def. 3.1 / 3.7 of the chapter) for single-phase Euler.
-    wstar, wpipe: [P,3] primitive (rho,u,p); u>0 = flow from the node into the pipe.
+def junction_equations(eu, us, ps, wpipe, pJ, HJ, A, Kloss=None, node=False, mode="p0"):
+    """Pointwise junction conditions (Def. 3.1 of the chapter) for single-phase Euler.
+    us, ps [P]: star velocity (u>0 = from the node into the pipe) and pressure; wpipe [P,3] = (rho,u,p) traces.
     Per pipe:   (C) outgoing acoustic characteristic  p*-p = rho c (u*-u)   (pipe-trace coefficients)
                 (M) stagnation pressure               p0(w*) = pJ - K rho* u*|u*|/2
-                (T) thermal condition                 om (H*-HJ)/h_ref + (1-om)(s*-s_pipe) = 0,  om=upwind_weight(u*)
-    Direct junction (node=False): unknowns wstar (3P), pJ, HJ; two more rows: mass and energy balance.
-    Volume node (node=True): pJ, HJ are the node pressure and specific enthalpy; 3P rows.
-    mode 'H' (negative control): (M) replaced by H* = pJ (common total enthalpy), (T) uses the entropy sbar=HJ
-    and the last row is the entropy-flux balance (equal total enthalpy / mixed entropy, cf. Remark 3.6)."""
+    Direct junction (node=False): unknowns us, ps (2P), pJ, HJ; two more rows: mass and energy balance.
+    Volume node (node=True): pJ, HJ are the node pressure and specific enthalpy; 2P rows.
+    mode 'H' (negative control, Remark 3.6): (M) replaced by 'equal total enthalpy' H* = pJ for all pipes, with the
+    outgoing entropy sbar = HJ and the entropy-flux balance as last row."""
     P = len(A)
     Kloss = np.zeros(P) if Kloss is None else Kloss
     rho, u, p = wpipe[:, 0], wpipe[:, 1], wpipe[:, 2]
-    rs, us, ps = wstar[:, 0], wstar[:, 1], wstar[:, 2]
     c = np.sqrt(eu.g * p / rho)
-    om = upwind_weight(us, delta)
-    hs = eu.h(rs, ps)
-    Hs = hs + 0.5 * us ** 2
-    ss = eu.entropy(rs, ps)
-    mdot = A * rs * us
     rC = (ps - p) - rho * c * (us - u)
     if mode == "p0":
-        rM = eu.p0(wstar.T) - pJ + Kloss * 0.5 * rs * us * np.abs(us)
-        rT = om * (Hs - HJ) / hs + (1 - om) * (ss - eu.entropy(rho, p))
+        ws = star_state(eu, us, ps, wpipe, HJ)
+        rs = ws[:, 0]
+        Hs = eu.h(rs, ps) + 0.5 * us ** 2
+        rM = eu.p0(ws.T) - pJ + Kloss * 0.5 * rs * us * np.abs(us)
+        mdot = A * rs * us
         last = [np.sum(mdot), np.sum(mdot * Hs)]
     else:
+        rin = rho * (ps / p) ** (1 / eu.g)
+        rout = (ps / np.exp((eu.g - 1) * HJ)) ** (1 / eu.g)
+        rs = np.where(us > 0, rout, rin)
+        Hs = eu.h(rs, ps) + 0.5 * us ** 2
         rM = Hs - pJ
-        rT = om * (ss - HJ) + (1 - om) * (ss - eu.entropy(rho, p))
-        last = [np.sum(mdot), np.sum(mdot * ss)]
+        mdot = A * rs * us
+        last = [np.sum(mdot), np.sum(mdot * eu.entropy(rs, ps))]
     if node:
-        return np.concatenate([rC, rM, rT])
-    return np.concatenate([rC, rM, rT, last])
+        return np.concatenate([rC, rM])
+    return np.concatenate([rC, rM, last])
 
 
-def solve_junction(eu, wpipe, A, Kloss=None, mode="p0", tol=1e-13, delta=0.02):
+def solve_junction(eu, wpipe, A, Kloss=None, mode="p0", tol=1e-13):
     """Local junction 'Riemann solver': star states, p_J and H_J (mixing-cup value) from the pipe traces."""
     P = len(A)
     H = eu.h(wpipe[:, 0], wpipe[:, 2]) + 0.5 * wpipe[:, 1] ** 2
-    x = np.concatenate([wpipe.ravel(), [np.mean(eu.p0(wpipe.T)), np.mean(H)]])
+    x = np.concatenate([wpipe[:, 1], wpipe[:, 2], [np.mean(eu.p0(wpipe.T)), np.mean(H)]])
     if mode != "p0":
         x[-2:] = np.mean(H), np.mean(eu.entropy(wpipe[:, 0], wpipe[:, 2]))
 
     def f(x):
-        return junction_equations(eu, x[:3 * P].reshape(P, 3), wpipe, x[-2], x[-1], A, Kloss, mode=mode, delta=delta)
+        return junction_equations(eu, x[:P], x[P:2 * P], wpipe, x[-2], x[-1], A, Kloss, mode=mode)
     x, hist = newton(f, x, tol=tol, maxit=60)
-    return x[:3 * P].reshape(P, 3), x[-2], x[-1], hist[-1]
+    ws = star_state(eu, x[:P], x[P:2 * P], wpipe, x[-1]) if mode == "p0" else None
+    return ws, x[-2], x[-1], hist[-1]

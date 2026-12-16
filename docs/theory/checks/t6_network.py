@@ -6,8 +6,8 @@ network must be constant. Checked for the direct junction (V=0) and the volume n
  N2  time-integrated junction fluxes: sum_i A_i int f(q*_i) = 0 (V=0) or = -V*[Y_J] (V>0), to round-off
  N3  junction entropy production >= 0 at every tau node (V>0: including the node storage term)
  N4  momentum is NOT conserved at a junction (wall reaction force); reported
- N5  negative control: junction conditions collocated at the Nt+1 unpadded tau nodes while the face
-     flux is integrated on the padded nodes -> conservation defect far above round-off
+ N5  negative control: balances imposed on f(q*_i) while the pipes receive a Rusanov flux between q*_i and
+     their own trace (the flux that is balanced is not the flux that is used) -> conservation defect
 """
 import numpy as np
 from t6_common import check, finish
@@ -30,8 +30,8 @@ def init_fun(i):
     return f
 
 
-def run(V, colloc, nslab=5, Kloss=None):
-    net = Net(A, L, K=3, N=3, Nt=2, dt=0.06, V=V, colloc=colloc, Kloss=Kloss)
+def run(V, jflux, nslab=5, Kloss=None):
+    net = Net(A, L, K=3, N=3, Nt=2, dt=0.06, V=V, jflux=jflux, Kloss=Kloss)
     Uend, node = net.initial([init_fun(i) for i in range(3)], node=None if V == 0 else np.array([1.0, 1.0 / (g - 1)]))
     tot0 = net.totals(Uend, node)
     worst = dict(newton=0.0, mass=0.0, energy=0.0, jm=0.0, je=0.0, ent=np.inf, mom=0.0)
@@ -54,7 +54,7 @@ def run(V, colloc, nslab=5, Kloss=None):
 
 
 for V, name in ((0.0, "direct junction V=0"), (0.3, "volume node V=0.3")):
-    w = run(V, "same")
+    w = run(V, "exact")
     check("N1 %s: Newton converged in every slab" % name, w["newton"] < 1e-12, "max |R| %.1e" % w["newton"])
     check("N1 %s: total mass and energy conserved to round-off" % name, w["mass"] < 5e-14 and w["energy"] < 5e-14,
           "rel. change per slab: mass %.1e, energy %.1e" % (w["mass"], w["energy"]))
@@ -64,11 +64,11 @@ for V, name in ((0.0, "direct junction V=0"), (0.3, "volume node V=0.3")):
           w["umin"] > 1e-2 and w["ent"] > -1e-13, "min production %.2e, min |u*| %.3f" % (w["ent"], w["umin"]))
     check("N4 %s: momentum flux sum is not zero (wall reaction), as derived" % name, w["mom"] > 1e-3, "int sum A f_mom dt = %.3e" % w["mom"])
 
-w = run(0.0, "same", Kloss=np.array([0.5, 1.0, 2.0]))
+w = run(0.0, "exact", Kloss=np.array([0.5, 1.0, 2.0]))
 check("N1 direct junction with form losses K=(0.5,1,2): conservation at round-off, production > 0",
       w["mass"] < 5e-14 and w["energy"] < 5e-14 and w["ent"] > 1e-5, "mass %.1e energy %.1e min production %.2e" % (w["mass"], w["energy"], w["ent"]))
 
-w = run(0.0, "coarse")
-check("N5 negative control (conditions at unpadded tau nodes): conservation defect >> round-off",
+w = run(0.0, "rusanov")
+check("N5 negative control (balanced flux differs from the flux used): conservation defect >> round-off",
       w["newton"] < 1e-12 and min(w["mass"], w["energy"]) > 1e-11, "mass %.1e, energy %.1e" % (w["mass"], w["energy"]))
 finish()

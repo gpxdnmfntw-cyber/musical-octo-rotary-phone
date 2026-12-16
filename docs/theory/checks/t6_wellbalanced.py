@@ -45,15 +45,13 @@ for V, name in ((0.0, "direct junction"), (0.25, "volume node")):
     npipe = net.P * net.nU
     P = net.P
     if V == 0:
-        # rows per tau node: C(P), M(P), T(P), mass, energy.  The thermal rows only fix the star densities, which
-        # do not enter any flux at u*=0; at zero throughput they are singular for V=0 (t6_junction.py J8).
-        jr = r0[npipe:].reshape(net.nj, 3 * P + 2)
-        rr = max(np.max(np.abs(r0[:npipe])), np.max(np.abs(jr[:, :2 * P])), np.max(np.abs(jr[:, 3 * P:])))
-        check("W1 %s: pipe rows, characteristic, pressure, mass and energy rows vanish at the rest state" % name, rr < 1e-13, "max |R| = %.1e" % rr)
+        # the whole residual vanishes; the Jacobian is singular in H_J at zero throughput (t6_junction.py J8)
+        rr = np.max(np.abs(r0))
+        check("W1 %s: the complete slab residual vanishes at the hydrostatic hot/cold rest state" % name, rr < 1e-13, "max |R| = %.1e" % rr)
         continue
     rr = np.max(np.abs(r0[:npipe]))
-    check("W1 %s: pipe and node-balance rows vanish at the hydrostatic hot/cold rest state" % name,
-          rr < 1e-13 and np.max(np.abs(r0[-2 * (net.ops.Nt + 1):])) < 1e-13, "max |R| = %.1e" % rr)
+    rr = np.max(np.abs(r0))
+    check("W1 %s: the complete slab residual vanishes at the hydrostatic hot/cold rest state" % name, rr < 1e-13, "max |R| = %.1e" % rr)
     umax = drift = worst = 0.0
     U0, node0 = Uend.copy(), node.copy()
     for n in range(3):
