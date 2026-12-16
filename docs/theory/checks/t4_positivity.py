@@ -194,4 +194,68 @@ ex = exact(rho, 2e-3)
 report("log-variable DG(2): n=exp(y)>0 by construction but stiff scram is badly resolved (rel. error > 0.5)",
        n_end > 0 and abs(n_end / ex[0] - 1) > 0.5, f"(n_end {n_end:.2e}, exact {ex[0]:.4f})")
 
+# ------------------------------------------------------------- (f) sign flip past the real pole (even N)
+import sympy as sp
+zz = sp.symbols("z")
+from math import factorial as _F
+
+
+def PQ(N):
+    P = sum(sp.Rational(_F(2 * N + 1 - i) * _F(N), _F(2 * N + 1) * _F(i) * _F(N - i)) * zz ** i for i in range(N + 1))
+    Q = sum(sp.Rational(_F(2 * N + 1 - i) * _F(N + 1), _F(2 * N + 1) * _F(i) * _F(N + 1 - i)) * (-zz) ** i for i in range(N + 2))
+    return P, Q
+
+
+for N in (0, 2, 4, 6):
+    P, Q = PQ(N)
+    pole = [float(r) for r in sp.Poly(Q, zz).nroots(n=30) if abs(sp.im(r)) < 1e-15 and sp.re(r) > 0]
+    pN = pole[0]
+    R = sp.lambdify(zz, P / Q)
+    below = min(R(x * pN) for x in np.linspace(0.01, 0.99, 50))
+    above = max(R(x * pN) for x in (1.01, 1.1, 1.5, 3.0, 10.0))
+    report(f"N={N}: unique positive real pole p_N={pN:.4f}; R_N>0 on (0,p_N) and R_N<0 beyond (supercritical slab sign flip)",
+           len(pole) == 1 and below > 0 and above < 0, f"(R(1.1 p_N) = {R(1.1 * pN):.2f})")
+    # P has positive coefficients -> P>0 for z>0 ; Q<0 beyond the pole since leading coefficient (-1)^(N+1) < 0
+    report(f"N={N}: P_N has positive coefficients (so sign R = -sign Q for z>0)", all(c > 0 for c in sp.Poly(P, zz).all_coeffs()))
+
+# ------------------------------------------------------------- (g) exact rational witnesses R_N'(z0) < 0, z0 < 0
+for N in range(1, 9):
+    P, Q = PQ(N)
+    dR = sp.together(sp.diff(P / Q, zz)) if N % 2 == 0 else sp.together(P / Q)   # odd N: R itself < 0 (k=0 witness)
+    wit = None
+    for k in range(1, 600):
+        z0 = -sp.Rational(k, 8)
+        v = dR.subs(zz, z0)
+        if v < 0:
+            wit = (z0, v)
+            break
+    report(f"N={N}: exact rational witness ({'R' if N % 2 else chr(82) + chr(39)}(z0)<0, z0<0) => R_N not absolutely monotone (Theorem 5.12)", wit is not None,
+           f"(z0 = {wit[0]}, R' = {float(wit[1]):.3e})" if wit else "")
+
+# ------------------------------------------------------------- (h) scale-relative detection and fast decay-heat groups
+# group lam=1 s^-1 ... 10 s^-1 after a shutdown, geometric slabs 1e-2..1e8 s, N=1 (exact Galerkin)
+lam_fast = np.array([10.0, 3.0, 1.0, 0.1, 1e-3, 1e-6, 1e-9])
+a_fast = 0.01 * np.ones_like(lam_fast)
+Hs0 = a_fast / lam_fast
+t_grid = np.concatenate([[0.0], np.geomspace(1e-2, 1e8, 60)])
+sN = SlabDG(1, "exact")
+ends, slabs = sN.march(lambda t, H: -lam_fast * H, Hs0, t_grid)
+flag_group = flag_total = flag_scaled = 0
+for U in slabs:
+    for k in range(len(lam_fast)):
+        if bernstein_min(U[:, k], sN.nodes) < 0:
+            flag_group += 1
+            break
+    tot = U.sum(axis=1)
+    if bernstein_min(tot, sN.nodes) < 0:
+        flag_total += 1
+    # scale-relative: each group tested against tau * max over the slab of the TOTAL decay power
+    scale = max(abs(tot).max(), 1e-300)
+    if any(bernstein_min(U[:, k], sN.nodes) < -1e-3 * scale for k in range(len(lam_fast))):
+        flag_scaled += 1
+print(f"   fast decay-heat groups, N=1, 60 geometric slabs: slabs flagged by per-group sign test: {flag_group}; by total-power test: {flag_total}; "
+      f"by per-group test with tolerance 1e-3 x total: {flag_scaled}")
+report("per-group sign tests flag many slabs (h would collapse); total power / scale-relative tests flag none",
+       flag_group > 5 and flag_total == 0 and flag_scaled == 0)
+
 sys.exit(0 if ok_all else 1)
