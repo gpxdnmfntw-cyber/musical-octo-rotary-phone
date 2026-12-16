@@ -1,6 +1,6 @@
 # Architecture decision records
 
-Each record documents one decision from [PLAN.md](../../PLAN.md) §1 (D1–D13, D15–D17) or the mathematics track in PLAN.md §3b. Content is taken from PLAN.md; where PLAN.md records no alternatives, the record says so. ADR 0017 also draws on the assessment in issue #76. D14 (licence) has no record; see LICENSE and CONTRIBUTING.md.
+Each record documents one decision from [PLAN.md](../../PLAN.md) §1 (D1–D13, D15–D18) or the mathematics track in PLAN.md §3b. Content is taken from PLAN.md; where PLAN.md records no alternatives, the record says so. ADR 0017 also draws on the assessment in issue #76. D14 (licence) has no record; see LICENSE and CONTRIBUTING.md.
 
 Format: Title, Status, Context, Decision, Alternatives considered, Consequences.
 
