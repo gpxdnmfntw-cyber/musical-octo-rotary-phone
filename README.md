@@ -16,7 +16,9 @@ Per layer (layer definitions and gates: PLAN.md §3). "Merged" means merged into
 | L2b Kinetics and decay heat | Partly merged | Merged: decay-heat data from ENDF/B-VIII.0 summation (`data/decay_heat/`, `tools/decay_heat/`). In progress: point kinetics, decay heat and poisoning in space-time DG |
 | L3 and later | Not started | No code |
 
-Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and critical flow) and T7 (analytic Jacobians and Chebyshev-structured preconditioners) are under review in open pull requests. Decision D17 (solver scaling) is adopted (PLAN.md §1, ADR 0017); its implementation is in progress.
+Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and critical flow) and T7 (analytic Jacobians and Chebyshev-structured preconditioners) are under review in open pull requests. Decision D17 (solver scaling) is adopted (PLAN.md §1, ADR 0017); its implementation is in progress. Decision D19 (admissibility, `in_table`/`extended`/`invalid` semantics, $\alpha_{\min}$) is adopted (ADR 0019).
+
+First application goal: the APR1400 full-power steady state within 1 % of the DCD, as defined in `app/apr1400/validation/steady-state.md`; the path to it is in `docs/roadmap-dcd-steady.md`. No plant model exists yet. Design decisions are taken and recorded by the decision authority (PLAN.md D20–D23, ADRs 0020–0023).
 
 ## Repository layout
 
@@ -58,6 +60,7 @@ Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and c
 | `docs/verification/` | Verification case definitions (`L1.md`) |
 | `docs/eos/` | EOS benchmark protocol |
 | `docs/examples/` | Example input files (`docs/examples/net/`: networks) |
+| `app/apr1400/` | APR1400 application: plant inputs and data, steady-state driver, validation targets. So far only `app/apr1400/validation/steady-state.md` (DCD steady-state target values and the 1 % acceptance metric) |
 | `.github/` | CI workflow and pull request template |
 
 ## Build and test
@@ -100,15 +103,17 @@ Some scripts import further packages (for example `iapws` in the T3 checks); ins
 
 ## Documentation
 
-- [PLAN.md](PLAN.md): design decisions D1–D17, governing equations, layered roadmap, mathematics track, open benchmark items.
+- [PLAN.md](PLAN.md): design decisions D1–D22, governing equations, layered roadmap, mathematics track, open benchmark items.
 - [CONTRIBUTING.md](CONTRIBUTING.md): issue, branch, pull request, CI and gate workflow, code rules.
-- [docs/decisions/](docs/decisions/README.md): architecture decision records 0001–0017.
+- [docs/decisions/](docs/decisions/README.md): architecture decision records 0001–0022.
 - [docs/theory/](docs/theory/README.md): theory manual, the mathematical reference the code is reviewed against.
   - [T1 space-time DG](docs/theory/T1-spacetime-dg.md)
   - [T2 n-phase Baer–Nunziato model](docs/theory/T2-nphase-bn.md)
   - [T3 IF97 Chebyshev surrogates](docs/theory/T3-if97-surrogates.md)
   - [T4 point kinetics, decay heat, poisoning](docs/theory/T4-point-kinetics.md)
   - [T5 radial conduction](docs/theory/T5-radial-conduction.md)
+- [docs/roadmap-dcd-steady.md](docs/roadmap-dcd-steady.md): roadmap to the APR1400 DCD steady state (gates M1 and M2, work packages, dependencies); decisions D21 and D22.
+- [app/apr1400/validation/steady-state.md](app/apr1400/validation/steady-state.md): DCD full-power steady-state target values with sources, the acceptance metric, and the assumptions for unpublished data (D23).
 - [docs/dg.md](docs/dg.md): implicit space-time DG slab for scalar conservation laws (L0-D).
 - [docs/solver.md](docs/solver.md): KINSOL backend and Newton–Krylov wrapper (L0-C).
 - [docs/euler.md](docs/euler.md): quasi-1D Euler kernels (L1-A).
@@ -125,6 +130,7 @@ Some scripts import further packages (for example `iapws` in the T3 checks); ins
 - **Chebyshev throughout (D15).** Every stored or exchanged polynomial is a Chebyshev series built with `stdg::cheb`; nonlinear terms are evaluated only at (padded) CGL nodes. Enforced by `python3 tools/ci/check_chebyshev_only.py .` in CI and the PR checklist.
 - **KINSOL default tolerances only (D16).** Nonlinear stopping uses KINSOL defaults; no hand-picked tolerance gates in library defaults or tests. Conditioning and positivity indicators are reported, not used to reject, unless the quantity is exactly invalid.
 - **SI everywhere, per-slab solver scaling (D17).** Unknowns are stored in SI units; the solver scaling is two diagonal vectors recomputed for every slab: `u_scale` from the acoustic magnitude of the slab-start state, `f_scale` from the predictor residual with a round-off floor. No reference Mach number, velocity or pressure.
+- **Admissibility (D19).** A state is rejected only on an exact condition: non-positive area, volume fraction or mass, a non-finite value, EOS status `invalid`, or $c^2\le0$. Negative pressure is admissible where the EOS is valid. `extended` states and $\alpha_k<\alpha_{\min}$ are counted and reported. $\alpha_{\min}$ is a model input (default $u^{1/3}$).
 
 ## README upkeep
 
