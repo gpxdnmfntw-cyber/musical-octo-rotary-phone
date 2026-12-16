@@ -24,6 +24,21 @@ Where a statement relies on literature that was not read, it says so. Everything
 from the pinned source and was checked line by line. One claim was also checked by
 running code: the `KIN_STEP_LT_STPTOL` finding in the audit (A1).
 
+## Decisions (D24)
+
+The questions this study raised were decided as PLAN.md **D24**. The record, with evidence and
+alternatives, is `docs/decisions/0024-kinsol-convergence-recovery-steady-certificate.md`
+(PR #116). The sections below state the decided rule where it applies.
+
+| Question | Decision |
+|---|---|
+| P1 `KIN_STEP_LT_STPTOL` (A1) | Converged iff $\|D_fF(u)\|_\infty\le$ `fnormtol` at the **returned** iterate, with $F$ evaluated there by the wrapper. If not: `step_tolerance` after a full Newton step, else `stalled`; both not converged. Neither recommendation (a) nor (b) of the first draft as written. |
+| P1 recovery in `march()` (A6) | Default `ptc_retry`. `halve_dt` is opt-in. |
+| P2 PTC inner solve | Keep the current form. Its parameters are path parameters under D16, recorded in ADR 0024 and listed in `docs/solver.md`. |
+| P2 forcing term | Keep Eisenstat–Walker choice 1. |
+| P2 steady-state criterion | The certificate is an initial-guess return of the *steady residual*, D17-scaled at the state itself. A slab accepted at the initial guess is not a certificate. |
+| P3 logging level | Add `STDG_SUNDIALS_LOGGING_LEVEL`, default 2. |
+
 ---
 
 ## 1. Globalization
@@ -103,16 +118,25 @@ Notes:
   5. Five consecutive maximal steps: `KIN_MXNEWT_5X_EXCEEDED`.
 - **Initial guess:** `KIN_INITIAL_GUESS_OK` if $\|D_fF(u_0)\|_\infty\le0.01$ `fnormtol` (`kinsol.c:1185-1190`). It is returned without a linear-solver initialization or setup, and with `nni` = 0.
 - **What `KIN_STEP_LT_STPTOL` means.**
-  - Through path 3: the residual test failed at that iterate, and the step was tiny with current preconditioner data.
+  - Through path 3 (the step test): the residual test of item 2 was evaluated first, at the iterate that is returned, and failed (`kinsol.c:1849-1875`). On this path the returned iterate has failed KINSOL's own residual test, by construction.
   - Through path 1 (KIN_NONE with constraints, a constraint-cut step $\le$ `scsteptol`): **no residual was evaluated at the returned iterate.**
     - The returned `u` is $u+$`stepmul`$\cdot p$, never evaluated (`kinsol.c:1340-1342`, then `kinsol.c:705`).
     - `kin_fnorm` is set from the local `fnormp`, which is $-1$ if this happens in the first iteration (`kinsol.c:459`, `692`). Otherwise it is the norm at the previous iterate.
     - Reproduced with the pinned build, $F(u)=u+1$, $u\ge0$, $u_0=10^{-12}$: `KIN_STEP_LT_STPTOL`, `KINGetFuncNorm` = $-1$, $|F(u)|=1$.
+    - The returned iterate can nevertheless satisfy KINSOL's residual test. $F(u)=c(u+1)$, $u\ge0$, $u_0=10^{-12}$, `Strategy::newton`, unit scales, with $c=3\times10^{-6}$: the same return, and $|F(u)|=3\times10^{-6}\le$ `fnormtol` $=6.06\times10^{-6}$ (reproduced on the PR #99 wrapper, `f1ee605`; ADR 0024, evidence 2). So a rule of "never converged" rejects an iterate that passes KINSOL's test.
   - The user guide (`Usage/index.rst:413`) says the iterate "may be an approximate solution", or the algorithm may be stalled.
+- **The line-search path has the same two properties** (flag `KIN_LINESEARCH_NONCONV`), so `KINGetFuncNorm` is not the norm at the returned iterate there either.
+  - When $\lambda<\lambda_{\min}$, KINSOL restores the previous iterate, while `fval` and `fnormp` belong to the rejected trial point (`kinsol.c:1634-1640`, `692`). The reported norm is the **stale** norm of a point that was not returned.
+  - A constraint-cut step in the line search returns an unevaluated iterate (`kinsol.c:1504-1508`).
+- **Convergence rule (D24).** A solve is converged **if and only if** $\|D_fF(u)\|_\infty\le$ `fnormtol` holds at the returned iterate, with $F$ the unshifted residual, $D_f$ the `f_scale` passed to that `KINSol` call, and the return flag non-negative.
+  - `KIN_SUCCESS` and `KIN_INITIAL_GUESS_OK` qualify as returned: KINSOL evaluated the test at the returned iterate.
+  - For `KIN_STEP_LT_STPTOL` the wrapper evaluates $F$ once at the returned iterate and applies the test in the max norm. Pass: converged. Fail: not converged, with status `step_tolerance` if the last step was a full Newton step, else `stalled` (cap, constraint, halving, backtrack). On the step-test path (path 3) the test always fails, so there the result is never converged.
+  - For `KIN_LINESEARCH_NONCONV` and every other return, the result is not converged. The stale `KINGetFuncNorm` is never used.
+  - The step test never certifies convergence, and no tolerance is added (D16): the test, its norm, $D_f$ and `fnormtol` are those of `kinsol.c:1849-1855`.
 - **Telling convergence from stagnation without gates (D16).**
-  - Only `KIN_SUCCESS` and `KIN_INITIAL_GUESS_OK` certify $\|D_fF\|_\infty\le$ `fnormtol`. Everything else is "not certified".
-  - Report rather than reject: (a) the residual **recomputed at the returned iterate**; (b) `KINGetStepLength` (`kinsol_io.c:1079`); (c) whether the last setup was current (implied by the return path); (d) `KINGetLastLinFlag` (`kinsol_ls.c:574`), which separates a converged linear solve from `SUNLS_RES_REDUCED` or `SUNLS_CONV_FAIL`.
-  - ADR 0017 asks for exactly this: a distinct status for a step-tolerance stop after a full Newton step with current data, not "stalled" and not "converged".
+  - For every return other than `KIN_SUCCESS` and `KIN_INITIAL_GUESS_OK`, **recompute** the residual norms (max norm and L2 norm) at the returned iterate and store them. If that evaluation fails, report the norms as not available.
+  - Also report: (a) `KINGetStepLength` (`kinsol_io.c:1079`); (b) whether the last setup was current (implied by the return path); (c) `KINGetLastLinFlag` (`kinsol_ls.c:574`), which separates a converged linear solve from `SUNLS_RES_REDUCED` or `SUNLS_CONV_FAIL`.
+  - ADR 0017 asks for a distinct status for a step-tolerance stop after a full Newton step with current data. D24 settles it: that status is `step_tolerance`, and it is not a converged state.
 
 ## 4. Forcing terms
 
@@ -127,6 +151,10 @@ Notes:
 - **Effect on Newton counts.** Choices 1 and 2 give local superlinear convergence (Eisenstat–Walker, per the paper's abstract; full text not read). In practice a few more Newton iterations buy far fewer Krylov iterations far from the root.
   - With an exact $Jv$, choice 1's extra $Jv$ costs as much as one Krylov iteration. Choice 2 saves it, at the price of a model that ignores the actual linear residual.
   - A constant $\eta$ caps the rate at linear with factor ~$\eta$. Under D16 the 0.01·`fnormtol` floor keeps the final iterations from over-solving.
+- **Decision (D24): choice 1 stays.**
+  - It is KINSOL's default (`kinsol.c:305`, D16).
+  - With the line search it is the only choice for which the slope $F^TD_f^2Jp$ uses the true $Jp$ (`kinsol_ls.c:1315-1333`). With the other choices the slope is the model value, exact only for an exact linear solve.
+  - No measurement shows the extra $Jv$ to be a bottleneck. It is visible in `KINGetNumJtimesEvals`, which the statistics report. No option for choice 2 is added now.
 
 ## 5. Jacobian-vector product and preconditioner
 
@@ -169,8 +197,8 @@ Return codes of `KINSol` in 7.9.0 (`include/kinsol/kinsol.h`; user guide `Usage/
 |---|---|---|
 | `KIN_SUCCESS` (0) | $\|D_fF\|_\infty\le$ fnormtol | converged |
 | `KIN_INITIAL_GUESS_OK` (1) | $\|D_fF(u_0)\|_\infty\le0.01$ fnormtol | converged (count separately) |
-| `KIN_STEP_LT_STPTOL` (2) | step test; residual **not** certified; may be an unevaluated iterate (§3) | not converged; report |
-| `KIN_LINESEARCH_NONCONV` | $\lambda<\lambda_{\min}$, or a constraint-cut step too small | retry: PTC, smaller dt |
+| `KIN_STEP_LT_STPTOL` (2) | step test, or a constraint-cut step; may be an unevaluated iterate (§3) | converged iff the residual test passes at the returned iterate (evaluated by the wrapper); otherwise `step_tolerance` or `stalled` |
+| `KIN_LINESEARCH_NONCONV` | $\lambda<\lambda_{\min}$ (previous iterate restored; `KINGetFuncNorm` is the stale norm of the rejected trial point, §3), or a constraint-cut step too small (unevaluated iterate) | not converged; retry: PTC (D24 default), opt-in subdivision |
 | `KIN_MAXITER_REACHED` | `mxiter` | retry |
 | `KIN_MXNEWT_5X_EXCEEDED` | 5 maximal steps | retry; inspect `mxnewtstep` |
 | `KIN_LINESEARCH_BCFAIL` | > `mxnbcf` beta failures | retry |
@@ -181,7 +209,7 @@ Return codes of `KINSol` in 7.9.0 (`include/kinsol/kinsol.h`; user guide `Usage/
 | `KIN_REPTD_SYSFUNC_ERR` | 5 halvings of the full step failed | retry |
 | `KIN_MEM_NULL`, `KIN_ILL_INPUT`, `KIN_NO_MALLOC`, `KIN_MEM_FAIL`, `KIN_LINIT_FAIL` | setup errors | fatal |
 
-After every `KINSol`, the iterate in `u` is the last *accepted* one (`kinsol.c:705`), except in the constraint path of §3.
+After every `KINSol`, the iterate in `u` is the last *accepted* one (`kinsol.c:705`), except in the constraint paths of §3 (`KIN_NONE` and line search), where it is unevaluated. `KINGetFuncNorm` is not the norm at the returned iterate on those paths, nor after $\lambda<\lambda_{\min}$ (§3); for every return other than `KIN_SUCCESS` and `KIN_INITIAL_GUESS_OK` use the recomputed norms.
 
 **Statistics worth reporting per solve:**
 - nonlinear: `KINGetNumNonlinSolvIters`, `KINGetNumFuncEvals`, `KINGetNumBacktrackOps`, `KINGetNumBetaCondFails`, `KINGetFuncNorm`, `KINGetStepLength`;
@@ -196,20 +224,25 @@ All counters are reset in every `KINSolInit` (`kinsol.c:1162-1164`) and in `kinL
 - **What KINSOL offers.** No PTC. Its globalizations are the line search and the step cap; Anderson acceleration is for fixed-point maps. KINSOL also provides the pieces PTC needs: per-call scales, `KINSetNoInitSetup`, the `psetup` hook with $(u, D_u, F, D_f)$, and per-call counters. Everything else must be built around it, which `stdg::solver` does (`PtcOptions`, `kinsol_solver.cpp:568-684`).
 - **Literature** (Kelley & Keyes 1998; abstract read, full text not read).
   - PTC is proposed for steady states of time-dependent PDEs because line search and trust region "often stagnate at local minima".
-  - The paper proves convergence for "a generic form of Ψtc". To my understanding, without having checked the text, that form is one linearized step per pseudo-time step with switched evolution relaxation (SER) for $\delta_k$.
-  - stdg takes up to `inner_iterations` (5) line-search Newton iterations per pseudo step, with a fresh setup and $\eta_0=0.5$ each time (§4, §5). This is a deviation from the analysed form and should be a recorded decision (Decision requested P2 in the PR).
+  - The paper proves convergence for "a generic form of Ψtc". That is all the abstract says. The paper has not been read by anyone in this project, so **no statement here or elsewhere may say that its analysis covers the implemented form** (D24, ADR 0024 §4). T8 checks the form against a source that was read.
+- **Decision (D24): the current form stays.** Per pseudo-time step one `KINSol` call with line search and at most `inner_iterations` Newton iterations, with a fresh setup and $\eta_0=0.5$ each time (§4, §5), then the acceptance of §3 on the unshifted residual. The form affects cost and robustness, not what is accepted.
+  - `initial_dt` rule, `max_dt`, `max_dt_growth`, `min_dt_ratio`, `reject_shrink`, `max_steps`, `max_rejections`, `inner_iterations`, `polish_iterations` and `polish_reduction` are **path parameters** under D16: they cannot change which iterates are accepted. They are recorded in ADR 0024 and listed with their values in `docs/solver.md`.
+  - One Newton iteration per pseudo step is the existing option `inner_iterations = 1`. WP-SS (#88) measures 1 against 5 on its closed loop; the default is revisited with that data and T8.
 - **Mass matrix.** ADR 0017 fixes it as diag(T/U) (dimensionless, of the order of the CFL number). The wrapper uses diag(`u_scale/f_scale`) (`kinsol_solver.cpp:575`), which under D17 inherits $B$; see A4.
-- **Steady state of the APR1400 plant (D10, L8).** Two routes are compatible with D16/D17:
+- **Steady state of the APR1400 plant (D10, L8).** Two methods are compatible with D16/D17, and D24 fixes one certificate for both.
   1. *Physical time marching to steady state.* The space-time slab is itself an implicit time step with a physical mass matrix. Grow $\Delta t$ with SER on the slab-start residual.
      - D17 already provides the indicator: **$B$, the residual of the canonical predictor, is the steady residual of the slab.**
-     - Under D17 scaling, a slab is accepted at the initial guess (`KIN_INITIAL_GUESS_OK`) exactly when $B\le\gamma_nT$, i.e. when the state is steady to the rounding level of the residual (ADR 0017, Consequences).
-     - "Steady state reached" can therefore be defined without a hand-picked threshold: a slab returns `KIN_INITIAL_GUESS_OK`.
-     - Recommended reporting per slab: $\|B\|$ per component and field, the initial-guess flag, and $\Delta t$.
-  2. *Direct steady solve with PTC on the steady residual* $F_{ss}(u)=0$, using the existing PTC driver with the T/U mass.
+     - A slab accepted at the initial guess (`KIN_INITIAL_GUESS_OK`) satisfies, row by row, $|F_i|\le\max(\gamma_nT_i,\ 0.01\,u^{1/3}B)$, and $B\le\gamma_nT_i$ at the largest entry of each component and field. This is **not** a steady-state certificate: it depends on the slab length (see below).
+     - Recommended reporting per slab: $\|B\|$ per component and field, the initial-guess flag, and $\Delta t$. Initial-guess returns are counted only for KINSOL's own test, $\|D_fF(u_0)\|_\infty\le0.01$ `fnormtol` (A5).
+  2. *Direct steady solve with PTC on the steady residual* $F_{ss}(u)=0$, using the existing PTC driver with the T/U mass. This is the method of D22.
      - It reaches the steady state in fewer residual evaluations when the transient is long and stiff.
      - It needs a steady-state residual (no time slab) as a separate `NonlinearProblem`.
-  
-  Matching DCD steady values to < 1 % is a physics and closure question. The solver contribution is only to certify that the computed state is a steady state of the discrete model to rounding (route 1), so that the remaining difference is attributable to the model.
+- **Certificate (D24).** A state is a certified steady state when a KINSOL solve of the *steady residual*, with the D17 scaling computed at that state (the state is its own predictor), returns `KIN_INITIAL_GUESS_OK`. The certificate is the same for both methods.
+  - **Why not a slab accepted at the initial guess.** For the backward-Euler member, $F=(q-q^n)+\Delta t\,R(q)$: the predictor residual is $\Delta t\,R(q^n)$ and $T\le U+\Delta t\,|R'|\,U$. A slab accepted at the initial guess therefore shows only $|R_i|\le\gamma_n(U_i/\Delta t+T_{ss,i})$ at its largest entry, with $T_{ss}=|R'|\,U$. Every state passes for small enough $\Delta t$. The steady-residual certificate is the limit $\Delta t\to\infty$ of that test.
+  - It also removes the dependence of "converged" on the initial guess of a steady solve, which has no canonical predictor: `KIN_SUCCESS` there means only a reduction to $u^{1/3}$ of the residual at whatever guess was used.
+  - This is consistent with D21 and D22 (PR #97): root of the steady residual by PTC, then a null transient.
+
+  Matching DCD steady values to < 1 % is a physics and closure question. The solver contribution is only to certify that the computed state is a steady state of the discrete model to rounding, so that the remaining difference is attributable to the model.
 
 ## 9. SUNDIALS 6.x → 7.x points the wrapper must respect
 
@@ -242,20 +275,25 @@ Priorities:
 ### A1 (P0) `KIN_STEP_LT_STPTOL` can be reported as `converged` with an unevaluated iterate (#101)
 
 `classify` (`src/solver/kinsol_solver.cpp:486-489`) maps `KIN_STEP_LT_STPTOL` to `converged` when `KINGetFuncNorm` ≤ `fnorm_tol`.
-- **Normal path:** KINStop tests the max norm first (`kinsol.c:1855`), and the L2 norm is at least the max norm, so the branch is unreachable.
+- **Normal path:** KINStop tests the max norm first (`kinsol.c:1855`), and the L2 norm is at least the max norm, so the branch is unreachable. The returned iterate has failed KINSOL's residual test.
 - **Constraint path:** with `Strategy::newton` and constraints, a constraint-cut step ≤ `scsteptol` in the first iteration returns `KIN_STEP_LT_STPTOL` with `kin_fnorm` = −1 and an **unevaluated** `u` (§3).
 - **Verified** by compiling the current wrapper against the pinned build: $F(u)=u+1$, $u\ge0$, $u_0=10^{-12}$ gives `status=converged`, `fnorm=-1`, $|F(u)|=1$.
+- **A passing iterate is possible on this path.** With $F(u)=c(u+1)$ and $c=3\times10^{-6}$ the same return has $|F(u)|=3\times10^{-6}\le$ `fnormtol` (§3).
 - `docs/solver.md:103` and `:119-120` ("in practice it is therefore always stalled") are wrong for this path.
+- The defect is **still present on PR #99** (`f1ee605`).
 
-Fix (`src/solver/kinsol_solver.cpp`, `classify` and `run_kinsol`):
-- never classify `KIN_STEP_LT_STPTOL` as converged;
-- re-evaluate $F$ at the returned `u` (one residual call), and store both the recomputed $\|D_fF\|_\infty$ and $\|D_fF\|_2$ in `SolveStats`;
-- add the status ADR 0017 asks for:
+Fix (D24; `src/solver/kinsol_solver.cpp`, `classify` and `run_kinsol`):
+- test at the returned iterate: re-evaluate $F$ at the returned `u` (one residual call) and apply $\|D_fF\|_\infty\le$ `fnormtol`; pass means `converged`;
+- otherwise the status is `step_tolerance` after a full Newton step and `stalled` if the last step was shortened; both are not converged, and `converged()` is false for them (the status ADR 0017 asks for; `converged_step` of PR #99 is not adopted);
+- for every non-success return (not `KIN_SUCCESS`, not `KIN_INITIAL_GUESS_OK`), recompute $\|D_fF\|_\infty$ and $\|D_fF\|_2$ at the returned iterate and store both in `SolveStats`; this covers the stale norm of `KIN_LINESEARCH_NONCONV` (§3);
 
 ```cpp
 // kinsol_solver.cpp, classify(): replace the KIN_STEP_LT_STPTOL branch
 } else if (r.flag == KIN_STEP_LT_STPTOL) {
-  r.status = !finite ? SolveStatus::nonfinite_residual : SolveStatus::step_tolerance;  // new
+  // fnorm_inf is the recomputed max norm at the returned u
+  if (!finite)                          r.status = SolveStatus::nonfinite_residual;
+  else if (fnorm_inf <= fnorm_tol_used) r.status = SolveStatus::converged;
+  else r.status = last_step_full_newton ? SolveStatus::step_tolerance : SolveStatus::stalled;
 }
 // run_kinsol(): after KINSol, for any flag other than KIN_SUCCESS/KIN_INITIAL_GUESS_OK,
 // re-evaluate F(u) via eval_true() and set acc.fnorm / acc.fnorm_inf from it.
@@ -312,11 +350,13 @@ Fix (`include/stdg/solver/kinsol_solver.hpp`, `src/solver/kinsol_solver.cpp`):
 ADR 0017 requires counting `KIN_INITIAL_GUESS_OK` returns, and gate LM-3 depends on it. `SolveStats` has no such field. `march()` (`include/stdg/dg/march.hpp:70-96`) records Newton and Krylov counts but not the initial-guess return or $B$.
 
 Fix:
-- `SolveStats::initial_guess_ok` (0/1, summed over PTC sub-calls);
+- `SolveStats::initial_guess_ok` (0/1, summed over PTC sub-calls; KINSOL's own return only);
 - `MarchStats::initial_guess_slabs`;
 - an `on_slab` diagnostic that receives the `SolveResult` (flag, `fnorm`, step length) as well as `U`.
 
-For the APR1400 steady state (§8), "a slab accepted at the initial guess" is the D16-conformant steady-state certificate.
+Keep the counters. Count only KINSOL's own `KIN_INITIAL_GUESS_OK` (the 0.01·`fnormtol` test). The PTC entry of PR #99 reports an initial-guess return at `fnormtol` instead of `0.01·fnormtol`; a PTC phase that starts with the residual between the two is `converged` with zero steps and is not an initial-guess return (D24).
+
+This count is a reported indicator and the gate of LM-3. It is not the APR1400 steady-state certificate: a slab accepted at the initial guess depends on the slab length. The certificate is an initial-guess return of the D17-scaled steady residual (§8).
 
 ### A6 (P2) `march()` stops at the first failed slab; no recovery path (#106)
 
@@ -324,7 +364,11 @@ For the APR1400 steady state (§8), "a slab accepted at the initial guess" is th
 - With `KIN_SYSFUNC_FAIL` from an inadmissible line-search trial point (§1) or `KIN_LINESEARCH_NONCONV`, the run ends.
 - A driver for long transients and for marching to steady state needs a recovery: restore $u^n$, then retry with PTC fallback or with a smaller $\Delta t$. That is a policy, not a tolerance.
 
-Fix: add `MarchOptions::on_failure = {stop, ptc_retry, halve_dt}`. `halve_dt` is a structural factor 1/2, like KINSOL's own `MAX_RECVR` halving, with the number of retries reported. See Decision requested P1.
+Fix (D24): add `MarchOptions::on_failure = {stop, ptc_retry, halve_dt, ptc_then_halve_dt}`.
+- **Default `ptc_retry`**: the failed slab is solved again from its canonical predictor with the PTC fallback. The equations and the acceptance test are unchanged, so the discrete problem is the one the caller posed. If the retry fails, the march stops and reports both messages.
+- **`halve_dt` is opt-in**, because the slab length is part of the discretization (verification gates prescribe $\Delta t\propto h$). The failed slab is subdivided into $2^k$ equal sub-slabs, $k\le5$ (KINSOL's own `MAX_RECVR`, `kinsol.c:136`); the next slab of the caller's grid is attempted at its original length.
+- `stop` remains available.
+- `MarchStats` counts PTC retries and subdivided slabs; a gate that measures an order or an identity reports both.
 
 ### A7 (P2) Diagnostics: step length, last linear flag, per-iteration trace (#107)
 
@@ -333,7 +377,7 @@ Fix: add `MarchOptions::on_failure = {stop, ptc_retry, halve_dt}`. `halve_dt` is
 
 Fix:
 - add both fields to `SolveStats`;
-- add a CMake option `STDG_SUNDIALS_LOGGING_LEVEL` (default 2; 3 for diagnosis) in `cmake/Sundials.cmake` that sets `SUNDIALS_LOGGING_LEVEL`, and document `SUNLOGGER_INFO_FILENAME`;
+- add the CMake option `STDG_SUNDIALS_LOGGING_LEVEL` in `cmake/Sundials.cmake` (D24): a cache string with values 0 to 5, **default 2** (SUNDIALS' own default), forwarded to `SUNDIALS_LOGGING_LEVEL` for the fetched build; level 3 compiles in KINSOL's per-iteration trace. CI keeps the default and no test depends on trace output. The README lists the option. Document `SUNLOGGER_INFO_FILENAME`;
 - optionally, a `KinsolSolver::print_stats(FILE*)` that calls `KINPrintAllStats` in CSV form.
 
 ### A8 (P2) Lagged preconditioner reuse across slabs for the block-Jacobi path (#108)
@@ -354,7 +398,7 @@ With `eta_constant > 0` and `Strategy::line_search`, `sFdotJp` = $-\|D_fF\|^2$ r
 
 | Rule | Status |
 |---|---|
-| D16 default tolerances | Library defaults are used: `fnorm_tol` and `scaled_step_tol` ≤ 0 map to KINSOL's 0 (`kinsol_solver.cpp:714-717`). PtcOptions numbers (growth 100, shrink 0.1/0.25, 5 inner iterations) are algorithm parameters, not stopping tolerances, but they are hand-picked and undocumented under D16. See Decision requested P2. A1 is a D16 violation (a non-certified result reported as converged). |
+| D16 default tolerances | Library defaults are used: `fnorm_tol` and `scaled_step_tol` ≤ 0 map to KINSOL's 0 (`kinsol_solver.cpp:714-717`). PtcOptions numbers (growth 100, shrink 0.1/0.25, 5 inner iterations) are path parameters, not stopping tolerances (D24): allowed if listed with their values in `docs/solver.md`, reported when used and not asserted in tests. A1 is a D16 violation (a result reported as converged without KINSOL's residual test passing at the returned iterate). |
 | D17 per-slab scaling | Hook exists and is called per solve (`kinsol_solver.cpp:708-712`). Scalar slab: provisional formula (L0 gate caveat). Systems (PR #67): **not applied** (A2). PTC mass: **not ADR 0017** (A4). Initial-guess count: **missing** (A5). |
 | 7.x API | Conformant (§9). |
 
