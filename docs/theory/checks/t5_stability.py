@@ -49,6 +49,22 @@ def main():
             check("energy identity Nt=%d dt=%g (rel err %.1e); E1<=E0" % (Nt, dt, abs(lhs - rhs) / rhs),
                   abs(lhs - rhs) / rhs < 1e-9 and u1 @ m.M @ u1 <= u0 @ m.M @ u0 * (1 + 1e-12))
 
+    # (2b) matrix form L_tau = M_t^-1 A_t = D + l^- ev_{-1}  (contract of issue #1, item 6; l^- Riesz vector of ev at -1)
+    for Nt in (1, 2, 3, 5):
+        Mt, At, v0, xg, wg, V = time_mats(Nt)
+        Dm = np.zeros((Nt + 1, Nt + 1))
+        for j in range(Nt + 1):
+            e = np.zeros(Nt + 1); e[j] = 1
+            d = Cb.chebder(e) if j > 0 else np.zeros(1)
+            Dm[:len(d), j] = d
+        ell = np.linalg.solve(Mt, v0)
+        # also compare with Legendre formula sum (2j+1)/2 (-1)^j P_j evaluated at nodes
+        Pj = Lg.legvander(xg, Nt)
+        ell_leg = Pj @ (np.array([(2 * j + 1) / 2 * (-1) ** j for j in range(Nt + 1)]))
+        ok1 = np.abs(np.linalg.solve(Mt, At) - (Dm + np.outer(ell, v0))).max() < 1e-12
+        ok2 = np.abs(V @ ell - ell_leg).max() < 1e-12
+        check("Nt=%d: M_t^-1 A_t = D + l^- ev_-1 and l^- = sum (2j+1)/2 (-1)^j P_j" % Nt, ok1 and ok2)
+
     # (3) nonlinear conservation, adiabatic rod --------------------------
     rho0c0, gam = 1.0, 0.8e-3
     k0, kb = 1.0, 0.5e-3

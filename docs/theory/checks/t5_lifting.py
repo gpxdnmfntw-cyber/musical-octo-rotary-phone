@@ -90,6 +90,23 @@ def main():
     check("s-variable (unweighted) grows like N^2", 1.8 < slope(sv) < 2.3)
     print("  at N=32: axis-face weighted %.3g vs unweighted-in-s %.3g (ratio %.1f)" % (ax_axis[4], sv[4], ax_axis[4] / sv[4]))
     check("axis-face weighted lifting >= 20x unweighted-in-s at N=32", ax_axis[4] / sv[4] > 20)
+    # closed forms (Jacobi weights): weight (1+xi) on [-1,1] (r = R(1+xi)/2 on the axis element)
+    #   K(-1) = (N+1)^2 (N+2)^2 / 8   (degenerate end),   K(+1) = (N+1)(N+2)/4
+    # physical element [0,1], weight r: int p^2 r dr = (1/4) int p^2 (1+xi) dxi  =>  trace constant = 4 K_xi
+    ok = all(abs(trace_const(N, lambda x: x, 0.0, 1.0, -1) - 4 * (N + 1) ** 2 * (N + 2) ** 2 / 8) < 1e-7 * (N + 1) ** 4
+             and abs(trace_const(N, lambda x: x, 0.0, 1.0, +1) - 4 * (N + 1) * (N + 2) / 4) < 1e-9 * (N + 1) ** 2
+             for N in range(1, 25))
+    check("closed forms: K(axis)=(N+1)^2(N+2)^2/2, K(outer)=(N+1)(N+2) on [0,1], weight r", ok)
+    ok = all(abs(trace_const(N, lambda x: 1 + 0 * x, 0.0, 1.0, +1) - (N + 1) ** 2) < 1e-9 * (N + 1) ** 2 for N in range(1, 25))
+    check("s-variable on [0,1], weight 1: trace constant (N+1)^2", ok)
+    # SIP penalty constant of the axis element: mu = 2 k N (N+1), independent of R
+    ok = True
+    for N in range(1, 13):
+        for R in (0.3, 1.0, 4e-3):
+            e = dict(N=N, xa=0.0, xb=R ** 2, C=lambda x: 0.5 + 0 * x, a=lambda x: 2 * 3.0 * x, form="s")
+            ch = Chain([e], [])
+            ok &= abs(ch.mu(e, +1) - 2 * 3.0 * N * (N + 1)) < 1e-6 * 6.0 * N * (N + 1)
+    check("axis-element SIP trace constant mu = 2 k N (N+1) (independent of R)", ok)
     finish()
 
 

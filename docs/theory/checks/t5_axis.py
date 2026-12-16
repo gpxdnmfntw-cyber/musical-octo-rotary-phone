@@ -108,6 +108,22 @@ def main():
     print("  fitted exponents rho~N^p : P %.2f  E %.2f" % (sl_P, sl_E))
     check("stiffness scaling rho ~ N^p with 3.3<p<4.3 for both", 3.3 < sl_P < 4.3 and 3.3 < sl_E < 4.3)
     check("cond(M) grows slower for E (cond ratio P/E at N=32 > 100)", cP[-1] / cE[-1] > 100, "%.0f" % (cP[-1] / cE[-1]))
+    # implicit slab operator A = A_t (x) M + (dt/2) M_t (x) K with Robin Bi=1 at r=1, Nt=3: conditioning at equal accuracy
+    from t5_model import time_mats
+    Mt, At, v0, xg, wg, V = time_mats(3)
+    cs = {}
+    for kind, N in (("P", dofs_tol["P"][0] + 1), ("E", dofs_tol["E"][0] + 1)):  # +1: no Dirichlet constraint here
+        M, K = elem_mats(N, 0., 1., (lambda x: x) if kind == "P" else (lambda x: 0.5 + 0 * x),
+                         (lambda x: x) if kind == "P" else (lambda x: 2 * x))
+        v, _ = trace(N, 1)
+        K = K + np.outer(v, v)
+        for dt in (0.01, 1.0, 100.0):
+            A = np.kron(At, M) + 0.5 * dt * np.kron(Mt, K)
+            d = 1 / np.sqrt(np.abs(np.diag(A)))
+            cs[(kind, dt)] = (np.linalg.cond(A), np.linalg.cond(A * d[:, None] * d[None, :]))
+    print("\nslab operator cond (raw, Jacobi-scaled) at equal accuracy:", {k_: tuple("%.1e" % x for x in v_) for k_, v_ in cs.items()})
+    check("slab operator: E conditioning <= P at equal accuracy (raw, all dt)", all(cs[("E", d_)][0] <= cs[("P", d_)][0] for d_ in (0.01, 1.0, 100.0)))
+
     # collocation conditioning/pollution: spurious eigenvalues (non-real or negative) ?
     bad = {}
     for kind in "PE":
