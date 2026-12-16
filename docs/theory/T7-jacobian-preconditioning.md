@@ -19,7 +19,9 @@ structure give an analytic Jacobian and a structured preconditioner? **Answer.**
    ("TDL") it needs 3–9 Krylov iterations in total per Newton solve under KINSOL defaults for Mach
    $10^{-3}$–$0.5$, CFL $0.1$–$256$, $N=1$–$8$ (numerical, §7), at a setup cost below one block-Jacobi
    factorization for $N\ge2$ (cost model, §6). It fails in one identified situation: a characteristic speed
-   changes sign in time inside the slab at large CFL (Rem 4.7); the exact line solve remains the fallback.
+   changes sign in time inside the slab at large CFL (Rem 4.7). The exact line solve (LINE, merged in L1-E
+   #60) therefore stays the default, and TDL is used for a pipe line only when an exact, threshold-free
+   predicate excludes that situation (Def 9.1, §9.1).
 3. The full Kronecker form with a characteristic decomposition ("KFD") is exact only for constant
    coefficients without sources. It is the cheapest element approximation but cannot contain stiff
    relaxation (Rem 8.2), and as an element-local preconditioner it inherits the CFL and Mach growth of
@@ -46,19 +48,20 @@ structure give an analytic Jacobian and a structured preconditioner? **Answer.**
 | Prop 3.2 | Condensed line solve on $2r$ traces per element $\equiv$ block-Thomas | proved | `t7_rank_line.py` |
 | Prop 3.3 | Network/bordered system: Schur complement of border size, one line solve per border column | proved | `t7_rank_line.py` |
 | Prop 4.1 | Constant coefficients: element block $=\sum_f r_fl_f^T\otimes(L_\tau\otimes I+\nu I\otimes G_f)$; upwind $G_f=\lvert\lambda_f\rvert L$ or $\lvert\lambda_f\rvert PLP$ | proved | `t7_ltau.py` |
-| Prop 4.2 | $\mathrm{spec}(L_\tau)=\{z/2:\ z$ pole of $R_{N,N+1}\}$, $\mathrm{Re}>0$; simple | proved; simplicity numerical ($N\le16$) | `t7_ltau.py` |
-| Rem 4.3 | $\kappa_2$ of the eigenvector matrix of $L_\tau$ grows $\approx3.6^N$; Schur form has $\kappa=1$ | numerical | `t7_ltau.py` |
+| Prop 4.2 | $\mathrm{spec}(L_\tau)=\{z/2:\ z$ pole of $R_{N,N+1}\}$, $\mathrm{Re}>0$; simple | proved (normality of the Padé table cited, not looked up); simplicity proved via Kummer's equation | `t7_ltau.py` |
+| Rem 4.3 | $\kappa_2$ of the eigenvector matrix of $L_\tau$ grows $\approx3.6^N$; Schur form has $\kappa=1$; costs of the two TDL variants | numerical; operation count | `t7_ltau.py` |
 | Prop 4.4 | Fast-diagonalization inverse, denominators $\theta_k+\nu\mu_j\ne0$ | proved (upwind); accuracy numerical | `t7_ltau.py` |
 | Prop 4.5 | Coefficients constant in $\tau$ $\Rightarrow$ slab Jacobian decouples into $N+1$ shifted block-tridiagonal systems (blocks $r$) | proved | `t7_ltau.py` |
-| Rem 4.7 | TDL fails when a characteristic speed changes sign in time at large CFL | numerical + explanation | `t7_study.py extra` |
+| Rem 4.7 | TDL fails when a characteristic speed changes sign in time at large CFL; flow-reversal analogue | numerical + explanation; flow reversal untested (conjecture) | `t7_study.py extra` |
 | Prop 5.1 | $R=\Pi_{N_c}$, $P$ = zero padding: Galerkin coarse operator = degree-$N_c$ DG operator | proved | `t7_pmg.py` |
 | Rem 5.2 | Chebyshev truncation as restriction is not Galerkin and is worse | proved (defect) + numerical | `t7_pmg.py`, `t7_study.py extra` |
 | Prop 5.3 | All $N+1$ $\tau$-modes of the trace-transfer map have modulus $\to1$ as CFL $\to\infty$: $\tau$ must not be coarsened | numerical + explanation | `t7_pmg.py` |
 | §6 | Flop and memory model | operation count (model) | `t7_rank_line.py` |
 | §7 | Iteration tables under KINSOL defaults | numerical | `t7_study.py`, `t7_precond_*.py` |
-| Rem 8.1 | Scaling by $(\rho_0,\rho_0c_0,\rho_0c_0^2)$; conditioning vs Mach | numerical | `t7_lowmach_nonsmooth.py` |
+| Rem 8.1 | Conditioning vs Mach at fixed acoustic and at fixed material CFL; solution error admitted by the default `fnormtol` (input to D17) | numerical | `t7_lowmach_nonsmooth.py` |
 | Rem 8.2 | Stiff relaxation: KFD fails, TDJ $\approx$ BJ, TDL and LINE independent of $\kappa\Delta t$ | numerical | `t7_relaxation.py` |
 | Rem 8.3 | Active-branch derivative vs frozen dissipation vs differencing across a kink | numerical | `t7_lowmach_nonsmooth.py` |
+| Def 9.1 | TDL admissibility: no characteristic speed changes sign across an element's $\tau$-nodes; otherwise LINE | definition; selection measured | `t7_escalation.py` |
 
 "Proved" means proved in this chapter from T1's definitions. "Numerical" means measured by the listed
 script on the stated cases only.
@@ -107,8 +110,13 @@ $F_0$ is a random vector scaled to $\lVert F_0\rVert_\infty=1$ (i.e. `fscale` $=
 size). For a linear problem the choice-1 formula returns $\eta=0$, so the sequence is
 $0.5,\,0.326,\,0.163,\,10^{-4}$ and convergence takes four Newton steps when every linear solve meets its
 tolerance. No tolerance, restart length or threshold in this chapter is tuned. The only non-KINSOL
-number is a reporting cap: a run is abandoned and printed as "–" once its count exceeds 1000 Krylov
-iterations at the end of a Newton step.
+number is a reporting cap: a run is abandoned and printed as "cap" once its count exceeds 1000 Krylov
+iterations at the end of a Newton step. A failed run is printed with the KINSOL return it would produce:
+"NR" = `KIN_LINSOLV_NO_RECOVERY` (SPGMR could not reduce the linear residual at all; KINSOL rebuilds the
+preconditioner once, which for a linear problem gives the same preconditioner, and stops), "MXIT" =
+`KIN_MAXITER_REACHED`. A linear solve that reduces the residual without meeting its test
+(`SUNLS_RES_REDUCED`) is accepted by `kinLsSolve` at every Newton step and raises no flag; the step is
+taken, as in KINSOL 7.9.0.
 
 ## 2. Exact tangent of the discrete residual
 
@@ -237,7 +245,8 @@ system defines $x_i$ by the first formula, and applying the traces shows $\mathr
 *Check:* `t7_rank_line.py` (agreement with the dense solve to $\le9\cdot10^{-12}$, including Mach
 $10^{-3}$ at CFL 256).
 
-This is the factored-coupling line solve of #44 item 1 written on the traces. Its cost is
+This is the factored-coupling line solve of #44 item 1 (merged in #60 as `precond::BlockLine` with
+`LowRank` couplings) written on the traces. Its cost is
 $\tfrac23b^3+4b^2r+O(br^2)$ per element, i.e. $(1+6/n+3/n^2)\times$ block-Jacobi ($2.3\times$ for $N=4$;
 T1 Rem 5.5 quotes $1+6r/b=2.2$). The element solves $J_{ii}^{-1}$ are the only $b$-sized work. With the
 dense Schur recursion (`dg::BlockTridiagonal`) it is $\tfrac{14}{3}b^3$, $7\times$ block-Jacobi.
@@ -288,11 +297,26 @@ $R_{N,N+1}$; all eigenvalues satisfy $\mathrm{Re}\,\theta>0$.
 $\mathbf 1^T(L_\tau-\tfrac z2)^{-1}\hat\ell^-=R_{N,N+1}(z)$; both have exact degree $N+1$, and
 $P_N/Q_{N+1}$ is in lowest terms (normality of the Padé table of $e^z$: classical, reference not looked up
 [to verify]; the identity itself is confirmed numerically below). T1 Lemma 4.1 gives
-$\mathrm{Re}\,\theta>0$. $\square$
-*Numerical* (`t7_ltau.py`, 60 digits, $N\le16$): the eigenvalues are simple, with minimal separation
-$\ge1.41$ and $\min\mathrm{Re}\,\theta=1.00,1.34,1.61,1.83,2.02,2.19,2.34,2.48$ for $N=1..8$. That the
-zeros of Padé denominators of $e^z$ are simple for all $N$ is a classical statement that was not
-looked up [to verify]; nothing below needs it beyond $N\le16$.
+$\mathrm{Re}\,\theta>0$.
+*Simplicity.* The denominator is the terminating confluent hypergeometric series
+$Q_{N+1}(z)={}_1F_1(a;b;-z)$ with $a=-(N+1)$, $b=-(2N+1)$; the series stops at $k=N+1$, before the
+Pochhammer symbol $(b)_k$ vanishes ($k=2N+2$). Kummer's equation $xw''+(b-x)w'-aw=0$ for
+$w={}_1F_1(a;b;x)$ holds coefficientwise for the terminating series (its recurrence
+$(k+1)(k+b)c_{k+1}=(k+a)c_k$ is the defining one, and both sides vanish at $k=N+1$), so
+$y(z)=Q_{N+1}(z)$ satisfies
+$$
+z\,y''+(b+z)\,y'+a\,y=0 .
+$$
+This equation is regular at every $z_0
+e0$, and $Q_{N+1}(0)=1$, so every zero $z_0$ is nonzero. If
+$y(z_0)=y'(z_0)=0$, uniqueness for the regular initial-value problem at $z_0$ gives $y\equiv0$, which
+contradicts $y(0)=1$. Hence all zeros of $Q_{N+1}$ are simple, for every $N$, and with the identity above
+the eigenvalues of $L_\tau$ are simple. $\square$
+*Check* (`t7_ltau.py`): the Padé coefficients equal the ${}_1F_1$ coefficients and satisfy the equation in
+exact rational arithmetic for $N=1..40$; at 60 digits, $N\le16$, the minimal eigenvalue separation is
+$\ge1.41$ and $\min\mathrm{Re}\,\theta=1.00,1.34,1.61,1.83,2.02,2.19,2.34,2.48$ for $N=1..8$. Saff & Varga
+(1975) treat the zeros and poles of the Padé approximants to $e^z$; only its bibliographic data were
+checked (Crossref), not its content, and the argument above does not depend on it.
 
 **Remark 4.3 (non-normality; numerical).** $L_\tau$ is a rank-one perturbation of a nilpotent matrix and is
 far from normal (Henrici departure $/\lVert L\rVert_F=0.50,0.79,0.88,0.94$ for $N=1,4,8,16$, in the
@@ -305,10 +329,24 @@ $L^2$-orthonormal basis). The eigenvector matrix $S$ with unit columns, in that 
 a growth of about $3.6$ per degree. In Chebyshev coefficients the values are within a factor 1.4 of these.
 Consequence for a diagonalization-based solve of $LX+\nu XL^T=F$ in double precision (relative error
 against a dense solve): $2\cdot10^{-14}$ ($N=4$), $10^{-12}$ ($N=6$), $10^{-10}$ ($N=8$),
-$5\cdot10^{-6}$ ($N=12$), $4\cdot10^{-2}$ ($N=16$). The complex Schur form $L_\tau=UTU^H$ ($U$ unitary, $T$
-upper triangular, Bartels & Stewart 1972) gives $\le10^{-14}$ for all $N\le16$ at the same cost. For the
-planned range $N=2$–$6$ plain diagonalization loses at most four digits, which is irrelevant for a
-preconditioner; the Schur form is the safe choice if $N>8$ is ever used.
+$5\cdot10^{-6}$ ($N=12$), $4\cdot10^{-2}$ ($N=16$). These figures are for the two-sided (KFD) solve. The
+complex Schur form $L_\tau=UTU^H$ ($U$ unitary, $T$ upper triangular, Bartels & Stewart 1972) gives
+$\le10^{-14}$ for all $N\le16$.
+
+TDL diagonalizes only the $\tau$ side, so its error grows like $\kappa(S)\,u$, not like $\kappa(S)^2u$:
+on $(L\otimes I+I\otimes\nu L)x=f$, $\nu=100$, the $\tau$-only diagonalization has relative error
+$9\cdot10^{-16}$, $6\cdot10^{-15}$, $3\cdot10^{-13}$, $4\cdot10^{-11}$, $4\cdot10^{-9}$ for
+$N=2,4,8,12,16$ (two-sided: up to $6\cdot10^{-3}$ at $N=16$; $\tau$-Schur sweep (4.4): $\le2\cdot10^{-15}$),
+and the Krylov count of a preconditioner with that error is unaffected. Plain diagonalization is therefore
+adequate for TDL at every $N\le16$; only KFD needs the Schur form for $N\ge9$.
+
+The two TDL variants do not cost the same. *Setup:* both need $\lceil(N+1)/2\rceil$ complex
+block-tridiagonal factorizations, the Schur variant provided the factors of $T_{kk}I+\bar{\mathcal G}$ are
+reused, conjugated, for the conjugate diagonal entries of $T$ (real $\bar{\mathcal G}$). *Apply:* the
+diagonalized systems have conjugate-paired right-hand sides for real data, so $\lceil(N+1)/2\rceil$
+complex solves suffice; the Schur sweep (4.4) needs all $N+1$ complex solves, because the right-hand
+sides $g_k-\sum_{l>k}T_{kl}y_l$ are not conjugate-paired, plus the $O(N^2Kr)$ coupling sums, and it is
+sequential over the stages. The Schur apply therefore costs about twice the diagonalized apply.
 
 **Proposition 4.4 (fast-diagonalization inverse; proved for upwind).** In the setting of Prop 4.1 let
 $L_\tau=S\,\mathrm{diag}(\theta)S^{-1}$ and $\nu G_f=Z_f\,\mathrm{diag}(\mu^f)Z_f^{-1}$. Then
@@ -338,9 +376,13 @@ $$
 $$
 Each step is one complex block-tridiagonal solve with blocks of size $r$. With a diagonalization
 ($T$ diagonal) the $N+1$ systems are independent, and for real data the systems of a conjugate pair are
-conjugate, so $\lceil(N+1)/2\rceil$ factorizations suffice. All shifted systems are nonsingular whenever
-$J$ is. *Proof.* (2.1) with $\sum_kQ_k=I$ gives (4.3); (4.4) is the Bartels–Stewart recursion; the spectrum
+conjugate, so $\lceil(N+1)/2\rceil$ factorizations suffice. All shifted systems are nonsingular if and
+only if the $\tau$-frozen operator (4.3) is. *Proof.* (2.1) with $\sum_kQ_k=I$ gives (4.3); (4.4) is the Bartels–Stewart recursion; the spectrum
 of $J$ is $\{\theta_k+\gamma\}$ over eigenvalues $\gamma$ of $\mathcal G$. $\square$
+Here $J$ is the $\tau$-frozen operator (4.3) itself. For a general state the true Jacobian and the TDL
+preconditioner $J_{\rm TD}=L_\tau\otimes I+I\otimes\bar{\mathcal G}$ (Def 4.6) differ, and nonsingularity of
+the true Jacobian does not imply nonsingularity of $J_{\rm TD}$; this matters for the non-hyperbolic
+states of the Dalton-force model (T2), see §10 item 8.
 *Check:* `t7_ltau.py` (states with $\phi=0$: element blocks equal to $6\cdot10^{-16}$; TDL solve equals
 the exact line solve to $3\cdot10^{-13}$ for $N=8$ Burgers and $3\cdot10^{-11}$ for $N=8$ Euler).
 
@@ -367,13 +409,15 @@ $\phi$ wavelengths per slab, amplitude 10 %; total Krylov iterations at CFL 4/16
 | Mach | $\phi=0$ | $\phi=0.02$ | $\phi=0.05$ | $\phi=0.25$ |
 |---|---|---|---|---|
 | 0.8 | 1/1/1/1 | 6/6/6/6 | 6/7/7/7 | 10/15/14/13 |
-| 1.0 (sonic points move) | 1/1/1/1 | 6/7/11/16 | 7/11/22/51 | 13/33/920/– |
+| 1.0 (sonic points move) | 1/1/1/1 | 6/7/11/16 | 7/11/22/51 | 13/33/920/NR |
 | 1.3 | 1/1/1/1 | 6/6/6/6 | 7/7/7/7 | 12/18/17/16 |
 | 2.0 | 1/1/1/1 | 5/5/5/5 | 6/7/7/6 | 10/11/10/11 |
 
-TDL is CFL-independent except when $u-c$ changes sign in time within the slab. The same would happen for
-$\lambda=u$ under flow reversal within a slab when the *material* CFL of the reversal is large. In these
-cases the exact line solve (1 iteration in every row) is required.
+TDL is CFL-independent except when $u-c$ changes sign in time within the slab. In these cases the exact
+line solve (1 iteration in every row) is required. "NR" is `KIN_LINSOLV_NO_RECOVERY` at Newton step 3;
+the 920 at CFL 64 is a converged run (7 Newton steps) with no KINSOL flag. *Conjecture (untested):* the
+same happens for $\lambda=u$ under flow reversal within a slab when the *material* CFL of the reversal is
+large. The predicate of Def 9.1 covers both cases, since it tests all characteristic speeds.
 
 ## 5. $p$-multigrid through the hierarchical basis
 
@@ -383,7 +427,9 @@ truncation $R=P^T$. Two-level cycle used as a preconditioner: coarse correction 
 $RJP$ solved exactly by a line solve, then one element-block smoothing step (V(0,1), one extra $Jv$), or
 pre- and post-smoothing (V(1,1), two extra $Jv$).
 
-**Proposition 5.1 (Galerkin coarse operator = low-degree DG; proved).** With $R=\Pi_{N_c}$:
+**Proposition 5.1 (Galerkin coarse operator = low-degree DG; proved).** "Galerkin" is meant in the $L^2$
+sense: $R=\Pi_{N_c}=M_c^{-1}P^TM$, with $M$, $M_c$ the $L^2(-1,1)$ Gram matrices of the Chebyshev bases of
+degree $N$ and $N_c$, not the algebraic $R=P^T$ (Rem 5.2). With $R=\Pi_{N_c}$:
 $R\hat\ell^\pm_N=\hat\ell^\pm_{N_c}$, $RD_NP=D_{N_c}$, $RL_{\tau,N}P=L_{\tau,N_c}$, $RP=I$. Consequently
 $RJ_NP$ is the Jacobian of the degree-$N_c$ scheme with the coefficient functions of the degree-$N$ state;
 for constant coefficients it is the degree-$N_c$ discretization itself, and for $N_c=0$ it is implicit
@@ -461,8 +507,8 @@ perturbations at mean Mach number 'Mach'. CFL is the largest wave CFL, $\Delta t
 (acoustic for Euler; the material CFL is $\approx$ CFL$\cdot M/(1+M)$). Preconditioners: BJ (exact element
 blocks), KFD (§4, Prop 4.4), TDJ and TDL (Def 4.6), pMGx0 (coarse space $P_N(\tau)\otimes P_0(\xi)$, BJ
 smoother, V(0,1)), pMG1 (coarse space $P_1\otimes P_1$), LINE (exact line solve). Complete tables for
-$N=1..8$: `checks/t7_output/{scalar,euler,extra}.txt`, regenerated by `t7_study.py`. "–": not converged
-within the reporting cap.
+$N=1..8$: `checks/t7_output/{scalar,euler,extra}.txt`, regenerated by `t7_study.py`. A failed run
+shows the emulated KINSOL return ("NR", "MXIT") or "cap" (reporting cap), see §1.
 
 ### 7.1 Scalar problems
 
@@ -504,8 +550,8 @@ Cells BJ / pMGx0 / TDL (LINE: 1 Krylov iteration in every case of the study, all
 | | 4 | 7/6/5 | 8/13/7 | 21/21/8 | 76/21/8 | 165/10/8 | 237/8/8 |
 | | 8 | 8/8/6 | 10/12/7 | 25/31/8 | 72/39/8 | 216/20/8 | 195/11/8 |
 | $1$ | 2 | 7/6/3 | 11/13/6 | 24/15/9 | 61/11/18 | 109/14/62 | 150/16/566 |
-| | 4 | 7/6/5 | 10/13/7 | 25/27/13 | 78/17/33 | 171/22/920 | 274/25/– |
-| | 8 | 7/7/6 | 10/12/9 | 25/38/19 | 74/39/100 | 223/28/– | 195/29/– |
+| | 4 | 7/6/5 | 10/13/7 | 25/27/13 | 78/17/33 | 171/22/920 | 274/25/NR |
+| | 8 | 7/7/6 | 10/12/9 | 25/38/19 | 74/39/100 | 223/28/NR | 195/29/NR |
 
 KFD and TDJ against BJ (cells BJ / KFD / TDJ, $N=4$): Mach $10^{-3}$: 8/8/8, 10/10/10, 21/21/21, 78/77/78,
 179/275/269, 281/298/298; Mach 0.5: 7/7/7, 8/11/11, 21/21/21, 76/73/74, 165/118/117, 237/209/209. The
@@ -518,14 +564,14 @@ Cells BJ / pMGx0 / TDL:
 
 | Mach | $N$ | CFL 0.1 | 1 | 4 | 16 | 64 | 256 |
 |---|---|---|---|---|---|---|---|
-| $10^{-3}$ | 2 | 7/7/3 | 21/18/5 | 60/32/6 | 203/62/6 | 721/143/6 | –/457/6 |
-| | 4 | 10/9/3 | 32/30/6 | 87/73/6 | 308/108/6 | 1091/212/6 | –/727/6 |
-| | 8 | 15/15/5 | 78/59/7 | 171/163/7 | 608/268/7 | –/516/6 | –/986/7 |
+| $10^{-3}$ | 2 | 7/7/3 | 21/18/5 | 60/32/6 | 203/62/6 | 721/143/6 | cap/457/6 |
+| | 4 | 10/9/3 | 32/30/6 | 87/73/6 | 308/108/6 | 1091/212/6 | cap/727/6 |
+| | 8 | 15/15/5 | 78/59/7 | 171/163/7 | 608/268/7 | cap/516/6 | cap/986/7 |
 | $0.1$ | 2 | 7/7/3 | 21/18/6 | 58/34/6 | 162/53/7 | 465/46/7 | 509/25/7 |
 | | 4 | 10/9/3 | 33/29/6 | 76/63/7 | 176/86/7 | 470/99/7 | 565/51/9 |
 | | 8 | 15/15/5 | 56/59/7 | 110/114/7 | 270/221/8 | 583/251/8 | 899/162/7 |
 | $0.5$ | 4 | 10/9/3 | 27/27/7 | 41/45/8 | 108/48/8 | 221/22/8 | 262/13/8 |
-| $1$ | 4 | 10/9/5 | 32/30/7 | 87/70/9 | 262/143/24 | –/497/487 | –/–/– |
+| $1$ | 4 | 10/9/5 | 32/30/7 | 87/70/9 | 262/143/24 | cap/497/487 | NR/NR/NR |
 
 ### 7.4 Further measurements (`t7_study.py extra`)
 
@@ -535,8 +581,8 @@ Cells BJ / pMGx0 / TDL:
 * **Mesh size** (Euler, upwind, Mach 0.01, CFL 64, $N=4$; BJ / pMGx0 / TDL / LINE):
   $K=8$: 35/8/7/1; 16: 64/9/7/1; 32: 174/9/7/1; 64: 226/9/7/1; 128: 303/9/7/1.
 * **SUNDIALS-native SPGMR defaults** (`maxl` 5, no restart; Euler, upwind, $N=4$; BJ / pMGx0 / TDL / LINE at
-  CFL 0.1 … 256): Mach $10^{-3}$: 8/8/3/1, 10/17/6/1, 21/25/6/1, –/11/6/1, –/7/6/1, –/7/7/1;
-  Mach 0.5: 7/6/5/1, 8/12/7/1, 21/20/8/1, –/20/8/1, –/10/8/1, –/8/8/1. BJ does not converge beyond CFL 4
+  CFL 0.1 … 256): Mach $10^{-3}$: 8/8/3/1, 10/17/6/1, 21/25/6/1, NR/11/6/1, NR/7/6/1, NR/7/7/1;
+  Mach 0.5: 7/6/5/1, 8/12/7/1, 21/20/8/1, NR/20/8/1, NR/10/8/1, NR/8/8/1. BJ does not converge beyond CFL 4
   with a Krylov dimension of 5; TDL and LINE are unaffected.
 * **$p$-multigrid variants** (Euler, upwind, Mach 0.01, $N=4$; CFL 1 / 16 / 256):
   BJ smoother, $\xi\to0$, Galerkin, V(0,1): 13 / 13 / 18; same with V(1,1): 4 / 10 / 8 (but two extra $Jv$
@@ -550,7 +596,9 @@ Cells BJ / pMGx0 / TDL:
 2. **TDL** needs 3–9 iterations in total for Mach $\le0.5$, independent of CFL ($0.1$–$256$), Mach
    ($10^{-3}$–$0.5$), $N$ ($1$–$8$), $K$ ($8$–$128$), the flux and the Krylov dimension. It grows with the
    unsteadiness of the linearization state (up to 24 for a 30 % perturbation travelling half a wavelength
-   per slab) and fails for moving sonic points at CFL $\ge64$ (Rem 4.7).
+   per slab). It degrades for moving sonic points from CFL 16 on and fails at CFL $\ge64$ (Rem 4.7): either
+   silently (hundreds of Krylov iterations, converged, no KINSOL flag) or with `KIN_LINSOLV_NO_RECOVERY`.
+   Def 9.1 selects LINE for exactly these slabs (§9.1).
 3. **BJ, KFD, TDJ** behave alike: fine up to CFL $\approx4$, growing roughly in proportion to the CFL, and
    with Rusanov dissipation at low Mach not convergent at CFL 256. This confirms T1 Rem 5.4 with restarted
    GMRES and KINSOL's tolerances. The cheap element inverses (KFD, TDJ) lose nothing against exact blocks.
@@ -569,11 +617,38 @@ dissipation at Mach $10^{-3}$ (BJ, $N=4$, CFL 16: 308 vs 78). (ii) *Scaling.* In
 variables ($\rho_0=10^3$, $c_0=1.5\cdot10^3$) the element block has $\kappa_2=1.7\cdot10^{15}$,
 $2.3\cdot10^{12}$, $2.4\cdot10^{10}$, $3.2\cdot10^{8}$ at Mach $1,0.1,10^{-2},10^{-3}$ ($N=3$, CFL 16); with
 the diagonal scaling $D=\mathrm{diag}(\rho_0,\rho_0c_0,\rho_0c_0^2)$ (KINSOL `uscale` $=$ `fscale` $=D^{-1}$,
-T1 Rem 2.4) it is $890,270,390,380$: no growth as $M\to0$ at fixed acoustic CFL. The
+T1 Rem 2.4) it is $890,270,390,380$. This absence of growth as $M\to0$ holds **at fixed acoustic CFL
+only**. In the low-Mach regime the step is set by the material CFL, and then the conditioning grows like
+$1/M$: at material CFL $0.5$ ($N=3$, $K=8$, scaled) the slab Jacobian has $\kappa_2=1.6\cdot10^2$,
+$3.4\cdot10^2$, $2.6\cdot10^3$, $2.6\cdot10^4$, $2.6\cdot10^5$ at $M=1,0.1,10^{-2},10^{-3},10^{-4}$
+(independently reproduced in the review of #66 for $M\ge10^{-3}$; in line with the merged
+`docs/precond.md`, where the remaining conditioning grows like $1/M^2$ and then $1/M$). The
 backward error of block-Thomas without inter-block pivoting is $\le7\cdot10^{-17}$ scaled and
-$\le2\cdot10^{-20}$ unscaled, i.e. the factorization is backward stable either way; scaling matters for KINSOL's
-norms and stopping tests, not for the line solve. (iii) *Characteristic decomposition.* The eigenvector
-matrix of the frozen flux Jacobian has $\kappa_2(R)=7\cdot10^3$–$8\cdot10^6$ in dimensional variables and
+$\le2\cdot10^{-20}$ unscaled in this element-block study; `docs/precond.md` measures a loss of backward
+stability without scaling in its SI finite-volume test.
+
+(ii-b) *Stopping test at low Mach (measured; input to D17).* KINSOL's default test
+$\lVert\texttt{fscale}\,F\rVert_\infty\le\texttt{fnormtol}=6.06\cdot10^{-6}$ with
+$\texttt{fscale}=\texttt{uscale}=D^{-1}$ admits the solution error $\delta q=J^{-1}D^{-1}r$,
+$\lVert r\rVert_\infty\le\texttt{fnormtol}$. At material CFL $0.5$ ($N=3$, $K=8$; pressure in units of
+$\rho_0c_0^2$ at the CGL nodes, maximum over the slab):
+
+| Mach | $\delta p$, random-sign $r$ | $\delta p$, worst $r$ | $/\rho_0u_0^2$: random | worst | $\delta u/u_0$, worst $r$ |
+|---|---|---|---|---|---|
+| 1 | $4.1\cdot10^{-5}$ | $1.6\cdot10^{-4}$ | $4\cdot10^{-5}$ | $2\cdot10^{-4}$ | $1.6\cdot10^{-4}$ |
+| 0.1 | $7.4\cdot10^{-6}$ | $6.5\cdot10^{-5}$ | $7\cdot10^{-4}$ | $7\cdot10^{-3}$ | $6.2\cdot10^{-4}$ |
+| $10^{-2}$ | $1.2\cdot10^{-6}$ | $6.4\cdot10^{-6}$ | 1.2 % | 6 % | $6.9\cdot10^{-4}$ |
+| $10^{-3}$ | $1.8\cdot10^{-7}$ | $7.9\cdot10^{-7}$ | 18 % | 79 % | $8.6\cdot10^{-4}$ |
+| $10^{-4}$ | $1.5\cdot10^{-8}$ | $8.1\cdot10^{-8}$ | 150 % | 810 % | $9.0\cdot10^{-4}$ |
+
+The velocity error stays below $10^{-3}$ relative, but with acoustic scaling and the default `fnormtol`
+the dynamic pressure $\rho_0u_0^2$ is not resolved at $M\lesssim10^{-3}$, the range of loop flows and
+natural circulation in the target plant. The independent review of #66 found the same picture with
+smaller worst-case values (20 % and 190 % at $M=10^{-3}$, $10^{-4}$; different state). This is a property
+of the scaling and the stopping test, not of the preconditioner; T7 makes no recommendation on it (§9.1
+item 8).
+
+(iii) *Characteristic decomposition.* The eigenvector matrix of the frozen flux Jacobian has $\kappa_2(R)=7\cdot10^3$–$8\cdot10^6$ in dimensional variables and
 $2.9$–$5.0$ after the same scaling, so KFD must be applied in scaled variables. (iv) *Accuracy*
 at low Mach is a property of the fluctuation (Guillard & Viozat 1999; Rieper 2011, as implemented in
 L1-A), not of the preconditioner; the Rieper-fixed dissipation is closer to the upwind than to the Rusanov
@@ -588,9 +663,9 @@ cells BJ / KFD / TDJ / pMGx0 / TDL / LINE:
 |---|---|---|
 | 0 | 24/24/24/23/6/1 | 497/498/494/255/7/1 |
 | 1 | 24/27/25/23/6/1 | 482/490/483/329/7/1 |
-| $10^2$ | 24/211/25/24/6/1 | 478/–/478/472/7/1 |
-| $10^4$ | 24/785/25/24/6/1 | 760/–/768/501/8/1 |
-| $10^6$ | 24/1034/25/24/6/1 | 744/–/744/501/8/1 |
+| $10^2$ | 24/211/25/24/6/1 | 478/NR/478/472/7/1 |
+| $10^4$ | 24/785/25/24/6/1 | 760/NR/768/501/8/1 |
+| $10^6$ | 24/1034/25/24/6/1 | 744/NR/744/503/8/1 |
 
 The source Jacobian does not commute with the flux Jacobian, so the characteristic Kronecker form cannot
 contain it and KFD fails once $\kappa\Delta t\gg1$. TDJ contains the $\tau$-mean source in $\bar G$ and
@@ -619,66 +694,164 @@ pointwise Jacobians as the tangent, on the branch selected at the current iterat
 operator are consistent; the choice between "active-branch" and "frozen" derivative affects the Newton
 convergence rate, not the linear iteration counts of §7.
 
-## 9. Recommendation
+## 9. Recommendation and interfaces
+
+L1-E (#60) has merged the exact network preconditioner of this chapter's LINE level (`docs/precond.md`,
+`include/stdg/precond/`): `BlockLine` with `LowRank` couplings, `NetworkSolver` (Schur complement on the
+border), `JacobianReuse`/`ReuseMode`, and `NetworkPreconditioner`, installed through the KINSOL wrapper's
+`prec_setup_shifted`/`prec_solve`. This section states T7's results as changes to that API.
+`dg::BlockTridiagonal` is not changed.
 
 ### 9.1 L1-E (single-phase Euler on pipe networks)
 
-1. **Keep the exact line solve as the reference and fallback**, in the factored-coupling form of #44
-   item 1 (Prop 3.1/3.2; $\approx2.3\times$ block-Jacobi for $N=4$). It is the only preconditioner here
-   that is exact for every state.
-2. **Add the stage-diagonalized line solve (TDL) as the default slab preconditioner for $N\ge2$.**
-   Evidence: 3–9 total Krylov iterations per Newton solve under KINSOL defaults across the study for
-   Mach $\le0.5$; setup $\approx0.1$–$1\times$ one block-Jacobi factorization, i.e. 3–20 times cheaper than
-   the low-rank exact line solve for $N=2$–$6$ (flop model); memory 0.3–1 $b^2$ per element. Use the diagonalization of
-   $L_\tau$ for $N\le8$ and keep the option of the complex Schur form (Rem 4.3). For $N=1$ use LINE
-   (blocks are small and TDL has no cost advantage).
-3. **Switch between the two by KINSOL's own signals only (D16).** No age limits or iteration thresholds:
-   KINSOL's default `msbset` (10) schedules setups; KINSOL itself repeats the setup when the linear solve
-   fails with out-of-date Jacobian data (`KINLinSolDrv`); if it then returns
-   `KIN_LINSOLV_NO_RECOVERY` (or the step fails with current Jacobian data), the wrapper re-solves that
-   slab with the preconditioner level raised from TDL to LINE, in the same way the PTC fallback mode
-   re-solves. Report the level used per slab in the statistics.
-4. **Networks.** Use Prop 3.3 for junctions, 0D volumes, periodic closure and global scalars, with the
-   pipe solver (TDL or LINE) as the inner solve. If junction and volume rows are also frozen in $\tau$,
-   they have the form $L_\tau\otimes M_J+I\otimes G_J$ ($M_J=0$ for algebraic junction conditions), the
-   whole network decouples stage by stage, and the Schur complement is $m\,n_J$ per stage instead of
-   $m(N+1)n_J$. This follows from Prop 4.5 but was **not tested**; the generic border elimination was.
-5. **Do not pursue** for L1-E: $p$-multigrid (needs a smoother of block-Jacobi cost, one extra $Jv$ per
-   iteration, not Mach-robust with Rusanov dissipation, and in 1D the line solve is already $O(K)$);
-   KFD as a stand-alone preconditioner (element-local; excluded by Rem 8.2 for L3/L4). Block-Jacobi stays
-   as the L0 baseline.
-6. **Scaling.** Set `uscale`/`fscale` from reference magnitudes $(\rho_0,\rho_0c_0,\rho_0c_0^2)$ per
-   component (Rem 8.1); no Mach-dependent preconditioning matrix is needed for the linear solve.
+1. **Default: LINE.** The merged exact line/network solve stays the default preconditioner of every slab.
+   It is the only preconditioner here that is exact for every state: one Krylov iteration per Newton step
+   in every case of §7 and Rem 8.2.
+
+2. **TDL as an opt-in level, selected a priori per pipe line.**
+
+   **Definition 9.1 (TDL admissibility).** Let $u$ be the iterate at which a setup reassembles. Element $i$
+   *passes* if, for every characteristic speed $\lambda_f$ (Euler: $u-c$, $u$, $u+c$) and every spatial
+   node $\xi_j$ of the element (its CGL nodes, the face nodes $\xi=\pm1$ included), the values
+   $\lambda_f(u(\tau_k,\xi_j))$ at the element's CGL $\tau$-nodes (the nodes at which $G_i(\tau_k)$ is
+   evaluated: the padded nodes when padding is on) are not of both strict signs, i.e. there are no $k,l$
+   with $\lambda_f(\tau_k)<0<\lambda_f(\tau_l)$. If a speed is not real at some node (non-hyperbolic state,
+   §10 item 8), the element does not pass. A pipe line uses TDL for this setup if and only if all its
+   elements pass; otherwise it uses LINE.
+
+   The predicate is exact and has no parameter: no Krylov count, residual ratio, age or KINSOL flag enters
+   it. It excludes the failure mechanism of Rem 4.7 ($\bar\lambda\approx0$ with $\lambda$ varying in
+   $\tau$). It is not a convergence guarantee: for a speed of one sign the relative perturbation is bounded
+   by $\max_\tau\lvert\lambda-\bar\lambda\rvert/\lvert\bar\lambda\rvert$, which is large when $\lambda$
+   stays of one sign but comes close to zero. In every studied case in which the predicate passes, TDL
+   needed 1–24 Krylov iterations in total (§7, Rem 4.7 at Mach $\ne1$ and at Mach 1 with $\phi=0$, §7.4,
+   Rem 8.2). The level is chosen per pipe line because the stage decoupling (4.3) is a property of the whole
+   line operator. A line split into TDL runs and LINE
+   runs, joined through the Schur border of `NetworkSolver` (Prop 3.3), is possible but was not
+   implemented or tested. The predicate is conservative: it also sends to LINE slabs in which TDL works
+   (Mach 1, $\phi=0.02$, CFL 4: TDL 6, LINE 1).
+
+   *Measured* (`t7_escalation.py`, $K=32$, KINSOL-default emulation; cells: failing elements of 32 /
+   selected level / Krylov iterations of the selected preconditioner / TDL alone):
+
+   | Case | CFL 64 | CFL 256 |
+   |---|---|---|
+   | Mach 1, $\phi=0.25$, upwind, $N=2$ | 21 / LINE / 1 / 62 | 21 / LINE / 1 / 566 |
+   | Mach 1, $\phi=0.25$, upwind, $N=4$ | 18 / LINE / 1 / 920 | 18 / LINE / 1 / NR |
+   | Mach 1, $\phi=0.25$, upwind, $N=8$ | 18 / LINE / 1 / not run | 18 / LINE / 1 / not run |
+   | Mach 1, $\phi=0.25$, Rusanov, $N=2$ | 21 / LINE / 1 / 36 | 21 / LINE / 1 / 405 |
+   | Mach 1, $\phi=0.25$, Rusanov, $N=4$ | 18 / LINE / 1 / 487 | 18 / LINE / 1 / NR |
+   | Mach 1, $\phi=0.25$, Rusanov, $N=8$ | 18 / LINE / 1 / not run | 18 / LINE / 1 / not run |
+
+   For the whole Rem 4.7 sweep ($N=4$, CFL 4–256): every element passes for $\phi=0$ at every Mach number
+   and for every $\phi$ at Mach 0.8, 1.3 and 2.0, so the selected level is TDL with the counts of Rem 4.7.
+   At Mach 1 with $\phi=0.02$, $0.05$, $0.25$, 3, 5 and 18 elements fail at every CFL, the line uses LINE
+   and takes 1 Krylov iteration. Every element passes in every Mach $\le0.5$ case of §7.2–7.3, so the TDL
+   rows there are unchanged. Evaluating the predicate on the $N+1$ unpadded CGL nodes, or adding the face
+   mean states used by the upwind dissipation, changes no line's level in these cases.
+
+3. **Where the choice sits relative to KINSOL and the PTC fallback.** The predicate is evaluated inside
+   `NetworkPreconditioner::setup` (the `prec_setup_shifted` callback), from the iterate KINSOL passes,
+   whenever `JacobianReuse` returns `reassemble`. Hence:
+   * KINSOL decides when setups happen (`msbset`, a linear-solver failure), as now.
+   * There is no re-solve with a raised level and no reaction to `KIN_LINSOLV_NO_RECOVERY`. That flag
+     is also the return of a line-search stall (`docs/solver.md`, cubic test), so it does not identify the
+     preconditioner as the cause.
+   * A failed solve takes the wrapper's existing path unchanged. With `PtcMode::fallback` the PTC restarts
+     from the initial guess (`restart_from_initial_guess = true`, the default). Each pseudo step is a new
+     `KINSol` call whose first setup reassembles (`docs/precond.md`, limitation of `across_solves`) and so
+     re-evaluates the predicate at the current pseudo-time iterate. With the default restart, the first
+     PTC setup sees the same state as the failed solve's first setup and selects the same level. The level
+     is a function of the state at the setup only, identical in the line-search phase and under PTC.
+   * `refactor` and `reuse` (both only under `ReuseMode::across_solves`, at the first setup of a new
+     solve) keep the Jacobian of the previous solve, and with it the level computed when it was assembled.
+   * The PTC shift $\mathrm{diag}(M)/\Delta\tau_k$, $M=\mathrm{diag}(\texttt{uscale}/\texttt{fscale})$, has the
+     form $I_\tau\otimes s$ when $M$ does not depend on the $\tau$-degree index of an unknown. It then adds to
+     $\bar{\mathcal G}$, and a new shift costs a refactorization of the $\lceil(N+1)/2\rceil$ complex
+     $r$-sized systems, not a reassembly. If $M$ depends on the $\tau$-degree index, the shift does not
+     commute with $L_\tau\otimes I$, and the pipe line uses LINE for the PTC steps.
+
+4. **Silent degradation is a diagnostic, not a switch.** `kinLsSolve` accepts `SUNLS_RES_REDUCED` at
+   every Newton step, so a degraded TDL raises no flag. Without the predicate, Mach 1, CFL 64, $N=4$
+   converges in 7 Newton steps with 920 Krylov iterations (67, 51, 82, 180, 180, 180, 180 per step) and no
+   flag, against LINE's 1. The statistics report, per slab: the level of each pipe line, the number of
+   failing elements, and the Krylov iterations per Newton step (KINSOL's `nli`, `ncfl`, `npe` as they are).
+   These are reported, never compared with a threshold (D16).
+
+5. **Changes to the merged API** (all in `stdg::precond` unless stated):
+   * `LowRank`, `BlockLine`: a complex instantiation (template on the scalar type, real stays the
+     default). TDL's stage systems $\theta_kI+\bar{\mathcal G}$ are complex block-tridiagonal with block size
+     $r=m(N+1)$ and couplings of rank $\le m$ per stage (Prop 3.1), i.e. `BlockLine(K, r, face_rank = m)`.
+     `factorize(shift)` takes the complex diagonal $\theta_k$ (plus the PTC shift, item 3).
+     $\lceil(N+1)/2\rceil$ factorizations per line, the conjugate stage reusing the conjugated factors.
+   * `NetworkStructure`/`NetworkMatrix`: a second block set of the same layout with $b$ replaced by $r$,
+     holding the $\tau$-mean spatial blocks $\bar G_i$ and the $\tau$-mean face couplings. It is filled by
+     an optional second assembler callback next to `Assemble`. A third callback returns the Def 9.1 result
+     per element (or the characteristic speeds at the nodes, from which the preconditioner evaluates it).
+   * `NetworkSolver`: unchanged algorithm. For a TDL line, the pipe-block inverse used in the Schur
+     complement $S=A_{BB}-R\,T^{-1}C$ is the TDL solve (real in, real out, after the stage back-transform),
+     so the border keeps its size and $S$ stays real. The per-stage decoupling of the border itself
+     (junction and volume rows also frozen in $\tau$, Schur size $m\,n_J$ per stage) follows from Prop 4.5
+     but was **not tested**.
+   * `NetworkPreconditionerOptions`: one new option, the level policy `{line (default), tdl_where_admissible}`.
+     No other option and no threshold. `NetworkPreconditionerStats`: the diagnostics of item 4.
+   * `JacobianReuse`, `ReuseMode`, `SetupAction`: unchanged. The level is stored with the assembled
+     Jacobian (item 3).
+   * `prec_setup_shifted`: unchanged interface; shift handling as in item 3.
+   * `stdg::cheb`: $L_\tau$ with its eigendecomposition and complex Schur form per $N$ (computed once), and
+     the Clenshaw–Curtis mean weights at the padded nodes. These are internal operators (D15).
+   * `dg::BlockTridiagonal`: not changed.
+
+6. **Diagonalization or Schur form inside TDL.** Use the diagonalization of $L_\tau$: its error in TDL
+   grows like $\kappa(S)u$ ($4\cdot10^{-9}$ at $N=16$, Rem 4.3), and it needs half the apply work of the
+   Schur sweep. The Schur form is required only for KFD at $N\ge9$. For $N=1$ use LINE (blocks are small and
+   TDL has no cost advantage).
+
+7. **Before TDL is more than opt-in**, L1-E repeats the Mach/CFL table (§7.2 and the Rem 4.7 rows) in C++
+   with the real nonlinear iteration (§10 item 1).
+
+8. **Scaling: decision D17 (pending).** T7 makes no scaling recommendation; scaling is D17's decision. A
+   diagonal similarity scaling $DJD^{-1}$ ($\texttt{fscale}=\texttt{uscale}$) with $D$ constant in $\tau$
+   commutes with the $\tau$-mean, so $P_{\rm TD}(DJD^{-1})=D\,P_{\rm TD}(J)\,D^{-1}$, and LINE is exact for
+   any scaling; the scaling enters the Krylov counts of this chapter only through the norms. Measured facts passed to D17 (Rem 8.1):
+   * at fixed material CFL the condition number of the scaled slab Jacobian grows like $1/M$
+     ($1.6\cdot10^2$ at $M=1$ to $2.6\cdot10^5$ at $M=10^{-4}$); the absence of growth holds only at fixed
+     acoustic CFL;
+   * with $\texttt{fscale}=\texttt{uscale}=\mathrm{diag}(\rho_0,\rho_0c_0,\rho_0c_0^2)^{-1}$ and the default
+     `fnormtol`, the admitted pressure error reaches 18 % (random-sign residual) to 79 % (worst case) of
+     the dynamic pressure at $M=10^{-3}$, and exceeds it at $M=10^{-4}$, while the velocity error stays
+     below $10^{-3}$ relative.
+
+9. **Do not pursue** for L1-E: $p$-multigrid (needs a smoother of block-Jacobi cost, one extra $Jv$ per
+   iteration, not Mach-robust with Rusanov dissipation, and in 1D the line solve is already $O(K)$); KFD as
+   a stand-alone preconditioner (element-local; excluded by Rem 8.2 for L3/L4). Block-Jacobi stays as the
+   L0 baseline.
 
 ### 9.2 L3/L4 (relaxation stiffness, $m=5n$–$13$)
 
 TDL and LINE are unaffected by $\kappa\Delta t$ up to $10^6$ in the model problem; the characteristic
 Kronecker form is not usable. The cost argument for TDL becomes stronger with $m$: for $m=13$, $N=4$ the
 exact low-rank line solve costs $\approx5\cdot10^7$ flops per element and setup, TDL $\approx5\cdot10^6$.
-Two risks are specific to L3/L4 and unmeasured: state-dependent rates varying in $\tau$ (Rem 8.2), and
-non-hyperbolic states of the Dalton-force model (T2), for which the real characteristic decomposition
-used by KFD does not exist; TDL and LINE make no use of eigenvectors of $A$. Heat structures and kinetics
-(D8, D9) are time-DG ODE rows with the same $L_\tau$ and fit Prop 4.5 / Prop 3.3 without change.
+Three risks are specific to L3/L4. Two are unmeasured: state-dependent rates varying in $\tau$ (Rem 8.2),
+and non-hyperbolic states of the Dalton-force model (T2), for which the real characteristic
+decomposition used by KFD does not exist (TDL and LINE make no use of eigenvectors of $A$; Def 9.1 sends
+such elements to LINE). The third is the failure mode of Rem 4.7 itself: critical flow at breaks (T6,
+D10 LOCA) is a sonic point that forms and moves, and the mixture sound speeds of two-phase flow make sign
+changes of $u-c$ more frequent than in the single-phase study. Def 9.1 then selects LINE, so the cost
+advantage of TDL applies only to the lines without such elements. Heat structures and kinetics (D8, D9)
+are time-DG ODE rows with the same $L_\tau$ and fit Prop 4.5 / Prop 3.3 without change.
 
-### 9.3 Interface implications
+### 9.3 Interface implications outside `stdg::precond`
 
 * **Component interface** (`SlabComponent`, `docs/dg.md` §3): add an optional
-  `stage_jacobian(u, self, StageLine&)` that delivers, per element, the $\tau$-mean spatial block
-  $\bar G_i$ ($r\times r$) and the $\tau$-mean face Jacobians $\partial D^\mp/\partial q_{L,R}$ ($m\times m$
-  each); the liftings and traces are supplied by `stdg::cheb`. The physics kernels of L1-A already
-  provide `flux_jacobian`, `nonconservative_jacobian`, `fluctuation_jacobian` pointwise; the slab driver
-  (L1-B) applies $\mathsf B_D\,\mathrm{diag}\,E$ and the mean weights. The $b\times b$ blocks are needed
-  only for the LINE level.
-* **`BlockTridiagonal`**: template on the scalar type (real, complex); accept couplings in factored form
-  $P\,C\,Q^T$ with fixed $P,Q$ (Prop 3.1) for both levels; block size $r$ for TDL, $b$ for LINE.
-* **`stdg::cheb`**: provide $L_\tau$ with its eigen-decomposition and Schur form per $N$ (computed once),
-  the mean weights at padded nodes, and $\Pi_{N_c}$/zero padding (already present as projections).
-* **PTC shift** (`prec_setup_shifted`, #40): the shift $\sigma M$ with $M=\mathrm{diag}$(`uscale`/`fscale`)
-  constant per component adds $\sigma M_c$ to the diagonal of $\bar{\mathcal G}$, so a new shift needs
-  a refactorization of the $r$-sized systems but no reassembly: this gives the three reuse levels of #44
-  item 3 (reuse / refactor with new shift / reassemble) without thresholds, the level being determined
-  by what changed (nothing / shift / state).
-* **Statistics**: preconditioner level per slab, KINSOL's `nli`, `ncfl`, `npe` counters as they are.
+  `stage_jacobian(u, self, ...)` that delivers, per element, the $\tau$-mean spatial block $\bar G_i$
+  ($r\times r$) and the $\tau$-mean face Jacobians $\partial D^\mp/\partial q_{L,R}$ ($m\times m$ each), and
+  the characteristic speeds at the nodes for Def 9.1. The liftings and traces are supplied by `stdg::cheb`.
+  The physics kernels of L1-A already provide `flux_jacobian`, `nonconservative_jacobian` and
+  `fluctuation_jacobian` pointwise; the slab driver (L1-B) applies $\mathsf B_D\,\mathrm{diag}\,E$ and the
+  mean weights. The $b\times b$ blocks are needed only for the LINE level.
+* **Statistics**: the level per pipe line and slab, the failing-element count, KINSOL's `nli`, `ncfl`,
+  `npe` counters as they are (§9.1 item 4).
 
 ## 10. Open questions and limits
 
@@ -687,16 +860,22 @@ used by KFD does not exist; TDL and LINE make no use of eigenvectors of $A$. Hea
    limiter switching) is not covered. L1-E must repeat the Mach/CFL table in C++.
 2. TDL with a lagged Jacobian: lagging and $\tau$-freezing are both perturbations of the same kind;
    their combined effect was not measured.
-3. Moving sonic points and flow reversal at large CFL (Rem 4.7): detection is left to KINSOL's failure
-   flags (§9.1 item 3). A cheaper remedy (e.g. TDL on a split slab) was not studied.
+3. Moving sonic points and flow reversal at large CFL (Rem 4.7): handled a priori by Def 9.1 (LINE for
+   the affected pipe line), not by KINSOL's failure flags. Flow reversal itself was not tested. Cheaper
+   remedies (TDL on a split slab, TDL and LINE runs within one line joined through the Schur border) were
+   not studied.
 4. Shocks, limiters and the D6 subcell fallback: not studied.
 5. Boundary conditions other than fixed ghost states, and real junction closures (T6): only the algebraic
    structure was tested.
-6. Simplicity of the eigenvalues of $L_\tau$ for all $N$: numerical for $N\le16$ only.
+6. Simplicity of the eigenvalues of $L_\tau$: proved for all $N$ (Prop 4.2); the identity
+   $\mathrm{spec}(L_\tau)=\{z/2:Q_{N+1}(z)=0\}$ relies on the normality of the Padé table of $e^z$, cited but
+   not looked up, and confirmed numerically for $N\le16$.
 7. No wall-clock timings; §6 is a flop model.
 8. Non-hyperbolic states (T2 Dalton force): $\mathcal G$ may have eigenvalues with either sign of real
    part; invertibility of the shifted systems $\theta_kI+\bar{\mathcal G}$ is then not guaranteed by
-   Prop 4.5 beyond "nonsingular iff $J_{\rm TD}$ is", and should be monitored (reported, D16).
+   Prop 4.5 beyond "nonsingular iff $J_{\rm TD}$ is", and nonsingularity of the true Jacobian does not
+   imply it. Def 9.1 sends elements with non-real speeds to LINE; a zero or non-finite pivot of a stage
+   factorization is an exactly invalid quantity and fails the setup (D16).
 
 ## 11. References
 
@@ -719,6 +898,7 @@ All bibliographic data below were checked against Crossref (DOI given) on 2026-1
 * L. Qi, J. Sun, A nonsmooth version of Newton's method, Math. Program. 58 (1993) 353–367. doi:10.1007/BF01581275
 * F. Rieper, A low-Mach number fix for Roe's approximate Riemann solver, J. Comput. Phys. 230 (2011) 5263–5287. doi:10.1016/j.jcp.2011.03.025
 * E. M. Rønquist, A. T. Patera, Spectral element multigrid. I. Formulation and numerical results, J. Sci. Comput. 2 (1987) 389–406. doi:10.1007/BF01061297
+* E. B. Saff, R. S. Varga, On the zeros and poles of Padé approximants to $e^z$, Numer. Math. 25 (1975) 1–14. doi:10.1007/BF01419524 (bibliographic data checked on Crossref on 2026-12-16; content not read)
 * Y. Saad, M. H. Schultz, GMRES: a generalized minimal residual algorithm for solving nonsymmetric linear systems, SIAM J. Sci. Stat. Comput. 7 (1986) 856–869. doi:10.1137/0907058
 * B. S. Southworth, O. Krzysik, W. Pazner, H. De Sterck, Fast solution of fully implicit Runge–Kutta and discontinuous Galerkin in time for numerical PDEs, Part I: the linear setting, SIAM J. Sci. Comput. 44 (2022) A416–A443. doi:10.1137/21M1389742
 * L. N. Trefethen, M. Embree, Spectra and Pseudospectra, Princeton University Press, 2005. doi:10.1515/9780691213101 (background for Rem 4.3)
@@ -731,19 +911,20 @@ chapter is taken from them.
 ## 12. Check scripts
 
 Run from `docs/theory/checks/` with NumPy, mpmath (SciPy optional: Schur-form rows of `t7_ltau.py`);
-`OMP_NUM_THREADS=1 python t7_run_all.py` takes about four minutes.
+`OMP_NUM_THREADS=1 python t7_run_all.py` takes about five minutes.
 
 | Script | Content | Result |
 |---|---|---|
 | `t7_common.py` | operators (1.1), nonlinear residual, exact block Jacobian (2.1)–(2.3), tangent, KINSOL-default emulation, preconditioners | — |
 | `t7_tangent.py` | Prop 2.1, Rem 2.2, Prop 2.3, Prop 2.4 | 36/36 |
 | `t7_rank_line.py` | Prop 3.1–3.3, cost model §6 | 16/16 |
-| `t7_ltau.py` | Prop 4.1, 4.2, Rem 4.3, Prop 4.4, 4.5 | 51/51 |
+| `t7_ltau.py` | Prop 4.1, 4.2 (incl. exact Kummer check), Rem 4.3 (incl. TDL vs KFD accuracy), Prop 4.4, 4.5 | 53/53 |
 | `t7_pmg.py` | Prop 5.1, Rem 5.2, Prop 5.3 | 13/13 |
 | `t7_precond_scalar.py` | §7.1 on a reduced grid; structural assertions | 6/6 |
 | `t7_precond_euler.py` | §7.2–7.3 on a reduced grid; structural assertions | 8/8 |
 | `t7_relaxation.py` | Rem 8.2 | 4/4 |
-| `t7_lowmach_nonsmooth.py` | Rem 8.1, Rem 8.3 | 5/5 |
+| `t7_lowmach_nonsmooth.py` | Rem 8.1 (incl. material CFL and stopping-test resolution), Rem 8.3 | 7/7 |
+| `t7_escalation.py` | Def 9.1: predicate, selected level, B1 cases (Mach 1, CFL 64/256); output in `t7_output/escalation.txt` | 7/7 |
 | `t7_study.py {scalar,euler} --full`, `t7_study.py extra` | full tables of §7 (about 20 minutes); output stored in `t7_output/` | tables |
 
 The assertions of the two `t7_precond_*` scripts are relations between measured counts (e.g. LINE takes

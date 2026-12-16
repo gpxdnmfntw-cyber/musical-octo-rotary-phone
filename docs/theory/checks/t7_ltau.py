@@ -4,7 +4,8 @@ structure of L_tau = d/dtau + l^- ev_{-1}.
   Prop 4.1  constant coefficients + upwind (or Rusanov) fluctuations: the element block is exactly
             sum_f (r_f l_f^T) (x) (L_tau (x) I + nu I (x) G_f); for upwind G_f = |lambda_f| L (lambda_f > 0)
             or |lambda_f| P L P (lambda_f < 0, P = parity) with the SAME matrix L = L_tau.
-  Prop 4.2  spec(L_tau) = { z/2 : z pole of the Pade approximant R_{N,N+1} }, Re > 0, simple (N <= 16, numerical).
+  Prop 4.2  spec(L_tau) = { z/2 : z pole of the Pade approximant R_{N,N+1} }, Re > 0, simple (proof via Kummer's
+            equation, checked in exact arithmetic for N <= 40; eigenvalue separation measured for N <= 16).
   Rem  4.3  non-normality: condition number of the eigenvector matrix (optimally column-scaled, in the L2
             (Legendre-orthonormal) coordinates, i.e. basis independent) grows geometrically with N; Henrici
             departure; unitary (complex Schur) form has condition 1.
@@ -67,6 +68,29 @@ def Lt_exact(N):
     ev = mp.matrix([mp.sqrt(mp.mpf(2 * j + 1) / 2) * (-1) ** j for j in range(n)])
     return A + ev * ev.T                                   # l^- = sum_j phi_j(-1) phi_j
 
+
+def kummer_check(N):
+    """Exact (rational) check of the simplicity proof of Prop 4.2: the Pade denominator Q_{N+1}(z) equals the
+    terminating series 1F1(a; b; -z), a = -(N+1), b = -(2N+1), and y(z) = 1F1(a; b; -z) satisfies
+    z y'' + (b + z) y' + a y = 0 (Kummer's equation in -z). Returns (series == pade_den, ODE residual == 0)."""
+    from fractions import Fraction
+    from math import factorial as fa
+    a, b = -(N + 1), -(2 * N + 1)
+    c, ck = [], Fraction(1)
+    for k in range(N + 2):                                 # coefficient of z^k: (a)_k / ((b)_k k!) (-1)^k
+        c.append(ck)
+        ck = ck * (a + k) / ((b + k) * (k + 1)) * (-1)
+    pade = [Fraction(fa(N + 1) * fa(2 * N + 1 - i), fa(2 * N + 1) * fa(i) * fa(N + 1 - i)) * (-1) ** i
+            for i in range(N + 2)]
+    d1 = [(k + 1) * c[k + 1] for k in range(N + 1)] + [Fraction(0)]
+    d2 = [(k + 1) * d1[k + 1] for k in range(N)] + [Fraction(0), Fraction(0)]
+    res = [(d2[k - 1] if k else 0) + b * d1[k] + (d1[k - 1] if k else 0) + a * c[k] for k in range(N + 2)]
+    return c == pade, all(r == 0 for r in res)
+
+
+ok = [kummer_check(N) for N in range(1, 41)]
+check("Pade denominator Q_{N+1}(z) = 1F1(-(N+1); -(2N+1); -z) and satisfies z y'' + (b+z) y' + a y = 0 "
+      "(exact rational arithmetic, N = 1..40)", all(s and o for s, o in ok))
 
 print("    N | min Re(theta) | min gap | kappa2(S) opt-scaled | Henrici dep./||L||_F | min|theta_k+theta_j|")
 kappas = {}
@@ -137,6 +161,38 @@ for N in (1, 2, 4, 6, 8, 12, 16):
         check(f"N={N}: diagonalization solve accurate to {max(errs):.1e} (<= 1e-8 for N <= 8)", max(errs) < 1e-8)
     if T is not None:
         check(f"N={N}: Schur-form solve accurate to {es:.1e}", es < 1e-9)
+
+print("== Rem 4.3 / Prop 4.5: tau-only (TDL) diagonalization vs two-sided (KFD) diagonalization and tau-Schur sweep;")
+print("   (L (x) I + I (x) nu L) x = f, nu = 100, float64, relative error against a dense solve")
+print("    N | err tau-only diag (TDL) | err two-sided diag (KFD) | err tau-Schur sweep (4.4)")
+cmp_ok = True
+for N in (2, 4, 8, 12, 16):
+    L = Ops(N).Lt
+    n = N + 1
+    th, S = np.linalg.eig(L)
+    Si = np.linalg.inv(S)
+    G = 100.0 * L                                            # spatial operator of the tau-frozen slab
+    F = rng.standard_normal((n, n))                          # rows: tau-degree, columns: spatial unknowns
+    Xd = np.linalg.solve(np.kron(L, np.eye(n)) + np.kron(np.eye(n), G), F.reshape(-1)).reshape(n, n)
+    Y = np.array([np.linalg.solve(th[k] * np.eye(n) + G, (Si @ F)[k]) for k in range(n)])
+    e_tdl = np.abs((S @ Y).real - Xd).max() / np.abs(Xd).max()
+    X2 = (S @ ((Si @ F @ Si.T) / (th[:, None] + 100.0 * th[None, :])) @ S.T).real
+    e_kfd = np.abs(X2 - Xd).max() / np.abs(Xd).max()
+    es = np.nan
+    try:
+        from scipy.linalg import schur
+        T, Q = schur(L, output="complex")
+        Gq = Q.conj().T @ F
+        Ys = np.zeros((n, n), complex)
+        for k in range(n - 1, -1, -1):                       # (T_kk I + G) y_k = g_k - sum_{l>k} T_kl y_l  (4.4)
+            Ys[k] = np.linalg.solve(T[k, k] * np.eye(n) + G, Gq[k] - T[k, k + 1:] @ Ys[k + 1:])
+        es = np.abs((Q @ Ys).real - Xd).max() / np.abs(Xd).max()
+    except ImportError:
+        pass
+    print(f"   {N:2d} | {e_tdl:23.1e} | {e_kfd:24.1e} | {es:.1e}")
+    if N >= 8:
+        cmp_ok = cmp_ok and e_tdl < e_kfd
+check("N >= 8: tau-only diagonalization (TDL) is more accurate than the two-sided one (KFD)", cmp_ok)
 
 print("== Prop 4.5: stage diagonalization is exact for coefficients constant in tau (phi = 0)")
 for kind, mach in (("burgers", None), ("euler", 0.05)):

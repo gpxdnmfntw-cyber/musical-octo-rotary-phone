@@ -12,7 +12,7 @@ acoustic CFL 1 and 64, kappa * dt from 0 to 1e6.  '-': not converged within the 
 """
 import numpy as np
 from t1_common import check, finish
-from t7_common import Relaxed2, Slab, project_state, study, fmt
+from t7_common import Relaxed2, Slab, project_state, study, cell
 
 N, K = 3, 16
 names = ("BJ", "KFD", "TDJ", "pMGx0", "TDL", "LINE")
@@ -42,7 +42,7 @@ for cfl in (1.0, 64.0):
         sl.jacobian()
         r = study(sl, names, budget=1000)
         res[(cfl, kdt)] = r
-        print(f"   CFL {cfl:4g}  kappa*dt {kdt:8.0e} | " + "/".join(fmt(r[n]) for n in names), flush=True)
+        print(f"   CFL {cfl:4g}  kappa*dt {kdt:8.0e} | " + "/".join(cell(r, n) for n in names), flush=True)
 
 tdl = [res[k]["TDL"] for k in res]
 check(f"LINE: one Krylov iteration for every kappa*dt and CFL", all(res[k]["LINE"] == 1 for k in res))

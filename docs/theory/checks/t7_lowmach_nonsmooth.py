@@ -6,6 +6,9 @@
         rho0 c0^2) (KINSOL uscale = fscale = D^-1; J_scaled = D^-1 J D). Reported, not gated (D16).
         Condition number of the eigenvector matrix R of the frozen flux Jacobian (needed by KFD) in
         conservative variables vs Mach, raw and scaled.
+  Rem 8.1 (b) (numerical, reported for decision D17)  time step set by the material CFL 0.5: condition number
+        of the scaled slab Jacobian vs Mach, and the pressure/velocity error that KINSOL's default stopping
+        test ||fscale F||_inf <= fnormtol admits with fscale = uscale = D^-1, relative to the dynamic pressure.
   Rem 8.3  frozen dissipation (Jacobian without d Theta/dq [q]) vs active-branch derivative: Newton
         convergence on a small Burgers slab with slab-local Rusanov speed s = max(|u_L|, |u_R|):
         active branch -> quadratic; frozen Theta -> linear, rate ~ jump size; and the difference quotient
@@ -53,6 +56,49 @@ check("scaled blocks: cond2 grows by less than 30x from Mach 1 to Mach 1e-3 at f
       f"({vals[1.0][0][1][0]:.1e} -> {vals[1e-3][0][1][0]:.1e})", vals[1e-3][0][1][0] < 30 * vals[1.0][0][1][0])
 check("eigenvector matrix of the scaled flux Jacobian: kappa2(R) < 10 for all Mach; raw > 1e3",
       all(v[2] < 10 and v[1] > 1e3 for v in vals.values()))
+
+print("== Rem 8.1 (b): time step set by the MATERIAL CFL 0.5; N = 3, K = 8, scaled (nondimensional) variables")
+print("   slab cond2, and the solution error admitted by KINSOL's default stopping test ||fscale F||_inf <= fnormtol")
+print("   (fscale = uscale = D^-1): dq = J^-1 r, ||r||_inf <= fnormtol; pressure in units of rho0 c0^2 at the CGL")
+print("   nodes, relative to the dynamic pressure rho0 u0^2 = M^2; velocity relative to u0 = M. Reported, not gated.")
+print("    Mach | acoustic CFL | cond2(J) | dp (random-sign r) | dp (worst r) | /(rho0 u0^2): random | worst |"
+      " du/u0 worst")
+from t7_common import FNORMTOL
+from t1_common import vander
+mat = {}
+for mach in (1.0, 0.1, 1e-2, 1e-3, 1e-4):
+    eps = 0.1
+    cfl = 0.5 * (mach * (1 + eps) + 1.05) / (mach * (1 + eps))           # material CFL dt max|u| / ds = 0.5
+    sl = make_slab("euler", 3, 8, cfl, mach, flux="roe", M=7, phi=0.25)
+    J = sl.dense()
+    Ji = np.linalg.inv(J)
+    n1, K = sl.n1, sl.K
+    Ev = np.einsum("ka,jb->kjab", vander(3), vander(3)).reshape(n1 * n1, n1 * n1)   # coefficients -> CGL values
+    Vn = np.einsum("pq,icq->icp", Ev, sl.U.reshape(K, 3, n1 * n1))                # (K, m, nodes)
+    rho, u = Vn[:, 0], Vn[:, 1] / Vn[:, 0]
+    g = Euler().g
+    Pp = np.zeros((K * n1 * n1, K * sl.b))                                          # dq -> dp at the nodes
+    Pu = np.zeros_like(Pp)                                                          # dq -> du at the nodes
+    for i in range(K):
+        for q in range(n1 * n1):
+            row, c0_ = i * n1 * n1 + q, i * sl.b
+            Pp[row, c0_:c0_ + 16] = (g - 1) * 0.5 * u[i, q] ** 2 * Ev[q]
+            Pp[row, c0_ + 16:c0_ + 32] = -(g - 1) * u[i, q] * Ev[q]
+            Pp[row, c0_ + 32:c0_ + 48] = (g - 1) * Ev[q]
+            Pu[row, c0_:c0_ + 16] = -u[i, q] / rho[i, q] * Ev[q]
+            Pu[row, c0_ + 16:c0_ + 32] = Ev[q] / rho[i, q]
+    Pp, Pu = Pp @ Ji, Pu @ Ji
+    r = FNORMTOL * np.sign(rng.standard_normal(K * sl.b))
+    dpr, dpw = np.abs(Pp @ r).max(), FNORMTOL * np.abs(Pp).sum(axis=1).max()
+    duw = FNORMTOL * np.abs(Pu).sum(axis=1).max() / mach
+    mat[mach] = (np.linalg.cond(J), dpr / mach ** 2, dpw / mach ** 2)
+    print(f"   {mach:5g} | {cfl:12.3g} | {mat[mach][0]:8.2e} | {dpr:18.1e} | {dpw:12.1e} | {dpr / mach ** 2:20.1e} |"
+          f" {dpw / mach ** 2:5.1e} | {duw:.1e}")
+ms = (1.0, 0.1, 1e-2, 1e-3, 1e-4)
+check("material CFL fixed: slab cond2 grows monotonically as Mach decreases "
+      f"({' -> '.join(f'{mat[m][0]:.1e}' for m in ms)})", all(mat[a][0] < mat[b][0] for a, b in zip(ms, ms[1:])))
+check("admitted pressure error relative to the dynamic pressure grows monotonically as Mach decreases (worst r)",
+      all(mat[a][2] < mat[b][2] for a, b in zip(ms, ms[1:])))
 
 print("== Rem 8.3: frozen dissipation vs active-branch derivative (Burgers, s = max(|u_L|, |u_R|))")
 ph = Burgers()

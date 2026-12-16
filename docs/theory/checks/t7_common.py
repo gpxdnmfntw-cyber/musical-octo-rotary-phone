@@ -601,6 +601,8 @@ def build_prec(sl, name):
         return TDLine(sl)
     if name == "LINE":
         return prec_line(sl)
+    if name == "AUTO":
+        return AutoLine(sl)
     raise ValueError(name)
 
 
@@ -608,7 +610,7 @@ UROUND = np.finfo(float).eps
 FNORMTOL = UROUND ** (1.0 / 3.0)          # KINSOL default fnormtol (PLAN.md D16)
 
 
-def kinsol_linear(Aop, F0, Pinv, restart=30, max_restarts=5, mxiter=200, budget=None):
+def kinsol_linear_status(Aop, F0, Pinv, restart=30, max_restarts=5, mxiter=200, budget=None):
     """Emulation of KINSOL's default inexact Newton iteration on the LINEAR problem F(x) = F0 + J x = 0
     (kinsol.c of the pinned SUNDIALS: KINForcingTerm, KINStop, KINLinSolDrv), no tuned parameter:
       * forcing term: Eisenstat-Walker choice 1 (KINSOL default), eta_0 = 0.5,
@@ -616,29 +618,85 @@ def kinsol_linear(Aop, F0, Pinv, restart=30, max_restarts=5, mxiter=200, budget=
             safeguard eta_safe = eta_old^((1+sqrt 5)/2) if >= 0.1, then eta in [1e-4, 0.9];
       * linear stopping test ||F + J p||_2 <= eps, eps = max(0.01 fnormtol, (eta + uround) ||F||_2);
       * nonlinear stopping test ||F||_inf <= fnormtol = uround^(1/3); at most mxiter = 200 Newton steps;
-      * right-preconditioned SPGMR with the stdg defaults maxl = 30 and 5 restarts (the step is taken
-        whether or not the linear test was met, as KINSOL does when the linear residual decreased).
-    F0 is scaled to ||F0||_inf = 1 (fscale = 1). Returns (total Krylov iterations, Newton steps, converged)."""
+      * right-preconditioned SPGMR with the stdg defaults maxl = 30 and 5 restarts. kinLsSolve accepts
+        SUNLS_RES_REDUCED (the linear residual decreased but the test was not met) at every Newton step, so
+        the step is then taken and no flag is raised. If SPGMR cannot reduce the residual at all
+        (SUNLS_CONV_FAIL), KINSOL rebuilds the preconditioner once; the preconditioner of a linear problem
+        is the same after the rebuild, so KINSOL returns KIN_LINSOLV_NO_RECOVERY.
+    F0 is scaled to ||F0||_inf = 1 (fscale = 1).
+    Returns (total Krylov iterations, Newton steps, status, Krylov iterations per Newton step) with status
+      'ok'      converged (KIN_SUCCESS);
+      'NR'      KIN_LINSOLV_NO_RECOVERY (SPGMR made no progress at all);
+      'MXIT'    KIN_MAXITER_REACHED (mxiter = 200);
+      'cap'     the reporting cap 'budget' of this study was exceeded (not a KINSOL return; the run was
+                still progressing, each linear solve RES_REDUCED)."""
     F = F0 / np.abs(F0).max()
     eta, alpha = 0.5, 0.5 * (1 + np.sqrt(5.0))
-    total = 0
+    total, per = 0, []
     for newton in range(1, mxiter + 1):
         fn = np.linalg.norm(F)
         eps = max(0.01 * FNORMTOL, (eta + UROUND) * fn)
         its, _, _, p = gmres(Aop, -F, Pinv, tol=eps / fn, restart=restart, max_restarts=max_restarts,
                              return_x=True)
         total += its
+        per.append(its)
         Fn = F + Aop(p)
-        if not np.linalg.norm(Fn) < fn:                      # no decrease: KINSOL would fail the step
-            return total, newton, False
+        if not np.linalg.norm(Fn) < fn:                      # SUNLS_CONV_FAIL twice -> NO_RECOVERY
+            return total, newton, "NR", per
         F = Fn
         if np.abs(F).max() <= FNORMTOL:
-            return total, newton, True
+            return total, newton, "ok", per
         if budget and total > budget:                        # reporting cap of the study, not a solver gate
-            return total, newton, False
+            return total, newton, "cap", per
         safe = eta ** alpha
         eta = min(max(0.0, safe if safe >= 0.1 else 0.0, 1e-4), 0.9)
-    return total, mxiter, False
+    return total, mxiter, "MXIT", per
+
+
+def kinsol_linear(Aop, F0, Pinv, restart=30, max_restarts=5, mxiter=200, budget=None):
+    """kinsol_linear_status reduced to (total Krylov iterations, Newton steps, converged)."""
+    total, newton, status, _ = kinsol_linear_status(Aop, F0, Pinv, restart, max_restarts, mxiter, budget)
+    return total, newton, status == "ok"
+
+
+# ------------------------------------------------------------------------------------ TDL admissibility
+def char_speeds(sl):
+    """Characteristic speeds at the nodes where the Jacobian is evaluated: array (K, m, M1, M1) =
+    (element, field, tau-node, xi-node) on the padded tensor CGL grid of the current state U.
+    Euler: (u - c, u, u + c); scalar laws: dflux/dq."""
+    V = np.moveaxis(sl.nodal(sl.U), 1, 0)                                # (m, K, M1, M1)
+    if isinstance(sl.ph, Euler):
+        rho, u, p = sl.ph.prim(V)
+        c = np.sqrt(sl.ph.g * p / rho)
+        lam = np.array([u - c, u, u + c])
+    else:
+        lam = np.linalg.eigvals(np.moveaxis(sl.ph.A(V), (0, 1), (-2, -1))).real
+        lam = np.moveaxis(lam, -1, 0)
+    return np.moveaxis(lam, 0, 1)
+
+
+def tdl_element_ok(sl):
+    """Exact, threshold-free TDL predicate per element (lead ruling on review item B1): True iff no
+    characteristic speed changes sign across the element's tau-nodes, at any of its spatial nodes, i.e.
+    for every field f and xi-node j the values lambda_f(tau_k, xi_j) are not both > 0 and < 0 for some k.
+    A speed that is exactly zero at some tau-nodes and of one sign at the others is not a sign change."""
+    lam = char_speeds(sl)                                                # (K, m, tau, xi)
+    change = (lam.max(axis=2) > 0) & (lam.min(axis=2) < 0)               # (K, m, xi)
+    return ~change.any(axis=(1, 2))
+
+
+class AutoLine:
+    """Predicate-selected slab preconditioner: TDL for the pipe line if every element passes
+    tdl_element_ok, otherwise the exact line solve (LINE). The stage decoupling of Prop 4.5 is a property
+    of the whole line operator, so one failing element sends the line to LINE (Section 9.1)."""
+
+    def __init__(self, sl):
+        self.ok = tdl_element_ok(sl)
+        self.level = "TDL" if self.ok.all() else "LINE"
+        self.P = TDLine(sl) if self.level == "TDL" else prec_line(sl)
+
+    def __call__(self, v):
+        return self.P(v)
 
 
 def study(sl, names=PRECS, seed=3, **kw):
@@ -646,11 +704,26 @@ def study(sl, names=PRECS, seed=3, **kw):
     rhs = np.random.default_rng(seed).standard_normal(sl.K * sl.b)
     out = {}
     for nm in names:
-        its, nwt, ok = kinsol_linear(sl.matvec, rhs, build_prec(sl, nm), **kw)
-        out[nm] = its if ok else None
+        P = build_prec(sl, nm)
+        its, nwt, status, per = kinsol_linear_status(sl.matvec, rhs, P, **kw)
+        out[nm] = its if status == "ok" else None
+        out[nm + "/status"] = status
         out[nm + "/newton"] = nwt
+        out[nm + "/per_newton"] = per
+        if nm == "AUTO":
+            out["AUTO/level"] = P.level
+            out["AUTO/failing_elements"] = int((~P.ok).sum())
     return out
 
 
-def fmt(v):
-    return "    -" if v is None else f"{v:5d}"
+def fmt(v, status=None):
+    """Total Krylov iterations, or the KINSOL return of a failed run (see kinsol_linear_status):
+    'NR' = KIN_LINSOLV_NO_RECOVERY, 'MXIT' = KIN_MAXITER_REACHED, 'cap' = reporting cap of the study."""
+    if v is None:
+        return f"{status or '-':>5}"
+    return f"{v:5d}"
+
+
+def cell(r, nm):
+    """fmt of study() result r for preconditioner nm, with the KINSOL return for a failed run."""
+    return fmt(r[nm], r.get(nm + "/status"))
