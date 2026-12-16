@@ -22,6 +22,11 @@
 //   * Phase-wise evaluation of any basic equation at given (p,T) or (rho,T), also
 //     outside its stable range, with an explicit Validity flag; hard failures are
 //     reported through Expected<T, Error> (expected.hpp).
+//
+// IMPORTANT for consumers: a successful result (no Error) does not mean the values are
+// physical. States flagged Validity::unstable (and far-`extrapolated` ones) contain
+// finite but meaningless numbers (e.g. region 1 at 1 kPa, 1500 K gives c_p ~ -9e30).
+// Always filter on State::validity, not only on the presence of a value.
 //   * Inverse problems: rho(p,T) on a chosen branch of region 3, p(rho,T) for the
 //     Gibbs regions (inner Newton), T(rho,e) for any region.
 
@@ -60,8 +65,10 @@ enum class Equation : unsigned char {
 /// decreasing trustworthiness. Pressure comparisons with boundaries allow 1e-11 relative
 /// plus 1e-5 Pa (round-off of inverse iterations).
 ///   region1      stable: 273.15 <= T <= 623.15 K, p_s(T) <= p <= 100 MPa.
-///                metastable: 273.15 <= T <= 623.15 K, p < p_s(T), and either
-///                x_eq(p,h) <= 0.05 (p >= 611.213 Pa) or (T <= 400 K, p >= -20 MPa).
+///                metastable: 273.15 <= T <= 623.15 K, p < p_s(T), and
+///                  if p >= 611.213 Pa: x_eq(p,h) <= 0.05;
+///                  if p <  611.213 Pa (incl. tension): T <= 400 K and p >= -20 MPa.
+///                (e.g. 0.1 MPa at 400 K is above the 5 % line -> extrapolated.)
 ///   region2      stable: IF97 region 2. metastable: metastable-vapour domain below.
 ///   region2_meta metastable: p <= 10 MPa, p > p_s(T), x_eq(p,h) >= 0.95 (its IF97 range).
 ///                Never `stable` (it is not an equation for stable states).
@@ -149,18 +156,28 @@ struct State {
 
 /// Evaluate a given equation at (p,T), anywhere it is finite. For region 3 the
 /// density is found on `branch` (see Branch); for Gibbs regions no iteration.
+/// Cost: region 3 scans p3(rho,T) on 3000 densities before refining (~10 ms per call);
+/// adequate for validation, slow for large fitting grids. Region 3 is natively
+/// f(rho,T): build region-3 fitting data with evaluate_rhoT / `if97_eval 3 rhoT`.
 [[nodiscard]] Expected<State, Error> evaluate_pT(Equation eq, double p, double T,
                                                       Branch branch = Branch::automatic);
 
 /// Evaluate a given equation at (rho,T). For Gibbs regions p is found from
 /// v(p,T) = 1/rho by a bracketed Newton iteration (see if97_solve.cpp for the
-/// convergence criteria); the root is the one on the mechanically stable branch
-/// containing the initial guess p_guess (<= 0: automatic guess).
+/// convergence criteria); the root is the one reached by bracketing from the initial
+/// guess p_guess (<= 0: automatic guess) along a mechanically stable branch.
+/// Uniqueness: inside the stable/metastable domains the root is unique. For deeply
+/// extrapolated states a Gibbs equation can have several stable-looking roots, and the
+/// result then depends on the guess (e.g. region 2 at rho = 5 kg/m^3, T = 300 K:
+/// 77 kPa vs 692 kPa); such states are flagged `extrapolated` or `unstable`.
 [[nodiscard]] Expected<State, Error> evaluate_rhoT(Equation eq, double rho, double T,
                                                         double p_guess = 0.0);
 
-/// Solve e(rho,T) = e for T with a given equation (bracketed Newton on c_v > 0),
-/// then evaluate at (rho,T).
+/// Solve e(rho,T) = e for T with a given equation, then evaluate at (rho,T).
+/// e(T) at fixed rho is increasing where c_v > 0; the bracket search starts at T_guess
+/// (or a per-equation default, then 300/450/600/900/1500 K if the equation cannot be
+/// evaluated there), rejects samples that fail or violate c_v > 0 by shrinking the
+/// step and retrying from the last good point, then refines by safeguarded Newton.
 [[nodiscard]] Expected<State, Error> evaluate_rho_e(Equation eq, double rho, double e,
                                                          double T_guess = 0.0);
 

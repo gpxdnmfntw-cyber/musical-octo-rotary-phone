@@ -5,6 +5,8 @@ against the independent transcription in the `iapws` Python package (PyPI).
 Usage:  python3 tools/if97/check_coefficients.py [path/to/if97_coefficients.hpp]
 Needs:  pip install iapws numpy
 Exit status 0 iff every coefficient (n, I, J) matches exactly.
+Development-time tool only: iapws (GPL-3.0) is imported as an external reference; no
+code or data of it is copied into the repository or linked into any artefact.
 """
 import re
 import sys

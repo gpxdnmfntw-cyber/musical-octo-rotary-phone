@@ -47,8 +47,18 @@ public:
   [[nodiscard]] constexpr const T* operator->() const { return &value(); }
   [[nodiscard]] constexpr T* operator->() { return &value(); }
 
-  /// The error; meaningful only if !has_value().
-  [[nodiscard]] constexpr E error() const { return error_; }
+  /// The error. Calling it on an object holding a value is a contract violation
+  /// (as for value() on an error), never a silent default-constructed E.
+  [[nodiscard]] constexpr E error() const {
+    expects(!has_value(), "Expected::error() on a value");
+    return error_;
+  }
+
+  /// The value, or `fallback` if this holds an error.
+  template <class U>
+  [[nodiscard]] constexpr T value_or(U&& fallback) const& {
+    return has_value() ? *value_ : static_cast<T>(std::forward<U>(fallback));
+  }
 
   friend constexpr bool operator==(const Expected& a, const T& b) {
     return a.has_value() && *a.value_ == b;

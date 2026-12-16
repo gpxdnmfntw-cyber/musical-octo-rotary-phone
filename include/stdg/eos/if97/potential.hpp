@@ -67,6 +67,10 @@ struct Properties {
 /// (candidate (A) of PLAN.md D4), together with the derived Jacobian entries of
 /// T(rho, e) and p(rho, e). e is the specific internal energy.
 ///   s_e = 1/T,  s_rho = -p / (rho^2 T)   (Gibbs relation  de = T ds + p/rho^2 drho).
+/// Stability: thermodynamic stability is equivalent to concavity of s in (e, v),
+/// v = 1/rho (equivalently of rho s in (rho, rho e)), NOT in (rho, e): the Hessian
+/// (s_rr, s_re, s_ee) here is typically indefinite for gas-like states. Check
+/// definiteness after transforming: s_vv = rho^4 s_rr + 2 rho^3 s_rho, s_ve = -rho^2 s_re.
 struct EntropyRhoE {
   double rho = 0.0, e = 0.0, T = 0.0, p = 0.0;
   double s = 0.0;

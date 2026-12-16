@@ -14,6 +14,9 @@
 // Output columns (SI units): see `header` below. status is "ok" or the error name;
 // validity is the Validity flag of the state. f_* are derivatives of f(rho,T),
 // s_* of s(rho,e). Failed points print NaN in all value columns.
+// Filter on the `validity` column: `unstable` rows hold finite but meaningless values.
+// Performance: region 3 with INPUT pT solves rho(p,T) by a 3000-point scan per point
+// (~10 ms); for region-3 fitting data use INPUT rhoT (native variables, no iteration).
 
 #include <cmath>
 #include <cstdio>

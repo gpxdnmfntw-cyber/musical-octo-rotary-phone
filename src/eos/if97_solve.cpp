@@ -78,9 +78,18 @@ Expected<Root, Error> refine(Fn&& fn, double a, double b, double Fa, double Fb,
   double x = 0.5 * (a + b);
   double dxold = std::abs(b - a);
   double dx = dxold;
+  bool last_failed = false;
   for (int it = 1; it <= 200; ++it) {
     const Eval e = fn(x);
-    if (!e.ok) return unexpected(Error::non_finite);
+    if (!e.ok) {
+      // An interior point could not be evaluated: retry once at the bracket midpoint.
+      const double mid = 0.5 * (xl + xh);
+      if (last_failed || mid == x) return unexpected(Error::non_finite);
+      last_failed = true;
+      x = mid;
+      continue;
+    }
+    last_failed = false;
     if (e.F == 0.0) return Root{x, it};
     if (e.F < 0.0)
       xl = x;
@@ -107,33 +116,42 @@ Expected<Root, Error> refine(Fn&& fn, double a, double b, double Fa, double Fb,
   return unexpected(Error::no_convergence);
 }
 
-/// Bracketing from x0 in the direction `dir` (+1/-1) with initial step `step`.
-/// `stable(e)` must hold at every sample. Returns (a, b, Fa, Fb, evaluations).
+/// Bracketing from x0 in the direction of decreasing |F| (F is increasing on stable
+/// branches), starting with step `step` and doubling it after each accepted sample.
+/// A sample that cannot be evaluated or violates `stable` is rejected: the step is
+/// divided by 4 and the search continues from the last accepted point, so a root
+/// lying between accepted samples and an unstable/undefined zone is still found.
+/// The search fails (no_solution) when the step falls below `min_step` (the branch
+/// ends before the residual changes sign) or the interval [xmin, xmax] is exhausted.
+/// x0 itself must be evaluable and stable. Returns (a, b, Fa, Fb, evaluations).
 struct Bracket {
   double a, b, Fa, Fb;
   int evals;
 };
 template <class Fn, class Stable>
 Expected<Bracket, Error> bracket_from(Fn&& fn, Stable&& stable, double x0, double step,
-                                           double xmin, double xmax) {
+                                      double min_step, double xmin, double xmax) {
   const Eval e0 = fn(x0);
   if (!e0.ok) return unexpected(Error::non_finite);
   if (!stable(e0)) return unexpected(Error::no_solution);
   if (e0.F == 0.0) return Bracket{x0, x0, 0.0, 0.0, 1};
-  // Residuals are increasing on stable branches (by construction of callers):
-  // F > 0 -> go down, F < 0 -> go up.
   const double dir = e0.F > 0.0 ? -1.0 : 1.0;
   double x1 = x0, F1 = e0.F;
-  for (int k = 0; k < 200; ++k) {
+  int evals = 1;
+  while (evals < 400) {
+    if (step < min_step) return unexpected(Error::no_solution);
     const double x2 = std::clamp(x1 + dir * step, xmin, xmax);
-    step *= 2.0;
     if (x2 == x1) return unexpected(Error::no_solution);
     const Eval e2 = fn(x2);
-    if (!e2.ok) return unexpected(Error::non_finite);
-    if (!stable(e2)) return unexpected(Error::no_solution);
-    if ((e2.F > 0.0) != (F1 > 0.0) || e2.F == 0.0) return Bracket{x1, x2, F1, e2.F, k + 2};
+    ++evals;
+    if (!e2.ok || !stable(e2)) {
+      step *= 0.25;
+      continue;
+    }
+    if ((e2.F > 0.0) != (F1 > 0.0) || e2.F == 0.0) return Bracket{x1, x2, F1, e2.F, evals};
     x1 = x2;
     F1 = e2.F;
+    step *= 2.0;
   }
   return unexpected(Error::no_solution);
 }
@@ -285,7 +303,7 @@ Expected<std::pair<GibbsState, int>, Error> gibbs_p_from_rho(Equation eq, double
   // gas-type regions between 1e-6 Pa and 10 GPa.
   const double zmin = logp ? std::log(1.0e-6 / p0) : -1.0e9;
   const double zmax = logp ? std::log(1.0e10 / p0) : 1.0e10;
-  auto br = bracket_from(fn, stable, z0, step, zmin, zmax);
+  auto br = bracket_from(fn, stable, z0, step, logp ? 1.0e-7 : 1.0e2, zmin, zmax);
   if (!br) return unexpected(br.error());
   auto root = refine(fn, br->a, br->b, br->Fa, br->Fb, logp);
   if (!root) return unexpected(root.error());
@@ -385,7 +403,10 @@ Expected<State, Error> evaluate_rho_e(Equation eq, double rho, double e, double 
   int inner = 0;
   auto fn = [&](double T) {
     Eval ev;
-    const auto st = evaluate_rhoT(eq, rho, T, p_last);
+    auto st = evaluate_rhoT(eq, rho, T, p_last);
+    // The previous pressure is only a warm start; if it lies on another branch of the
+    // Gibbs equation, fall back to the automatic initial guess.
+    if (!st && p_last > 0.0) st = evaluate_rhoT(eq, rho, T, 0.0);
     if (!st) return ev;  // ok = false
     if (is_gibbs(eq)) p_last = st->props.p;
     inner += st->iterations;
@@ -395,12 +416,20 @@ Expected<State, Error> evaluate_rho_e(Equation eq, double rho, double e, double 
     return ev;
   };
   auto stable = [](const Eval& ev) { return ev.dF > 0.0; };
-  auto br = bracket_from(fn, stable, T0, 20.0, 1.0, 1.0e4);
+  // Start from the guess; if the equation cannot be evaluated there at this density
+  // (e.g. no liquid root of p(rho,T) at high T), retry from other temperatures.
+  Expected<Bracket, Error> br = unexpected(Error::no_solution);
+  const double starts[] = {T0, 300.0, 450.0, 600.0, 900.0, 1500.0};
+  for (double Ts : starts) {
+    br = bracket_from(fn, stable, Ts, 20.0, 1.0e-3, 1.0, 1.0e4);
+    if (br || br.error() == Error::no_convergence) break;
+  }
   if (!br) return unexpected(br.error() == Error::non_finite ? Error::no_solution
-                                                                  : br.error());
+                                                             : br.error());
   auto root = refine(fn, br->a, br->b, br->Fa, br->Fb);
   if (!root) return unexpected(root.error());
   auto st = evaluate_rhoT(eq, rho, root->x, p_last);
+  if (!st) st = evaluate_rhoT(eq, rho, root->x, 0.0);
   if (st) st->iterations = br->evals + root->iterations;
   return st;
 }

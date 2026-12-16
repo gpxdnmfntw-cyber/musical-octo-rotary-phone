@@ -1,9 +1,11 @@
 // Inverse problems, saturation states, validity flags and error reporting of the IF97
 // reference implementation.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <string>
 
 #include "stdg/eos/if97/if97.hpp"
 #include "test_util.hpp"
@@ -102,6 +104,72 @@ STDG_TEST(rho_e_roundtrip) {
     STDG_CHECK_CLOSE(b->props.T, c.T, 1e-12 * c.T);
     STDG_CHECK_CLOSE(b->props.u, a->props.u, 1e-14 * std::abs(a->props.u) + 1e-9);
   }
+}
+
+STDG_TEST(rho_e_dense_roundtrip) {
+  // (p,T) grids over the stable range of every Gibbs equation (and the metastable
+  // domain of the supplementary equation), (rho,T) grid for region 3:
+  // state -> (rho, u) -> T(rho, e) -> compare. Plus the states of review #25 (region 1,
+  // compressed liquid near 297 K, which an earlier bracketing missed).
+  int n = 0, fails = 0, max_it = 0;
+  double worst = 0.0;
+  auto check = [&](const Expected<State, Error>& a) {
+    STDG_CHECK(a.has_value());
+    if (!a) return;
+    const auto b = evaluate_rho_e(a->equation, a->props.rho, a->props.u);
+    ++n;
+    if (!b) {
+      ++fails;
+      char buf[160];
+      std::snprintf(buf, sizeof buf, "%s rho=%.9g T=%.9g: %s",
+                    std::string(to_string(a->equation)).c_str(), a->props.rho, a->props.T,
+                    std::string(to_string(b.error())).c_str());
+      stdg::test::report(__FILE__, __LINE__, buf);
+      return;
+    }
+    max_it = std::max(max_it, b->iterations);
+    const double e = std::abs(b->props.T / a->props.T - 1.0);
+    worst = std::max(worst, e);
+    STDG_CHECK(e <= 1e-11);
+  };
+  constexpr int N = 24;
+  for (int i = 0; i < N; ++i) {
+    const double t = static_cast<double>(i) / (N - 1);
+    for (int j = 0; j < N; ++j) {
+      const double s = static_cast<double>(j) / (N - 1);
+      {  // region 1
+        const double T = T_min + t * (T_13 - T_min);
+        check(evaluate_pT(Equation::region1, psat(T) + s * (p_max - psat(T)), T));
+      }
+      {  // region 2, log-spaced p from 1 Pa to its upper boundary
+        const double T = T_min + t * (T_25 - T_min);
+        const double pm = T <= T_13 ? psat(T) : (T <= T_23_max ? p_b23(T) : p_max);
+        check(evaluate_pT(Equation::region2, std::exp(s * std::log(pm)), T));
+      }
+      {  // region 5
+        const double T = T_25 + t * (T_max - T_25);
+        check(evaluate_pT(Equation::region5, std::exp(s * std::log(p_max_5)), T));
+      }
+      {  // region 3, (rho,T)
+        const double T = T_13 + t * (T_23_max - T_13);
+        const auto a = evaluate_rhoT(Equation::region3, 120.0 + s * 640.0, T);
+        if (a && a->validity != Validity::unstable) check(a);
+      }
+      {  // region-2 metastable equation, up to 10 K subcooling
+        const double p = std::exp(std::log(1e3) + s * (std::log(10e6) - std::log(1e3)));
+        check(evaluate_pT(Equation::region2_meta, p, Tsat(p) - 10.0 * t));
+      }
+    }
+  }
+  const double review[][2] = {{1000.9, 1e5}, {1000, 5e4}, {1000, 1e5}, {1000, 1.2e5},
+                              {998, 1e5}, {1000, 2e5}};
+  for (const auto& r : review) {
+    const auto b = evaluate_rho_e(Equation::region1, r[0], r[1]);
+    STDG_CHECK(b && b->validity == Validity::stable);
+    if (b) STDG_CHECK_CLOSE(b->props.u, r[1], 1e-9 * r[1]);
+  }
+  std::printf("  %d states, %d failures, max |dT/T| = %.2e, max iterations %d\n", n, fails,
+              worst, max_it);
 }
 
 STDG_TEST(saturation_states) {
