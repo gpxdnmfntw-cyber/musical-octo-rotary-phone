@@ -207,6 +207,23 @@ chk.ok(abs(float(tc.region3(tc.region1(float(tc.psat(550.0)), 550.0)["rho"], 550
            - float(tc.psat(550.0))) > 10e6,
        "region 3 cannot be continued far below 623.15 K (liquid branch off by > 10 MPa at 550 K)")
 
+print("  Mismatch region 3 - region 1 on the boundary T = 623.15 K (same p, 16.6..100 MPa):")
+m13 = {}
+for pM in np.linspace(16.6, 100.0, 60):
+    p = pM * 1e6
+    a1 = tc.region1(p, 623.15)
+    r3 = brentq(lambda r: float(tc.region3(r, 623.15)["p"]) - p, 520.0, 900.0, xtol=1e-10)
+    b3 = tc.region3(r3, 623.15)
+    for k in ("v", "cp", "cv", "c2"):
+        m13[k] = max(m13.get(k, 0.0), abs(float(b3[k] / a1[k] - 1)))
+    for k in ("s", "g", "h"):
+        m13[k] = max(m13.get(k, 0.0), abs(float(b3[k] - a1[k])))
+print("      max:  " + "  ".join(f"|d{k}|/{k}={m13[k]:.1e}" for k in ("v", "cp", "cv", "c2"))
+      + f"  |dg|={m13['g']:.1f} J/kg  |ds|={m13['s']:.3f} J/(kg K)  |dh|={m13['h']:.0f} J/kg")
+chk.ok(1e-5 < m13["v"] < 1e-4 and 1e-3 < m13["c2"] < 2e-2 and 0.01 < m13["s"] < 0.2,
+       "regions 1 and 3 do NOT join continuously at 623.15 K "
+       f"(|dv|/v = {m13['v']:.1e}, |dc2|/c2 = {m13['c2']:.1e}, |ds| = {m13['s']:.3f} J/(kg K))")
+
 # ---------------------------------------------------------------------------
 # 5. internal consistency of IF97 on the saturation line
 # ---------------------------------------------------------------------------
