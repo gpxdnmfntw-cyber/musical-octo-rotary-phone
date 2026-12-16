@@ -100,8 +100,8 @@ chk.ok(min(amp) > 3.0, "second-derivative quantity c^2 is less accurate than fir
 d3 = {k: [err["L1a", k, n]["d3"] for n in NS] for k in "AB"}
 chk.ok(all(d3[k][-1] > 3 * min(d3[k]) for k in "AB"),
        "R6.6 for third derivatives: on the liquid band L1a the grad(c^2) error has a minimum in N and grows "
-       f"again ((A): {min(d3['A']):.1e} at N = {NS[int(np.argmin(d3['A']))]}, {d3['A'][-1]:.1e} at N = 28; "
-       f"(B): {min(d3['B']):.1e} at N = {NS[int(np.argmin(d3['B']))]}, {d3['B'][-1]:.1e} at N = 28)")
+       f"again ((A): {min(d3['A']):.1e} at N = {NS[int(np.argmin(d3['A']))]}, {d3['A'][-1]:.1e} at N = {NS[-1]}; "
+       f"(B): {min(d3['B']):.1e} at N = {NS[int(np.argmin(d3['B']))]}, {d3['B'][-1]:.1e} at N = {NS[-1]})")
 r3 = max(err[nm, "B", 12][q] / ts.TOL[q] for nm in ("R3L", "R3V") for q in ts.TOL)
 chk.ok(r3 < 1e-2, f"region 3 is native to (B): N = 12 reproduces it to {r3:.1e} of the tolerances "
                   "(the equation is a polynomial of degree 11 in rho apart from the carried logarithm)")
