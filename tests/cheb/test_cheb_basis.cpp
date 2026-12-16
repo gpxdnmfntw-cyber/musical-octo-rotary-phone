@@ -15,7 +15,7 @@ using namespace stdg::cheb;
 using namespace stdg::cheb::testing;
 
 STDG_TEST(cgl_nodes_exact_symmetry_and_accuracy) {
-  for_each_degree<1, 16>([]<std::size_t N>() {
+  for_each_test_degree([]<std::size_t N>() {
     const auto& x = cgl_nodes<N>();
     STDG_CHECK(x[0] == 1.0);
     STDG_CHECK(x[N] == -1.0);
@@ -32,7 +32,7 @@ STDG_TEST(cgl_nodes_exact_symmetry_and_accuracy) {
 
 STDG_TEST(dct_matrices_are_mutually_inverse) {
   double worst = 0;
-  for_each_degree<1, 12>([&]<std::size_t N>() {
+  for_each_test_degree([&]<std::size_t N>() {
     const auto& V = coeffs_to_values_matrix<N>();
     const auto& F = values_to_coeffs_matrix<N>();
     for (std::size_t i = 0; i <= N; ++i)
@@ -54,7 +54,7 @@ STDG_TEST(dct_matrices_are_mutually_inverse) {
 STDG_TEST(dct_recovers_chebyshev_polynomials_from_nodal_samples) {
   // Defining property: the CGL interpolant of T_m (m <= N) is T_m itself.
   double worst = 0;
-  for_each_degree<1, 12>([&]<std::size_t N>() {
+  for_each_test_degree([&]<std::size_t N>() {
     const auto& x = cgl_nodes<N>();
     for (std::size_t m = 0; m <= N; ++m) {
       std::array<double, N + 1> f{};
@@ -76,7 +76,7 @@ STDG_TEST(dct_recovers_chebyshev_polynomials_from_nodal_samples) {
 STDG_TEST(transform_round_trip) {
   std::mt19937_64 rng(42);
   double worst = 0;
-  for_each_degree<1, 12>([&]<std::size_t N>() {
+  for_each_test_degree([&]<std::size_t N>() {
     for (int rep = 0; rep < 20; ++rep) {
       const auto c = random_coeffs<N + 1>(rng);
       const auto v = coeffs_to_values<N>(c);
@@ -97,7 +97,7 @@ STDG_TEST(transform_round_trip) {
 STDG_TEST(clenshaw_matches_reference_and_traces) {
   std::mt19937_64 rng(7);
   double worst = 0;
-  for_each_degree<1, 12>([&]<std::size_t N>() {
+  for_each_test_degree([&]<std::size_t N>() {
     for (int rep = 0; rep < 20; ++rep) {
       const auto c = random_coeffs<N + 1>(rng);
       const double S = abs_sum(c);
@@ -133,7 +133,7 @@ STDG_TEST(clenshaw_matches_reference_and_traces) {
 }
 
 STDG_TEST(trace_functional_rejects_invalid_sign) {
-  for_each_degree<1, 16>([]<std::size_t N>() {
+  for_each_test_degree([]<std::size_t N>() {
     STDG_CHECK(trace_functional<N>(endpoint::plus) == trace_functional<N>(+1));
     STDG_CHECK(trace_functional<N>(endpoint::minus) == trace_functional<N>(-1));
   });
@@ -169,7 +169,7 @@ double tol_dT(std::size_t n) {
 STDG_TEST(basis_values_and_derivative_rows) {
   std::mt19937_64 rng(8);
   double worst_t = 0, worst_d = 0;
-  for_each_degree<1, 16>([&]<std::size_t N>() {
+  for_each_test_degree([&]<std::size_t N>() {
     for (double x : test_points) {
       const auto t = basis_values<N>(x);
       const auto d = basis_derivative_values<N>(x);
@@ -243,10 +243,10 @@ STDG_TEST(patch_point_evaluation_2d) {
         }
     }
   };
-  run.template operator()<1, 1>();
-  run.template operator()<5, 7>();
-  run.template operator()<16, 3>();
-  run.template operator()<16, 16>();
+  if constexpr (in_test_range<1>) run.template operator()<1, 1>();
+  if constexpr (in_test_range<7>) run.template operator()<5, 7>();
+  if constexpr (in_test_range<16>) run.template operator()<16, 3>();
+  if constexpr (in_test_range<16>) run.template operator()<16, 16>();
 }
 
 int main() { return stdg::test::run_all(); }

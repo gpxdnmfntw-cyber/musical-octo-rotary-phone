@@ -34,6 +34,31 @@ void for_each_degree(F&& f) {
   }(std::make_index_sequence<Hi - Lo + 1>{});
 }
 
+// Degree range of this translation unit. Test sources that loop over N <= 16 are compiled
+// twice (tests/cheb/CMakeLists.txt, stdg_cheb_split_test) with STDG_CHEB_TEST_NMIN/NMAX set
+// to 1..8 and 9..16 to keep per-TU compile time low; standalone builds cover 1..16.
+#ifndef STDG_CHEB_TEST_NMIN
+#define STDG_CHEB_TEST_NMIN 1
+#endif
+#ifndef STDG_CHEB_TEST_NMAX
+#define STDG_CHEB_TEST_NMAX 16
+#endif
+inline constexpr std::size_t test_nmin = STDG_CHEB_TEST_NMIN;
+inline constexpr std::size_t test_nmax = STDG_CHEB_TEST_NMAX;
+static_assert(1 <= test_nmin && test_nmin <= test_nmax);
+
+/// True if degree N belongs to this translation unit's range.
+template <std::size_t N>
+inline constexpr bool in_test_range = test_nmin <= N && N <= test_nmax;
+
+/// for_each_degree over [Lo, Hi] intersected with this translation unit's range.
+template <std::size_t Lo = 1, std::size_t Hi = 16, class F>
+void for_each_test_degree(F&& f) {
+  constexpr std::size_t lo = Lo > test_nmin ? Lo : test_nmin;
+  constexpr std::size_t hi = Hi < test_nmax ? Hi : test_nmax;
+  if constexpr (lo <= hi) for_each_degree<lo, hi>(std::forward<F>(f));
+}
+
 /// Reproducible coefficients uniformly distributed in [-1, 1].
 template <std::size_t M>
 std::array<real, M> random_coeffs(std::mt19937_64& rng) {
