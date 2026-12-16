@@ -10,7 +10,9 @@ iteration (Walker & Ni 2011) as a fallback.
 ## Build
 
 `cmake/Sundials.cmake` fetches SUNDIALS **v7.9.0** from GitHub (`FetchContent`,
-pinned tag) and builds only KINSOL with the serial `N_Vector` and the native
+pinned tag; after the fetch the checked-out commit is verified against
+`312fc0f3684f27209ca9dc9249d194436eb41a7a`, `STDG_SUNDIALS_COMMIT`, and
+configuration fails on a mismatch) and builds only KINSOL with the serial `N_Vector` and the native
 Krylov solvers: static, double precision, 64-bit `sunindextype`, no
 MPI/OpenMP/GPU/LAPACK/KLU, no examples, no SUNDIALS tests. With CMake ≥ 3.28
 the SUNDIALS subproject is `EXCLUDE_FROM_ALL`, so only the targets we link are
@@ -88,18 +90,43 @@ if (!r.converged()) { /* reduce slab size, ... */ }
 
 ### Semantics and pitfalls
 
-- **Error model.** Non-convergence (`KIN_MAXITER_REACHED`,
-  `KIN_LINESEARCH_NONCONV`, …) is returned in `SolveResult` (`flag`,
-  `message`, `stats`), because the time-slab driver must react to it.
-  Invalid problem/options throw `stdg::contract_violation`; a SUNDIALS setup
-  failure throws `SolverError`. `std::expected` was not used: Clang 18 with
-  libstdc++ 13 (our CI pair) does not provide it.
+- **Error model.** Every solve returns a `SolveResult` with a `status`:
+
+  | `SolveStatus` | Meaning |
+  |---|---|
+  | `converged` | `KIN_SUCCESS`/`KIN_INITIAL_GUESS_OK` with finite residual norm, or `KIN_STEP_LT_STPTOL` with $\|D_fF\|_2\le$ `fnorm_tol` |
+  | `stalled` | `KIN_STEP_LT_STPTOL` with the residual above the tolerance (step test fired first) |
+  | `nonfinite_residual` | NaN/Inf in the residual that KINSOL could not step around; `nonfinite_index` = first bad component |
+  | `preconditioner_failed` | preconditioner setup failed (`KIN_LSETUP_FAIL`); `failed_block` = first singular element block |
+  | `failed` | any other KINSOL failure (`KIN_MAXITER_REACHED`, `KIN_LINESEARCH_NONCONV`, …) |
+
+  `converged()` is `status == converged`; `flag` keeps the raw KINSOL flag,
+  `message` the status, flag name and diagnostics, `fnorm_tol` the effective
+  tolerance (KINSOL's default $u_{round}^{1/3}$ if not set). Non-convergence is
+  not an exception because the time-slab driver must react to it
+  (`throw_if_failed()` converts it). Invalid problem/options throw
+  `stdg::contract_violation`; a SUNDIALS setup failure throws `SolverError`.
+  `std::expected` was not used: Clang 18 with libstdc++ 13 (our CI pair) does
+  not provide it.
+  With SUNDIALS 7.9.0, `KINStop` tests the residual before the step, so a
+  `KIN_STEP_LT_STPTOL` return always has $\|D_fF\|_\infty>$ `fnorm_tol`; in
+  practice it is therefore always `stalled`.
+- **Non-finite residuals.** KINSOL's norms drop NaN (a NaN residual at the
+  initial guess would otherwise be reported as `KIN_INITIAL_GUESS_OK`, and an
+  all-Inf residual did not terminate). The wrapper scans every residual after
+  an `ok` return; a NaN/Inf entry makes the evaluation fail: *unrecoverable*
+  on the first evaluation of a solve and in the fixed-point strategy,
+  *recoverable* otherwise (KINSOL halves the Newton step up to 5 times or
+  backtracks in the line search; inside a finite-difference $Jv$ the Krylov
+  solve fails cleanly). Counted in `stats.nonfinite_residuals`.
 - **Exceptions in callbacks** are caught in the C trampolines (no exception
   ever crosses KINSOL's C frames). The trampoline returns an unrecoverable flag,
   KINSOL unwinds normally, and `solve()` rethrows the original exception. The
   solver object stays usable.
 - **`CallbackStatus::recoverable`** from the residual makes KINSOL halve the
-  step and retry (up to 5 times). KINSOL (v7.9.0) does not retry a failed
+  step and retry (up to 5 times). In the fixed-point strategy KINSOL 7.9.0
+  ignores positive returns, so the wrapper promotes `recoverable` to
+  unrecoverable there. KINSOL (v7.9.0) does not retry a failed
   preconditioner setup: any non-`ok` status from `block_jacobian`/`prec_setup`,
   and a singular element block (zero pivot), end the solve with
   `KIN_LSETUP_FAIL` (−11) in `SolveResult`.
@@ -110,10 +137,11 @@ if (!r.converged()) { /* reduce slab size, ... */ }
   strategies; the initial guess must satisfy them (else `KIN_ILL_INPUT`). A step
   that would violate a constraint is shortened to 90 % of the distance to the
   boundary (fraction-to-boundary rule).
-- **Maximum Newton step.** KINSOL's default is $\max(1000\,\|D_u u_0\|_2, 1)$; for
-  $u_0=0$ every step is capped at length 1, which can stall the iteration
-  (`KIN_MXNEWT_5X_EXCEEDED`). Set `max_newton_step` (or a meaningful `u_scale`)
-  when the initial guess may be zero.
+- **Maximum Newton step.** KINSOL's default $\max(1000\,\|D_u u_0\|_2, 1)$
+  caps every step at length 1 for $u_0=0$ (`KIN_MXNEWT_5X_EXCEEDED`). The
+  wrapper default (`max_newton_step <= 0`), set before every solve, is
+  $1000\max(\|D_u u_0\|_2,\sqrt n)$, i.e. as if every scaled component of
+  $u_0$ were at least 1. A positive `max_newton_step` is used as given.
 - **Fixed point.** With `Strategy::fixed_point` the residual callback must
   return $G(u)$ (the map), not $F(u)$; the stopping test is on
   $\|f_{scale}(G(u)-u)\|_\infty$. `anderson_depth = m` enables Anderson(m);
@@ -129,9 +157,10 @@ if (!r.converged()) { /* reduce slab size, ... */ }
 | Test | What it shows |
 |---|---|
 | `test_dense_lu` | LU vs manufactured solutions, $n$ up to 250; pivoting required/bounded multipliers; singular detection; variable-size block-Jacobi $P^{-1}(Px)=x$ |
-| `test_kinsol_basic` | 2×2 system with closed-form root; Broyden tridiagonal ($n=60$) with manufactured root: JFNK, block-Jacobi, exact $Jv$, SPFGMR; reuse/move; exceptions from residual and preconditioner rethrown; unrecoverable status; input validation |
+| `test_kinsol_basic` | 2×2 system with closed-form root; Broyden tridiagonal ($n=60$) with manufactured root: JFNK, block-Jacobi, exact $Jv$, SPFGMR; reuse/move; exceptions from residual, preconditioner setup, preconditioner solve and $Jv$ rethrown; singular block reported with its index; non-uniform `u_scale`/`f_scale` (variables 1.5e5 and 2e-3); unrecoverable status; input validation (incl. fixed point + constraints) |
 | `test_kinsol_bratu` | 1D Bratu, closed-form solution: Krylov iterations with/without block-Jacobi; observed FD order 2.000; near the fold ($\lambda=3.4$) with SPFGMR |
 | `test_kinsol_constraints` | $\ln|u|=\ln c$: unconstrained Newton converges to the spurious root $-c$, with `positive`/`nonnegative` constraints to $+c$, residual never evaluated at $u\le0$; infeasible guess rejected |
+| `test_kinsol_robustness` | NaN in one component at the root, all-NaN, all-±Inf: `nonfinite_residual` after one evaluation (time-bounded); Inf after a Newton overshoot: rejected and recovered by step halving; NaN in a fixed-point map; `KIN_STEP_LT_STPTOL` → `stalled`; $u_0=0$ with the default max step converges, with KINSOL's step cap (1) fails |
 | `test_kinsol_anderson` | Contractive fixed-point map: plain FP 2525 iterations, Anderson(3/5/10) 466/253/56; solution agrees with Newton within the a-posteriori contraction bound |
 
 Bratu, $n=200$, $\lambda=1$, GMRES without restart, line search, preconditioner
