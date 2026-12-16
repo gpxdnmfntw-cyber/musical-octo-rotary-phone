@@ -97,9 +97,9 @@ Some scripts import further packages (for example `iapws` in the T3 checks); ins
 
 ## Documentation
 
-- [PLAN.md](PLAN.md): design decisions D1–D17, governing equations, layered roadmap, mathematics track, open benchmark items.
+- [PLAN.md](PLAN.md): design decisions D1–D18, governing equations, layered roadmap, mathematics track, open benchmark items.
 - [CONTRIBUTING.md](CONTRIBUTING.md): issue, branch, pull request, CI and gate workflow, code rules.
-- [docs/decisions/](docs/decisions/README.md): architecture decision records 0001–0017.
+- [docs/decisions/](docs/decisions/README.md): architecture decision records 0001–0018.
 - [docs/theory/](docs/theory/README.md): theory manual, the mathematical reference the code is reviewed against.
   - [T1 space-time DG](docs/theory/T1-spacetime-dg.md)
   - [T2 n-phase Baer–Nunziato model](docs/theory/T2-nphase-bn.md)
