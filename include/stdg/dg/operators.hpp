@@ -6,8 +6,8 @@
 //     T_a(xi) T_b(tau), i.e. a 2D coefficient array with extents (N+1 [xi], N+1 [tau]),
 //     axis 0 (xi) fastest, as in stdg::cheb::apply_axis;
 //   * all integrals are unweighted over [-1,1]; "projection" means the unweighted L^2
-//     (Legendre) projection Pi_N, computed in Chebyshev coefficient space without
-//     quadrature (Chebyshev -> Legendre, truncate, Legendre -> Chebyshev);
+//     projection Pi_N in Chebyshev coefficient space, stdg::cheb::l2_projection_matrix
+//     (no local conversion, no quadrature);
 //   * "padded" values of a degree-N series are its values at the M+1 CGL nodes of a finer
 //     grid; a polynomial of degree <= M is recovered exactly from them by the DCT-I of
 //     size M (stdg::cheb::values_to_coeffs_matrix<M>). This is how exact products of
@@ -28,6 +28,8 @@ using cheb::matrix;
 
 namespace detail {
 
+/// TODO(#34): the padded values matrix belongs to stdg::cheb (typed coefficient/nodal
+/// separation); it is kept here until #34 provides it.
 /// Padded Vandermonde matrix V(k, n) = T_n(x_k^M), x_k^M = cos(pi k / M), k = 0..M, n = 0..N.
 template <std::size_t N, std::size_t M>
 matrix<M + 1, N + 1> make_padded_vandermonde() {
