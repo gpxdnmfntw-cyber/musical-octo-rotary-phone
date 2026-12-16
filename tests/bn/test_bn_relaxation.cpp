@@ -34,7 +34,7 @@ void check_pointwise(Law L, const char* name, unsigned long long seed) {
   real cons = 0, ident = 0, min_prod = 1e300, min_single = 1e300;
   for (int it = 0; it < 100; ++it) {
     const real A = r(0.5, 2.0);
-    const auto q = to_conservative(L.eos, random_data<n>(r), A);
+    const auto q = to_conservative(L.eos, random_state<n>(r), A);
     const state<real, n> w = to_primitive(L.eos, q, A);
     STDG_CHECK(w.valid());
     const auto v = entropy_gradient(w);
@@ -100,7 +100,7 @@ void check_discrete_entropy(Law L, const char* name, unsigned long long seed) {
     const real A = r(0.5, 2.0);
     // Out of equilibrium by 10 % in pressure, 5 % in temperature and 10 m/s, around the
     // saturation point (7 MPa, 560 K) of the calibrated steam.
-    primitive_data<n> pd = random_data<n>(r);
+    primitive_data<n> pd = random_state<n>(r);
     for (std::size_t k = 0; k < n; ++k) {
       pd.p[k] = 7.0e6 * r(0.9, 1.1);
       pd.u[k] = r(-10, 10);
@@ -233,7 +233,7 @@ STDG_TEST(maxwell_stefan_drag_has_the_binary_diffusion_rate) {
     const real D = r(1e-6, 1e-4);
     rel.diffusivity[1][2] = D;
     const real A = r(0.5, 2.0);
-    const auto w = to_primitive(L.eos, to_conservative(L.eos, random_data<3>(r), A), A);
+    const auto w = to_primitive(L.eos, to_conservative(L.eos, random_state<3>(r), A), A);
     const auto S = relaxation_source(w, rel).s;
     const auto c = gas_composition(w);
     const real pg = w.ph[1].alpha * w.ph[1].p + w.ph[2].alpha * w.ph[2].p;
@@ -296,7 +296,7 @@ STDG_TEST(pde_entropy_identity_needs_the_dalton_forces) {
     rng r{seed};
     real e1 = 0, e2 = 0, off = 1e300;
     for (int it = 0; it < 30; ++it) {
-      const primitive_data<n> w0 = random_data<n>(r);
+      const primitive_data<n> w0 = random_state<n>(r);
       primitive_data<n> dw{};
       real sum = 0;
       for (std::size_t k = 0; k < n; ++k) {

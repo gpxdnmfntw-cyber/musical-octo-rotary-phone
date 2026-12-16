@@ -50,7 +50,7 @@ struct rng {
 /// reactor-like conditions, velocities of some 10 m/s, pressures around 7 MPa.
 /// `spread` scales the pressure and velocity differences between the phases.
 template <std::size_t n>
-[[nodiscard]] primitive_data<n> random_data(rng& r, real spread = 1.0) {
+[[nodiscard]] primitive_data<n> random_state(rng& r, real spread = 1.0) {
   primitive_data<n> w{};
   real sum = 0;
   for (std::size_t k = 0; k < n; ++k) {

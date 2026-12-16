@@ -46,7 +46,7 @@ void check_path(Law L, const char* name, unsigned long long seed) {
   rng r{seed};
   real worst_id = 0, worst_path = 0;
   for (int it = 0; it < 30; ++it) {
-    const primitive_data<n> pl = random_data<n>(r), pr = random_data<n>(r);
+    const primitive_data<n> pl = random_state<n>(r), pr = random_state<n>(r);
     const std::array<real, 2> al{r(0.5, 2.0), r(-5, 5)}, ar{r(0.5, 2.0), r(-5, 5)};
     const auto ql = to_conservative(L.eos, pl, al[0]), qr = to_conservative(L.eos, pr, ar[0]);
     const auto wl = to_primitive(L.eos, ql, al[0]), wr = to_primitive(L.eos, qr, ar[0]);
@@ -137,7 +137,7 @@ STDG_TEST(interface_terms_conserve_total_momentum_and_energy) {
     rng r{seed};
     real worst = 0;
     for (int it = 0; it < 50; ++it) {
-      const primitive_data<n> pl = random_data<n>(r), pr = random_data<n>(r);
+      const primitive_data<n> pl = random_state<n>(r), pr = random_state<n>(r);
       const real A = r(0.5, 2.0);
       const auto wl = to_primitive(L.eos, to_conservative(L.eos, pl, A), A);
       const auto wr = to_primitive(L.eos, to_conservative(L.eos, pr, A), A);
@@ -188,7 +188,7 @@ STDG_TEST(rest_states_are_preserved) {
     rng r{seed};
     real worst = 0, worst_rus = 0, force = 0;
     for (int it = 0; it < 50; ++it) {
-      primitive_data<n> pl = random_data<n>(r), pr = random_data<n>(r);
+      primitive_data<n> pl = random_state<n>(r), pr = random_state<n>(r);
       const real p = 7.0e6 * r(0.5, 2.0);
       for (std::size_t k = 0; k < n; ++k) {
         pl.u[k] = pr.u[k] = 0;
@@ -241,7 +241,7 @@ STDG_TEST(discrete_hydrostatic_balance_with_gravity_and_area_jump) {
     rng r{seed};
     real worst = 0, worst_dp = 0;
     for (int it = 0; it < 50; ++it) {
-      primitive_data<n> pl = random_data<n>(r), pr = random_data<n>(r);
+      primitive_data<n> pl = random_state<n>(r), pr = random_state<n>(r);
       for (std::size_t k = 0; k < n; ++k) pl.u[k] = pr.u[k] = 0;
       uniform_composition(pr, pl);
       const std::array<real, 2> al{r(0.5, 2.0), 0.0}, ar{r(0.5, 2.0), 9.81 * r(-2.0, 2.0)};
@@ -297,7 +297,7 @@ STDG_TEST(moving_contacts_are_upwinded_exactly) {
     rng r{seed};
     real worst = 0, moved = 0;
     for (int it = 0; it < 50; ++it) {
-      primitive_data<n> pl = random_data<n>(r), pr = random_data<n>(r);
+      primitive_data<n> pl = random_state<n>(r), pr = random_state<n>(r);
       uniform_composition(pr, pl);
       const real u = (it % 2 == 0 ? 1.0 : -1.0) * r(0.5, 40.0);
       const real p = 7.0e6 * r(0.5, 2.0);
@@ -346,7 +346,7 @@ STDG_TEST(area_and_potential_are_never_diffused) {
   rng r{71};
   real worst = 0;
   for (int it = 0; it < 30; ++it) {
-    primitive_data<3> w = random_data<3>(r);
+    primitive_data<3> w = random_state<3>(r);
     for (std::size_t k = 0; k < 3; ++k) {
       w.u[k] = 0;
       w.p[k] = 7.0e6;

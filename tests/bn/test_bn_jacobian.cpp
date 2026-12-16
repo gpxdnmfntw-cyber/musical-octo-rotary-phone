@@ -41,8 +41,8 @@ void check_law(Law L, const char* name, unsigned long long seed) {
   for (int it = 0; it < 40; ++it) {
     const std::array<real, 2> al{r(0.5, 2.0), r(-5, 5)}, ar{r(0.5, 2.0), r(-5, 5)};
     const std::array<real, 2> da{r(-1, 1), r(-10, 10)};
-    const auto ql = to_conservative(L.eos, random_data<n>(r), al[0]);
-    const auto qr = to_conservative(L.eos, random_data<n>(r), ar[0]);
+    const auto ql = to_conservative(L.eos, random_state<n>(r), al[0]);
+    const auto qr = to_conservative(L.eos, random_state<n>(r), ar[0]);
     std::array<real, m> dq{};
     for (std::size_t i = 0; i < m; ++i) dq[i] = ql[i] * r(-1, 1);
     STDG_CHECK(L.admissible(ql, al) && L.admissible(qr, ar));
@@ -176,7 +176,7 @@ STDG_TEST(invalid_states_are_reported) {
   const law3 L = make_law3();
   rng r;
   const std::array<real, 2> a{1.0, 0.0};
-  auto q = to_conservative(L.eos, random_data<3>(r), 1.0);
+  auto q = to_conservative(L.eos, random_state<3>(r), 1.0);
   STDG_CHECK(L.status(q, a) == eos_status::in_table);
   auto bad = q;
   bad[index_alpha(1)] = -0.1;  // negative volume fraction

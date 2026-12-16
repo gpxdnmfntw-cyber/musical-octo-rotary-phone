@@ -92,7 +92,6 @@ STDG_TEST(element_kernels_equal_euler) {
   using EK = euler::element_kernel<N>;
   using BK = bn::element_kernel<N>;
   const law1 L = make_law1();
-  rng r;
   euler::element_geometry<N> geo{};
   geo.area[0] = 1.3;
   geo.area[1] = 0.2;
@@ -166,7 +165,7 @@ STDG_TEST(uniform_volume_fractions_decouple_into_euler) {
   real worst = 0;
   for (int it = 0; it < 200; ++it) {
     const euler::geometry gl{r(0.5, 2.0), r(-5, 5)}, gr{r(0.5, 2.0), r(-5, 5)};
-    primitive_data<2> a = random_data<2>(r), b = random_data<2>(r);
+    primitive_data<2> a = random_state<2>(r), b = random_state<2>(r);
     b.alpha = a.alpha;
     const auto ql = to_conservative(L.eos, a, gl.area), qr = to_conservative(L.eos, b, gr.area);
     const auto f = L.fluctuations(ql, qr, {gl.area, gl.phi}, {gr.area, gr.phi});
