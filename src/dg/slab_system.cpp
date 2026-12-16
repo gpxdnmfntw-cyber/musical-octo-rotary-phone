@@ -1,0 +1,83 @@
+// Slab system assembly. Owner: WP L0-D.
+
+#include "stdg/dg/slab_system.hpp"
+
+#include <numeric>
+
+namespace stdg::dg {
+
+index_t SlabSystem::add(SlabComponent& c) {
+  const index_t n = c.size();
+  expects(n > 0, "SlabSystem::add: component size > 0");
+  const auto bs = c.block_sizes();
+  expects(std::accumulate(bs.begin(), bs.end(), index_t{0}) == n,
+          "SlabSystem::add: block sizes must sum to the component size");
+  comp_.push_back(&c);
+  off_.push_back(off_.back() + n);
+  return static_cast<index_t>(comp_.size()) - 1;
+}
+
+std::span<real> SlabSystem::slice(std::span<real> all, index_t c) const {
+  const auto i = static_cast<std::size_t>(c);
+  return all.subspan(static_cast<std::size_t>(off_.at(i)),
+                     static_cast<std::size_t>(off_.at(i + 1) - off_[i]));
+}
+
+std::span<const real> SlabSystem::slice(std::span<const real> all, index_t c) const {
+  const auto i = static_cast<std::size_t>(c);
+  return all.subspan(static_cast<std::size_t>(off_.at(i)),
+                     static_cast<std::size_t>(off_.at(i + 1) - off_[i]));
+}
+
+void SlabSystem::residual(std::span<const real> u, std::span<real> f) const {
+  expects(u.size() == static_cast<std::size_t>(size()) && f.size() == u.size(),
+          "SlabSystem::residual: sizes");
+  const SlabState s(u, off_);
+  for (std::size_t c = 0; c < comp_.size(); ++c) {
+    const auto ci = static_cast<index_t>(c);
+    comp_[c]->residual(s, ci, slice(f, ci));
+  }
+}
+
+solver::NonlinearProblem SlabSystem::problem(ProblemOptions opt) const {
+  expects(!comp_.empty(), "SlabSystem::problem: no components");
+  solver::NonlinearProblem p;
+  p.size = size();
+  p.residual = [this](std::span<const real> u, std::span<real> f) {
+    residual(u, f);
+    return solver::CallbackStatus::ok;
+  };
+  if (opt.block_jacobi) {
+    for (const SlabComponent* c : comp_) {
+      const auto bs = c->block_sizes();
+      p.block_sizes.insert(p.block_sizes.end(), bs.begin(), bs.end());
+    }
+    p.block_jacobian = [this](std::span<const real> u, std::span<const real> /*f*/,
+                              solver::BlockJacobi& P) {
+      const SlabState s(u, off_);
+      index_t first = 0;
+      for (std::size_t c = 0; c < comp_.size(); ++c) {
+        comp_[c]->block_jacobian(s, static_cast<index_t>(c), P, first);
+        first += static_cast<index_t>(comp_[c]->block_sizes().size());
+      }
+      return solver::CallbackStatus::ok;
+    };
+  }
+  if (opt.exact_jv) {
+    p.jac_times_vec = [this](std::span<const real> u, std::span<const real> v,
+                             std::span<real> jv, bool /*new_u*/) {
+      const SlabState su(u, off_);
+      const SlabState sv(v, off_);
+      for (std::size_t c = 0; c < comp_.size(); ++c) {
+        const auto ci = static_cast<index_t>(c);
+        if (!comp_[c]->jacobian_times_vector(su, sv, ci, slice(jv, ci))) {
+          throw contract_violation("SlabSystem: exact_jv requested but a component has no J v");
+        }
+      }
+      return solver::CallbackStatus::ok;
+    };
+  }
+  return p;
+}
+
+}  // namespace stdg::dg
