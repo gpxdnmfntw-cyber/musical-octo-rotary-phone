@@ -1,6 +1,6 @@
 # Architecture decision records
 
-Each record documents one decision from [PLAN.md](../../PLAN.md) §1 (D1–D13) or the mathematics track in PLAN.md §3b. Content is taken from PLAN.md; where PLAN.md records no alternatives, the record says so.
+Each record documents one decision from [PLAN.md](../../PLAN.md) §1 (D1–D13, D15–D22) or the mathematics track in PLAN.md §3b. Content is taken from PLAN.md; where PLAN.md records no alternatives, the record says so. ADR 0017 also draws on the assessment in issue #76. D14 (licence) has no record; see LICENSE and CONTRIBUTING.md.
 
 Format: Title, Status, Context, Decision, Alternatives considered, Consequences.
 
@@ -20,3 +20,14 @@ Format: Title, Status, Context, Decision, Alternatives considered, Consequences.
 | [0012](0012-cpp23-cmake-sundials-minimal-tests.md) | Language and build: C++23, CMake, SUNDIALS, own test harness | Accepted | PLAN.md D12 |
 | [0013](0013-autonomous-github-process.md) | Process: autonomous team on GitHub | Accepted | PLAN.md D13 |
 | [0014](0014-mathematics-track-theory-manual.md) | Mathematics track: theory manual alongside the code | Accepted | PLAN.md §3b |
+| [0015](0015-chebyshev-throughout.md) | Representation: Chebyshev throughout | Accepted | PLAN.md D15 |
+| [0016](0016-kinsol-default-tolerances.md) | Solver tolerances: KINSOL defaults only | Accepted | PLAN.md D16 |
+| [0017](0017-solver-scaling.md) | Solver scaling: SI unknowns, per-slab scaling at the solver boundary | Accepted | PLAN.md D17, issue #76 |
+| [0018](0018-break-flow-critical-flow-junction.md) | Break flow: resolved open end and critical-flow junction | Accepted | PLAN.md D18 |
+| [0019](0019-admissibility.md) | Admissibility: hard conditions, reported indicators, $\alpha_{\min}$ | Accepted | PLAN.md D19, issue #65 |
+| [0020](0020-decision-authority.md) | Governance: design decisions delegated to the decision authority | Accepted | PLAN.md D20 |
+| [0021](0021-dcd-steady-state-target.md) | Target: APR1400 DCD steady state and the 1 % acceptance metric | Accepted | PLAN.md D21 |
+| [0022](0022-path-to-dcd-steady-state.md) | Path to the DCD steady state: two gates, steady solve with calibration equations | Accepted | PLAN.md D22 |
+| [0023](0023-apr1400-public-data-gaps.md) | APR1400 public-data gaps: modelling assumptions and their effect on the 1 % claim | Accepted | PLAN.md D23, PR #98 |
+
+Records 0020–0023 are written by the decision authority (D20) and carry their own alternatives and evidence; PLAN.md holds the summary row.
