@@ -13,7 +13,7 @@ Needed by: L1 (n = 1 limit, area term), L3 (n = 2), L4 (n ≥ 3). Spec: issue #7
 6. Eigenvalues are $\lbrace 0,u_I^{(n-1)},u_k,u_k\pm c_k\rbrace$. Hyperbolicity is lost only at resonance $u_I=u_k\pm c_k$ or $u_k\pm c_k=0$. The $u_I$-field is linearly degenerate (LD) for every centre-of-mass-type $u_I$, independently of the interfacial pressures. Explicit Riemann invariants are given for C1 (Props. 5.2–5.5).
 7. In conservative variables the Jacobian and its eigenvector matrix stay bounded as $\alpha_k\to0$. Primitive-variable eigenvectors blow up like $1/\alpha_k$ (Prop. 7.1).
 8. Low-Mach structure: an exact identity gives the mixture-volume-flux divergence constraint (Prop. 8.1). §8.3 lists the solver requirements that follow.
-9. §9 is the implementation reference. §9.9 lists the corrections to `PLAN.md` §2.
+9. §9 is the implementation reference. §9.9 analyses the primitive linear path for the fluctuations: with C1 it gives exact, EOS-free (polynomial) integrals and exactly preserves rest states and contacts without slip. §9.10 lists the corrections to `PLAN.md` §2.
 
 ---
 
@@ -158,7 +158,7 @@ $$\tilde\Pi_{kl}=p_k(\delta_{kl}-\delta_{k1})-\theta_k(p_l-p_1)\quad(k\in\mathca
 - **Cg** ($\beta_k=m_k/\sum_{\mathcal G}m$ on $\mathcal G$, $\beta_1=0$): $u_I$ is the centre-of-mass velocity of the gases.
 - For $n=2$, C2 gives $M_1=p_I\partial_s\alpha_1$ with $p_I=(m_2T_2\,p_1+m_1T_1\,p_2)/(m_1T_1+m_2T_2)$. This is the entropy-consistent two-phase pair of [CGHS02], [GHS04]. C1 gives $(u_I,p_I)=(u_{\rm liq},p_{\rm gas})$, the analogue of the original choice $(u_s,p_g)$ of [BN86].
 
-**Remark 2.5 (interfacial work; `PLAN.md`'s $V_{kl}$).** In Definition 1.5 the interfacial work in phase $k$ is $u_IM_k$. A general Galilean-invariant energy term $u_IM_k+W_k$ with $\sum_kW_k=0$ (PLAN's $P_{kl}V_{kl}$ with $V_{kl}\ne u_I$) changes $(\star)$ to $\sum_k[W_k+(u_k-u_I)F_k]/T_k=0$. That admits further solutions, e.g. $W_k\propto\partial_s\alpha$ weighted by $1/T_k$ differences. But they represent an energy transfer proportional to a gradient, with no dissipative structure. They modify the energy rows of $J$ and hence the eigenstructure, and we know of no physical basis for them. We therefore fix $W_k=0$, i.e. **$V_{kl}\equiv u_I$** (§9.9, item P2).
+**Remark 2.5 (interfacial work; `PLAN.md`'s $V_{kl}$).** In Definition 1.5 the interfacial work in phase $k$ is $u_IM_k$. A general Galilean-invariant energy term $u_IM_k+W_k$ with $\sum_kW_k=0$ (PLAN's $P_{kl}V_{kl}$ with $V_{kl}\ne u_I$) changes $(\star)$ to $\sum_k[W_k+(u_k-u_I)F_k]/T_k=0$. That admits further solutions, e.g. $W_k\propto\partial_s\alpha$ weighted by $1/T_k$ differences. But they represent an energy transfer proportional to a gradient, with no dissipative structure. They modify the energy rows of $J$ and hence the eigenstructure, and we know of no physical basis for them. We therefore fix $W_k=0$, i.e. **$V_{kl}\equiv u_I$** (§9.10, item P2).
 
 **Remark 2.6 (velocity-dependent $\tilde\Pi$).** Uniqueness in Prop. 2.3 uses the velocity independence of $\tilde\Pi$. Galilean invariance alone would allow dependence on velocity differences. That would give closures that are nonlinear in the slip, which we do not consider.
 
@@ -182,6 +182,7 @@ $$\tilde\Pi_{kl}=p_k(\delta_{kl}-\delta_{k1})-\theta_k(p_l-p_1)\quad(k\in\mathca
 
 **Adopt C1 ($u_I=u_1$, liquid) as the baseline for L3/L4 and keep C2 as the benchmark alternative.** This fills in the PLAN §4 open item "N-phase closures". Reasons:
 1. Entropy-neutral and unique given $u_I=u_1$ (Prop. 2.3). $\tilde\Pi$ contains no temperatures, so the Jacobian of $B$ needs only pressure derivatives. C2's $\theta_k$ couples $B$ to $T_k$ and its derivatives.
+   C1 is the only kind of entropy-neutral closure whose $P_{kl}$ ($=\tilde\Pi$) and $V_{kl}$ ($=u_I$) are polynomial, indeed at most bilinear, in the primitive variables. With the primitive linear DLM path this makes the fluctuation integral exact and EOS-free (Prop. 9.2). The entropy requirement makes every alternative with $u_I$ not a single-phase velocity non-polynomial.
 2. The $u_I$-field is LD with explicit Riemann invariants (Prop. 5.5), which supports Riemann-invariant-consistent fluctuations and exact/approximate Riemann solvers.
 3. Resonance $u_I=u_k\pm c_k$ is possible only for gas phases ($|u_k-u_1|=c_k$), never with the liquid acoustics (Prop. 5.3).
 4. Physically, the liquid is the least compressible and, in most of the RCS, the continuous phase. Original BN rationale: the interface moves with the less compressible phase.
@@ -415,7 +416,7 @@ The multiplicity of $u_I$ is $n$ (the $n-1$ $\alpha$-waves plus the liquid conta
 
 *Checked:* `t2_eigen.py`. Gradients are orthogonal to the eigenspace to $10^{-30}$, and the ranks are $3n$ and $4n-1$.
 
-**Remark 5.6 (meaning of the nonconservative products).** $\alpha$ is a Riemann invariant of every field except the $u_I$-field, and $A$ of every field except the 0-field. So in a Riemann problem the products $M_k$ and $\alpha_kp_k\partial_sA$ act only across LD or stationary waves, where the jumps are fixed by the invariants of Prop. 5.5. Away from resonance, exact Riemann solutions are therefore path-independent ([AW04], [SWK06], [LT03]). Numerical paths (linear in $q$) violate these jump relations at $\alpha$- or $A$-discontinuities. Path-conservative schemes then converge to solutions with path-dependent, generally wrong, contact states [AK10].
+**Remark 5.6 (meaning of the nonconservative products).** $\alpha$ is a Riemann invariant of every field except the $u_I$-field, and $A$ of every field except the 0-field. So in a Riemann problem the products $M_k$ and $\alpha_kp_k\partial_sA$ act only across LD or stationary waves, where the jumps are fixed by the invariants of Prop. 5.5. Away from resonance, exact Riemann solutions are therefore path-independent ([AW04], [SWK06], [LT03]). Numerical paths (linear in $q$) violate these jump relations at $\alpha$- or $A$-discontinuities. Path-conservative schemes then converge to solutions with path-dependent, generally wrong, contact states [AK10]. The primitive linear path is analysed in §9.9.
 
 **Remark 5.7 (implications for numerics).**
 1. *Spectral radius.* Under C1 a trace liquid (gas-filled pipe) still contributes $u_1\pm c_1$ with $c_1\gg c_g$. Rusanov-type dissipation scaled by the spectral radius is then too large by $c_1/c_g$ in pure-gas regions. Use wave-wise (Roe/HLLEM-type) or $\alpha$-weighted speed estimates in the fluctuations $D^\pm$ (T1).
@@ -627,7 +628,54 @@ The entropy flux is $F_\eta=A\sum_km_ks_ku_k$, and $\eta'(q)J(q)=F_\eta'(q)$ (Le
 
 $\mathcal A$ of Prop. 7.2, plus the EOS upper domain limits (T3). Check $c_k^2>0$ wherever metastable states are admitted.
 
-### 9.9 Corrections to `PLAN.md` §2 (and D5)
+### 9.9 Path for the fluctuations (primitive linear path)
+
+*Design under consideration (lead).* The DLM path [DLM95] for the fluctuations $D^\pm$ is linear in the primitive variables $w=(\alpha_l,\rho_k,u_k,p_k,A)$:
+$$\Psi(\tau)=q\big(w_L+\tau(w_R-w_L)\big),\qquad D^-+D^+=f(q_R)-f(q_L)+\int_0^1B(\Psi)\,\Psi'\,d\tau .$$
+The flux difference does not depend on the path. Because $B$ has non-zero columns only for $\alpha_l$ and $A$ (§9.4), the nonconservative part is
+$$\int_0^1B(\Psi)\Psi'\,d\tau=\sum_{l\in\mathcal G}\Delta\alpha_l\int_0^1B_{\cdot,\alpha_l}(w(\tau))\,d\tau+\Delta A\int_0^1B_{\cdot,A}(w(\tau))\,d\tau,$$
+and only the entries of $B$ appear: $u_I$, $A\tilde\Pi_{kl}$, $u_IA\tilde\Pi_{kl}$ and $\alpha_kp_k$.
+
+**Proposition 9.2 (proved here; polynomial structure).**
+(a) Under **C1**, the entries of $B$ are $u_1$, $Ap_l$, $u_1Ap_l$ and $\alpha_kp_k$. These are polynomials in $w$ that contain **no EOS evaluation**. Along the primitive linear path, the integrand is therefore a polynomial in $\tau$ of degree $\le3$; the cubic term $u_1Ap_l$ appears only in the energy rows. If $A_L=A_R$ the degree is $\le2$. Within a pipe, $A$ is continuous at element faces (Remark 6.4), so faces have degree $\le2$. At junctions, degree 3 occurs. The integral is exact with 3-point Clenshaw–Curtis (Chebyshev–Gauss–Lobatto, i.e. Simpson), which is exact for cubics, or with 2-point Gauss–Legendre. Because the EOS is never evaluated along the path, non-admissible intermediate states (e.g. in metastable or spinodal regions of the IF97 surrogates) cannot be produced by the path integral.
+(b) Under **C2**, or any closure of Prop. 2.3 with $\beta$ not a unit vector, the entries contain $\theta_k=\beta_kT_k/\sum\beta_mT_m$. These need $T_k(\rho_k,p_k)$ from the EOS and are not polynomial in $w$: rational already for stiffened gas, non-rational for IF97. The mass-weighted $u_I$ of C2 is rational as well. **So the entropy requirement forces a non-polynomial closure whenever $u_I$ is not the velocity of a single phase.** With $u_I=u_c$, the unique entropy-neutral closure ($\theta=e_c$) is polynomial. The interfacial work velocity is $V_{kl}\equiv u_I$ (Remark 2.5), which is linear under C1.
+(c) The relaxation interface values of §4 ($\pi_{kl}$, $V_{kl}$, $e^I_{kl}$) are source terms evaluated pointwise. They do not enter the path integral, so their non-polynomial temperature weights are irrelevant here.
+
+*Checked:* `t2_paths.py` (symbolic, random end states, $n=2,3$). C1 gives degree $\le3$, or $\le2$ for $A_L=A_R$; C2 is not polynomial.
+
+**Proposition 9.3 (proved here; exact jump relations).** Take C1 and the primitive linear path. The generalised Rankine–Hugoniot relation $\sigma\Delta q=\Delta f+\int B(\Psi)\Psi'$ is satisfied *exactly* by the true discontinuities in the following cases:
+(a) rest states, Prop. 6.1(b): $u\equiv0$, uniform $p$, arbitrary jumps of $\alpha$, $\rho_k$ and **$A$**;
+(b) moving contacts with uniform $u$ and $p$, $\sigma=u$;
+(b′) $u_I$-contacts without gas–liquid slip ($u_k=u_1$), including gas–liquid **pressure disequilibrium**. The gas pressures are invariant across such a contact, and the liquid pressure jumps according to the mixture-momentum invariant of Prop. 5.5.
+
+*Proof.* The mass rows reduce to $\sigma\Delta m_k=\Delta(m_ku_k)$, which holds for $u_k\equiv\sigma$. In the momentum and energy rows, the integrand involves only $u_1$, $A$ and the gas pressures $p_l$. These are constant across the discontinuity in each case; $A$ is constant in (b) and (b′), and $u=0$ in (a). Hence
+$\int Ap_l\,d\alpha_l=p_l\int A\,d\alpha_l$, $\int\alpha_kp\,dA=p\int\alpha_k\,dA$, and $\int(A\,d\alpha_k+\alpha_k\,dA)=\Delta(A\alpha_k)$ along *any* path that is linear in $(\alpha,A)$. Each row then reduces to the exact jump relation: Prop. 6.1(b) for (a), and Prop. 5.5 (uniform $u$, $\Sigma\alpha_kp_k$ invariant, $p_l$ invariant for $l\in\mathcal G$) for (b) and (b′). ∎
+
+*Comparison with the conservative linear path*, $\Psi=q_L+\tau\Delta q$. Along it the phase pressures are not constant unless (i) $A_L=A_R$ and (ii) the EOS has isobars that are linear cones in $(\alpha_k,m_k,\alpha_k\rho_ke_k)$. Stiffened gas and Noble–Abel stiffened gas have this property; IF97 and general Mie–Grüneisen forms do not. The conservative path therefore violates (a) whenever $A$ jumps, and violates (b) and (b′) for general EOS. This is the classical mechanism of spurious pressure oscillations at material interfaces.
+
+*Checked:* `t2_paths.py`, with residuals $<10^{-49}$ for the primitive path. For the conservative path the relative defect is $0.87$ at an $A$-jump and about $3\times10^{-5}$ at contacts with a non-cone test EOS.
+
+**Proposition 9.4 (proved here, with numerical confirmation; contacts with slip).** At a $u_I$-contact with gas–liquid slip ($d_k\ne0$), the true jump is fixed by the Riemann invariants of Prop. 5.5(b). In the momentum and energy rows of gas $k$, the exact relation contains $\int p_k\,d\alpha_k$ taken along the integral curve, where $p_k$ is a non-linear function of $\alpha_k$ (isentropic, with $j_k$ and $h_k+\tfrac12d_k^2$ fixed). The primitive path replaces this by the trapezoidal value $\tfrac12(p_{kL}+p_{kR})\Delta\alpha_k$. The jump-relation defect is therefore $-\tfrac1{12}\,\frac{d^2p_k}{d\alpha_k^2}\Big|_{\rm curve}(\Delta\alpha_k)^3+O(\Delta^4)$, and it vanishes as $d_k\to0$ (Prop. 9.3(b′)).
+
+*Checked:* `t2_paths.py`, $n=2$, exact contact states. The absolute defect is $O(\Delta\alpha^3)$ (relative slope $1.98$). The conservative path has the same order with a constant about 5 times smaller for this stiffened-gas example, so it is **not** better on slip contacts.
+
+**Comparison with Riemann-invariant paths.** A path through the integral curve of the $u_I$-field (and of the 0-field for $A$) satisfies the jump relations exactly for every contact and every area jump. That is the choice of exact or approximate Riemann solvers built on Prop. 5.5 ([AW04], [SWK06], [LT03], [KT05]). Its costs:
+- it is defined only between states connected by that wave, so for general face states a composite path is needed;
+- it requires solving the nonlinear invariant relations with EOS evaluations;
+- it is not quadrature-free.
+The primitive linear path is exact on the physically most important contacts (Prop. 9.3) and $O(\Delta^3)$ elsewhere. It is a reasonable default.
+
+**Remark 9.5 (general caveat).** Even with a well-chosen path, path-conservative schemes converge to weak solutions whose jump relations also depend on the scheme's numerical viscosity, not only on the path. The resulting *convergence error* is $O(1)$ for discontinuities on which the nonconservative products act ([CLMP08], [AK10]).
+
+In the BN system the products act only across the LD $u_I$-field and the stationary 0-field (Remark 5.6). For a GNL field, $\alpha$ and $A$ are constant. The worst case analysed in [CLMP08], a nonconservative product inside a shock, therefore does not occur in isolation. It does occur transiently when a shock crosses an $\alpha$-discontinuity or an area jump, and at resonance (Prop. 5.3), where waves coincide. Whether the convergence error is negligible for numerically smeared contacts with slip has not been proved here. It must be **measured** in L3:
+- contact Riemann problems with slip and large $\Delta\alpha$, with mesh refinement of the intermediate states compared with the exact Riemann-invariant solution;
+- shock–contact interaction tests.
+
+**Remark 9.6 (the dissipative part).** Prop. 9.3 concerns the centred part $\Delta f+\int B\Psi'$. The full fluctuation $D^\pm$ also contains a dissipation term. Rusanov-type dissipation $\tfrac12s_{\max}(q_R-q_L)$ is path-free but acts on conservative jumps. With a non-cone EOS it destroys the exact preservation of (a), (b) and (b′) at rest and moving contacts: averaging conservative states does not keep $p$ uniform. To keep these states exact, the dissipation should act on primitive jumps through a matrix evaluated at an averaged primitive state, for example $\tfrac12\,\partial_wq(\bar w)\,\mathcal D(\bar w)\,\Delta w$. Here $\mathcal D$ must vanish on the contact directions or give zero momentum and energy contributions for uniform $u,p$; the low-Mach scaling of §8.3 R3 also applies. Osher/DOT-type dissipation $\int|J(\Psi)|\Psi'$ [DT11] needs EOS evaluations along the path and is not quadrature-free. Design and verification of the dissipative part belong to T1/L3.
+
+**Recommendation.** Adopt the primitive linear path with closure C1. The resulting fluctuation integral is exact and EOS-free (Prop. 9.2). It preserves rest states with area jumps and contacts without slip exactly, including at pressure disequilibrium (Prop. 9.3). Its defect at slip contacts is $O(\Delta\alpha^3)$, of the same order as the conservative path (Prop. 9.4). Pair it with a contact-preserving dissipation (Remark 9.6), and quantify the convergence error of Remark 9.5 in L3.
+
+### 9.10 Corrections to `PLAN.md` §2 (and D5)
 
 | # | PLAN.md says | Correction | Reason |
 |---|---|---|---|
@@ -641,6 +689,7 @@ $\mathcal A$ of Prop. 7.2, plus the EOS upper domain limits (T3). Check $c_k^2>0
 | P8 | D5 "gas–gas pairs near-instantaneous" | Must include $p$, $u$ **and** $T$ | Prop. 3.5 |
 | P9 | $\tau^w_k$, $q^w_k$ | Constraint $u_k\tau^w_k\le0$; no friction work in energy (PLAN is consistent) | Lemma 2.1 |
 | P10 | "Low-Mach-corrected fluctuations" | Reference Mach from equilibrium speed in multiphase cells | §8.3 R3 |
+| P11 | $D^-+D^+=\int_0^1A(\psi)\psi'ds$, path unspecified | Path linear in primitive $w=(\alpha_l,\rho_k,u_k,p_k,A)$. With C1 the nonconservative integral is an exact, EOS-free polynomial of degree $\le3$ (Simpson / 3-point Clenshaw–Curtis). Dissipation must be contact-preserving | §9.9 |
 
 ---
 
@@ -656,8 +705,9 @@ Setup: `python3 -m venv /tmp/t2venv && /tmp/t2venv/bin/pip install sympy mpmath 
 | `t2_wellbalanced.py` | Prop. 6.1, Remark 6.2 | mpmath, $n=1,2,3$ | 25/25 |
 | `t2_relaxation.py` | Props. 3.3, 3.4, 4.2, 4.3, 4.5 | SymPy generic EOS ($n=3$); NumPy RK4 relaxation ODE (water/steam/N₂, trace phases) | 36/36 |
 | `t2_subchar.py` | Props. 3.5, 4.6, 8.1, Remark 4.7 | random sampling; SymPy | 8/8 |
+| `t2_paths.py` | Props. 9.2–9.4 | SymPy (polynomial degree); mpmath jump relations for primitive vs conservative paths, stiffened gas, NASG and a non-cone test EOS | 27/27 |
 
-Not checked by script: Prop. 1.3, Prop. 3.2 (formal), Prop. 7.2, Prop. 8.2 (formal), Remarks 6.3 and 7.3.
+Not checked by script: Remarks 9.5 and 9.6, Prop. 1.3, Prop. 3.2 (formal), Prop. 7.2, Prop. 8.2 (formal), Remarks 6.3 and 7.3.
 
 ---
 
@@ -667,7 +717,7 @@ Not checked by script: Prop. 1.3, Prop. 3.2 (formal), Prop. 7.2, Prop. 8.2 (form
 2. **Decision: closure** C1 baseline / C2 benchmark (§2.6).
 3. Hyperbolicity with the Dalton force (Prop. 3.4(c)) is not analysed.
 4. Rigorous stiff limits (Prop. 3.2, Conjecture 4.9) are open.
-5. Path choice for fluctuations at $\alpha$-discontinuities: Riemann-invariant path vs linear path (Remark 5.6). Exact preservation of Prop. 6.1(b) is mandatory; accuracy at moving contacts is a T1/L3 benchmark.
+5. Path: primitive linear path recommended (§9.9). Open items are the convergence error at contacts with slip and in shock–contact interaction (Remark 9.5), and a contact-preserving dissipative part (Remark 9.6). Both are L3 benchmarks.
 6. Resonance and critical flow (Prop. 5.3) are deferred to T6. A detection and fallback strategy is needed at L3 for break flows.
 7. Low-Mach preconditioning at large acoustic CFL (R2) is the main solver-performance risk.
 8. Interfacial-area-based rate correlations must be regularised to $O(\alpha)$ (§4.2); this needs coordination with L5b.
@@ -687,11 +737,13 @@ Entries marked [to verify] have uncertain bibliographic details or content attri
 - [BN86] M.R. Baer, J.W. Nunziato, A two-phase mixture theory for the deflagration-to-detonation transition (DDT) in reactive granular materials, *Int. J. Multiphase Flow* 12 (1986) 861–889.
 - [Cal85] H.B. Callen, *Thermodynamics and an Introduction to Thermostatistics*, 2nd ed., Wiley, 1985.
 - [CGHS02] F. Coquel, T. Gallouët, J.-M. Hérard, N. Seguin, Closure laws for a two-fluid two-pressure model, *C. R. Acad. Sci. Paris, Sér. I* 334 (2002) 927–932.
+- [CLMP08] M.J. Castro, P.G. LeFloch, M.L. Muñoz-Ruiz, C. Parés, Why many theories of shock waves are necessary: convergence error in formally path-consistent schemes, *J. Comput. Phys.* 227 (2008) 8107–8129.
 - [CLL94] G.-Q. Chen, C.D. Levermore, T.-P. Liu, Hyperbolic conservation laws with stiff relaxation terms and entropy, *Comm. Pure Appl. Math.* 47 (1994) 787–830.
 - [D10] S. Dellacherie, Analysis of Godunov type schemes applied to the compressible Euler system at low Mach number, *J. Comput. Phys.* 229 (2010) 978–1016.
 - [DLM95] G. Dal Maso, P.G. LeFloch, F. Murat, Definition and weak stability of nonconservative products, *J. Math. Pures Appl.* 74 (1995) 483–548.
 - [DP07] V. Deledicque, M.V. Papalexandris, An exact Riemann solver for compressible two-phase flow models containing non-conservative products, *J. Comput. Phys.* 222 (2007) 217–245.
 - [DP99] D.A. Drew, S.L. Passman, *Theory of Multicomponent Fluids*, Springer, 1999.
+- [DT11] M. Dumbser, E.F. Toro, A simple extension of the Osher Riemann solver to non-conservative hyperbolic systems, *J. Sci. Comput.* 48 (2011) 70–88. [to verify]
 - [EB92] P. Embid, M. Baer, Mathematical analysis of a two-phase continuum mixture theory, *Contin. Mech. Thermodyn.* 4 (1992) 279–312.
 - [FL11] T. Flåtten, H. Lund, Relaxation two-phase flow models and the subcharacteristic condition, *Math. Models Methods Appl. Sci.* 21 (2011) 2379–2407.
 - [GHS04] T. Gallouët, J.-M. Hérard, N. Seguin, Numerical modeling of two-phase flows using the two-fluid two-pressure approach, *Math. Models Methods Appl. Sci.* 14 (2004) 663–700.

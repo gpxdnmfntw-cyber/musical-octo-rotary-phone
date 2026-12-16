@@ -57,6 +57,12 @@ class Report:
         sys.exit(1 if self.fails else 0)
 
 
+# Illustrative covolumes [m^3/kg] for the Noble-Abel stiffened-gas form (eos='nasg'); gases b = 0.
+COVOL = {"water": 5.0e-4}
+# Cold-term coefficients (K [Pa m^6/kg^2], rho0 [kg/m^3]) of the pressure-only test EOS 'mgp'.
+MGP_COLD = {"water": (2000, 700), "steam": (1000, 30)}
+
+
 def _phase_eos(k, rho, e, eos, sgname=None):
     if eos == "generic":
         S = sp.Function(f"S{k + 1}")(rho, e)
@@ -64,6 +70,22 @@ def _phase_eos(k, rho, e, eos, sgname=None):
         p = -rho**2 * sp.diff(S, rho) * T
         return p, T, S
     g, pinf, cv, qq = [sp.nsimplify(v) for v in SG_PARAMS[sgname]]
+    if eos == "mgp":
+        # pressure-only test EOS (Mie-Grueneisen-type cold term K (rho - rho0)^2 on water and steam): its
+        # isobars are not linear cones in (alpha, m, alpha rho e); T and s are the SG placeholders.
+        # Used only by t2_paths.py with closure C1, where T and s do not enter the NC products.
+        K, r0 = MGP_COLD.get(sgname, (0, 0))
+        K, r0 = sp.Integer(K), sp.Integer(r0)
+        p = (g - 1) * rho * (e - qq) - g * pinf + K * (rho - r0)**2
+        T = (p + pinf) / ((g - 1) * rho * cv)
+        s = cv * sp.log((p + pinf) / rho**g)
+        return p, T, s
+    if eos == "nasg":
+        b = sp.nsimplify(COVOL.get(sgname, 0))
+        p = (g - 1) * (e - qq) / (1 / rho - b) - g * pinf
+        T = (p + pinf) * (1 / rho - b) / ((g - 1) * cv)
+        s = cv * sp.log((p + pinf) * (1 / rho - b)**g)
+        return p, T, s
     p = (g - 1) * rho * (e - qq) - g * pinf
     T = (p + pinf) / ((g - 1) * rho * cv)
     s = cv * sp.log((p + pinf) / rho**g)
@@ -99,7 +121,7 @@ class NPhaseBN:
         self.N = 4 * n
         self.p, self.T, self.s = [], [], []
         for k in range(n):
-            p, T, s = _phase_eos(k, self.rho[k], self.e[k], eos, sgnames[k] if eos == "sg" else None)
+            p, T, s = _phase_eos(k, self.rho[k], self.e[k], eos, sgnames[k] if eos in ("sg", "nasg", "mgp") else None)
             self.p.append(p); self.T.append(T); self.s.append(s)
         self.m = [self.alpha[k] * self.rho[k] for k in range(n)]
         self.E = [self.e[k] + self.u[k]**2 / 2 for k in range(n)]
@@ -234,7 +256,7 @@ class Numeric:
     """mpmath evaluation of the quasilinear matrix J(q) = df/dq + B(q) for an 'sg' model."""
 
     def __init__(self, model, extra=None):
-        assert model.eos == "sg"
+        assert model.eos in ("sg", "nasg", "mgp")
         self.M = model
         W = model.W
         self._Q = sp.lambdify(W, model.Q, "mpmath")
