@@ -23,3 +23,8 @@ Format: Title, Status, Context, Decision, Alternatives considered, Consequences.
 | [0015](0015-chebyshev-throughout.md) | Representation: Chebyshev throughout | Accepted | PLAN.md D15 |
 | [0016](0016-kinsol-default-tolerances.md) | Solver tolerances: KINSOL defaults only | Accepted | PLAN.md D16 |
 | [0017](0017-solver-scaling.md) | Solver scaling: SI unknowns, per-slab scaling at the solver boundary | Accepted | PLAN.md D17, issue #76 |
+| [0020](0020-decision-authority.md) | Governance: design decisions delegated to the decision authority | Accepted | PLAN.md D20 |
+| [0021](0021-dcd-steady-state-target.md) | Target: APR1400 DCD steady state and the 1 % acceptance metric | Accepted | PLAN.md D21 |
+| [0022](0022-path-to-dcd-steady-state.md) | Path to the DCD steady state: two gates, steady solve with calibration equations | Accepted | PLAN.md D22 |
+
+Records 0020–0022 are written by the decision authority (D20) and carry their own alternatives and evidence; PLAN.md holds the summary row.

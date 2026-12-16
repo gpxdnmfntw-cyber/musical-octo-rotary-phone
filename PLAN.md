@@ -1,6 +1,6 @@
 # Space-time Chebyshev DG system code for area-averaged n-phase Baer–Nunziato flow
 
-Status: **L0 in progress.** This document is owned by the lead and is binding for all subagents.
+Status: **L0 in progress.** The lead maintains this document and it is binding for all subagents. Design decisions in §1 are taken by the decision authority (D20).
 
 ## 1. Agreed decisions
 
@@ -23,6 +23,9 @@ Status: **L0 in progress.** This document is owned by the lead and is binding fo
 | D17 | Solver scaling | **SI everywhere, scaling only at the solver boundary.** SI units for I/O, data, EOS, kernels and solver unknowns; no dimensionless unknowns are stored and the pressure is not split. Scaling is two diagonal vectors applied at the solver boundary and recomputed for every slab from that slab: `u_scale = 1/U`, with U the magnitude of each unknown from the slab-start state (phase k: Aα_kρ_k·(1, c_k, c_k²) for mass, momentum, energy; other unknowns: their own magnitude); `f_scale = 1/S`, S = max(B, 100·γ_n·T/u^(1/3)) per component and field, with B the residual of the canonical predictor, T = \|J\|·U, γ_n = n·u/(1−n·u) the round-off bound of one residual entry with n the kernel's declared operation count, u the unit round-off, and 100 = 1/0.01 KINSOL's initial-guess factor. KINSOL tolerances stay at their defaults (D16). No reference Mach number, velocity, pressure or length. The preconditioner equilibrates internally with (T, U); the PTC mass matrix is diag(T/U). Documented limit: the dynamic pressure is certified down to M ≈ 1e-4. Assessment: #76; ADR 0017. |
 | D12 | Language/build | C++23 (GCC 13, Clang 18), CMake ≥ 3.25; SUNDIALS (latest release, pinned at first build) is the only third-party dependency; own minimal test harness + CTest. |
 | D13 | Process | **Autonomous team on GitHub.** Subagents work in separate git worktrees, one branch + issue + PR per work package; lead reviews, tests, merges into `claude/serene-cray-nyaihk`; independent review agent per layer; lead approves layer gates via a gate issue. All notes, design discussion and decisions are recorded on GitHub (issues, PR descriptions/reviews, `docs/`), which is where the user follows progress and may intervene. |
+| D20 | Decision authority | **Design decisions are delegated to the decision authority (Fable).** By the user's ruling, the decision authority decides every design question on evidence (theory chapters, benchmark and verification results, primary sources that were read) and records each decision as a D-row in this table plus an ADR in `docs/decisions/`, with the alternatives considered and the evidence. The lead coordinates and implements through work-package agents and does not take design decisions; a question that arises during implementation is put to the decision authority in an issue. The user may override any decision at any time (D13); an override is recorded the same way. ADR 0020. |
+| D21 | DCD steady-state target | **The target is the DCD full-power state at design minimum flow, compared with a per-quantity metric.** Reference values, with document, revision, ADAMS accession, page and table, are in `app/apr1400/validation/steady-state.md`. Every quantity is input, calibrated (one named free parameter per target, enforced as an equation, reported, not counted as a prediction), predicted, geometry check or reported. A predicted quantity passes if its error is below 1 % of its scale or within the rounding of the printed DCD value. Scales: the quantity itself for flows, powers and pressure losses; the 60 °F core temperature rise for temperatures; the 110 psi pump pressure rise for process-point pressures. The state must be a root of the steady residual with KINSOL defaults (D16, D17) and must hold in a null transient. ADR 0021. |
+| D22 | Path to the DCD steady state | **Two gates.** M1: single-phase primary loop with pumps, core channel with fuel heat structure, steam generator tubes with the secondary side and the pressurizer imposed as boundary conditions; claims the primary side only. M2: adds the boiling secondary side (two-phase BN, L3, with wall boiling and interphase closures and a separator node) and a two-phase pressurizer volume node; M2 is the user's goal. Steady state by pseudo-transient continuation to a root of the steady residual, with calibration parameters as additional unknowns and equations in the same KINSOL system; no integrating controllers and no hand tuning. Work packages, dependencies and gates: `docs/roadmap-dcd-steady.md`. ADR 0022. |
 
 ## 2. Governing equations (reference form)
 
@@ -60,6 +63,17 @@ $-\tfrac{2}{\Delta s}[\widehat{\partial_\xi\mathcal I_Nf}+\widehat{\mathcal I_N(
 | L8 | APR1400 DCD: Ch.15 non-LOCA (15.1–15.3) → SGTR (15.6.3) → SBLOCA → LBLOCA (15.6.5) → Ch.6 containment | Trends/timings vs DCD with documented discrepancies | — |
 
 Every layer: unit tests, verification report (`docs/gates/Lx.md`), independent review agent, gate issue closed by the lead.
+
+### Roadmap to the DCD steady state
+
+The first application goal is the APR1400 full-power steady state within 1 % of the DCD (D21). It needs a subset of L1–L7, ordered in [docs/roadmap-dcd-steady.md](docs/roadmap-dcd-steady.md) (D22):
+
+| Gate | Model | Needs | Claim |
+|---|---|---|---|
+| M1 | Single-phase primary loop: four pumps, two steam generators with imposed secondary side, core and bypass channels with fuel heat structure, pressurizer as pressure boundary | L1 (slab, junctions, friction), L2 surrogate, heat structures, pump, steady-state solver | Primary side, with the secondary side imposed |
+| M2 | M1 plus boiling steam generator secondary, separator node, two-phase pressurizer node, kinetics at equilibrium | L3, wall boiling and interphase closures, two-phase volume nodes, L2b | The DCD steady state within 1 % (D21) |
+
+The application lives in `app/apr1400/` (inputs, plant data, steady-state driver, validation targets).
 
 ## 3b. Mathematics track (`docs/theory/`)
 
