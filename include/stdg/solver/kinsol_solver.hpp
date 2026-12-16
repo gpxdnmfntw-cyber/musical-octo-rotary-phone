@@ -29,6 +29,8 @@ namespace stdg::solver {
 /// the residual is undefined at the trial point. A callback may also throw: the
 /// exception is caught at the C boundary, KINSOL is stopped with an
 /// unrecoverable flag, and the exception is rethrown from KinsolSolver::solve.
+/// In Strategy::fixed_point a `recoverable` residual is treated as
+/// unrecoverable (KINSOL's fixed-point loop ignores positive returns).
 enum class CallbackStatus : int { ok = 0, recoverable = 1, unrecoverable = -1 };
 
 /// Description of the nonlinear system F(u) = 0 (Newton strategies) or of the
@@ -47,7 +49,10 @@ struct NonlinearProblem {
   /// Number of unknowns.
   index_t size = 0;
 
-  /// Required. Newton: f <- F(u). Fixed point: f <- G(u).
+  /// Required. Newton: f <- F(u). Fixed point: f <- G(u). The wrapper scans f
+  /// after every `ok` return: NaN/Inf entries turn the evaluation into a
+  /// `recoverable` failure (KINSOL shortens the step), or `unrecoverable` for
+  /// the first evaluation of a solve (nothing to step back to).
   Residual residual;
 
   /// Optional element-block-Jacobi preconditioner. `block_sizes` partitions the
@@ -104,7 +109,12 @@ struct KinsolOptions {
   /// Constant forcing term eta (KIN_ETACONSTANT); <= 0 selects Eisenstat-Walker
   /// choice 1 (KINSOL default).
   real eta_constant = 0.0;
-  /// Max scaled Newton step length (KINSetMaxNewtonStep); <= 0: KINSOL default.
+  /// Max scaled Newton step length ||D_u p||_2 (KINSetMaxNewtonStep).
+  /// <= 0 selects the wrapper default, set before every solve:
+  ///   1000 * max(||D_u u0||_2, sqrt(size)),
+  /// i.e. KINSOL's 1000 ||D_u u0||_2 but never smaller than for a scaled
+  /// initial guess of O(1) per component. (KINSOL's own default
+  /// max(1000 ||D_u u0||_2, 1) caps every step at length 1 for u0 = 0.)
   real max_newton_step = 0.0;
 
   // --- Fixed point / Anderson acceleration ---
@@ -140,17 +150,34 @@ struct SolveStats {
   long jac_times_vec_evaluations = 0;  ///< KINGetNumJtimesEvals (all J*v, DQ or user)
   long backtracks = 0;              ///< KINGetNumBacktrackOps
   long beta_condition_failures = 0; ///< KINGetNumBetaCondFails
+  long nonfinite_residuals = 0;     ///< residual evaluations rejected for NaN/Inf entries
   real fnorm = 0.0;                 ///< KINGetFuncNorm: ||f_scale * F(u)||_2 at return
 };
 
+/// Outcome of a solve, derived from the KINSOL flag and wrapper checks.
+enum class SolveStatus {
+  converged,              ///< KIN_SUCCESS / KIN_INITIAL_GUESS_OK with finite residual, or
+                          ///< KIN_STEP_LT_STPTOL with ||f_scale F||_2 <= fnorm_tol
+  stalled,                ///< KIN_STEP_LT_STPTOL with residual above fnorm_tol
+  nonfinite_residual,     ///< residual had NaN/Inf entries KINSOL could not step around
+  preconditioner_failed,  ///< preconditioner setup failed (e.g. singular element block)
+  failed,                 ///< any other KINSOL failure (max iterations, line search, ...)
+};
+
+[[nodiscard]] const char* to_string(SolveStatus s) noexcept;
+
 struct SolveResult {
-  int flag = 0;          ///< KINSol return flag
-  std::string message;   ///< flag name, plus SUNDIALS' last error message if any
+  SolveStatus status = SolveStatus::failed;
+  int flag = 0;               ///< raw KINSol return flag
+  std::string message;        ///< status, flag name, and diagnostic details
+  real fnorm_tol = 0.0;       ///< effective stopping tolerance used (incl. KINSOL default)
+  /// First singular element block of the last preconditioner setup, or -1.
+  index_t failed_block = -1;
+  /// First non-finite residual component of the last rejected evaluation, or -1.
+  index_t nonfinite_index = -1;
   SolveStats stats;
 
-  /// KIN_SUCCESS or KIN_INITIAL_GUESS_OK. KIN_STEP_LT_STPTOL (2, scaled step
-  /// below scaled_step_tol, possibly stalled) is reported as not converged.
-  [[nodiscard]] bool converged() const noexcept { return flag == 0 || flag == 1; }
+  [[nodiscard]] bool converged() const noexcept { return status == SolveStatus::converged; }
   /// Throws SolverError if !converged().
   void throw_if_failed() const;
 };

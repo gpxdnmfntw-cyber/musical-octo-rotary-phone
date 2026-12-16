@@ -222,6 +222,7 @@ STDG_TEST(non_convergence_is_reported_not_thrown) {
   const auto r = solver.solve(u);
   STDG_CHECK(!r.converged());
   STDG_CHECK(r.flag == -6);  // KIN_MAXITER_REACHED
+  STDG_CHECK(r.status == sv::SolveStatus::failed);
   STDG_CHECK(r.message.find("KIN_MAXITER_REACHED") != std::string::npos);
   bool threw = false;
   try {
@@ -297,21 +298,102 @@ STDG_TEST(unrecoverable_status_stops_solver) {
   STDG_CHECK(r.flag < 0);
 }
 
-// A singular element block ends the solve with KIN_LSETUP_FAIL (no exception).
+// A singular element block ends the solve with KIN_LSETUP_FAIL (no exception);
+// the block index is reported.
 STDG_TEST(singular_block_reports_setup_failure) {
   sv::Context ctx;
-  const Broyden b(8);
+  const Broyden b(12);
   auto p = b.problem();
   b.add_block_jacobi(p, 4);
-  p.block_jacobian = [](std::span<const real>, std::span<const real>, sv::BlockJacobi&) {
-    return CallbackStatus::ok;  // leaves all blocks zero
+  auto fill = p.block_jacobian;
+  p.block_jacobian = [fill](std::span<const real> u, std::span<const real> f, sv::BlockJacobi& P) {
+    const CallbackStatus st = fill(u, f, P);
+    for (auto& x : P.block(1)) x = 0.0;  // element 1 singular
+    return st;
   };
   sv::KinsolSolver solver(ctx, std::move(p), {});
-  std::vector<real> u(8, -1.0);
+  std::vector<real> u(12, -1.0);
   const auto r = solver.solve(u);
+  std::printf("  singular block: %s\n", r.message.c_str());
   STDG_CHECK(!r.converged());
+  STDG_CHECK(r.status == sv::SolveStatus::preconditioner_failed);
   STDG_CHECK(r.flag == -11);  // KIN_LSETUP_FAIL
-  STDG_CHECK(solver.block_preconditioner()->failed_block() == 0);
+  STDG_CHECK(r.failed_block == 1);
+  STDG_CHECK(r.message.find("block 1") != std::string::npos);
+}
+
+// Exceptions thrown from the preconditioner solve and from J*v are rethrown too.
+STDG_TEST(exceptions_from_prec_solve_and_jv) {
+  sv::Context ctx;
+  const Broyden b(8);
+  {
+    auto p = b.problem();
+    p.prec_solve = [](std::span<const real>, std::span<const real>, std::span<real>)
+        -> CallbackStatus { throw std::domain_error("boom in prec_solve"); };
+    sv::KinsolSolver solver(ctx, std::move(p), {});
+    std::vector<real> u(8, -1.0);
+    bool caught = false;
+    try {
+      (void)solver.solve(u);
+    } catch (const std::domain_error& e) {
+      caught = std::string(e.what()) == "boom in prec_solve";
+    }
+    STDG_CHECK(caught);
+  }
+  {
+    auto p = b.problem();
+    int calls = 0;
+    b.add_exact_jv(p);
+    auto jv = p.jac_times_vec;
+    p.jac_times_vec = [&calls, jv](std::span<const real> u, std::span<const real> v,
+                                   std::span<real> out, bool new_u) {
+      if (++calls == 4) throw std::out_of_range("boom in jac_times_vec");
+      return jv(u, v, out, new_u);
+    };
+    sv::KinsolSolver solver(ctx, std::move(p), {});
+    std::vector<real> u(8, -1.0);
+    bool caught = false;
+    try {
+      (void)solver.solve(u);
+    } catch (const std::out_of_range& e) {
+      caught = std::string(e.what()) == "boom in jac_times_vec";
+    }
+    STDG_CHECK(caught);
+    STDG_CHECK(calls == 4);
+    calls = 100;  // usable afterwards
+    STDG_CHECK(solver.solve(u).converged());
+  }
+}
+
+// Badly scaled two-variable system (a "pressure" ~1.5e5 Pa and a "volume
+// fraction" ~2e-3) with non-uniform u_scale/f_scale. Known root (p*, a*).
+//   F1 = p - p* (1 + a - a*)                 [Pa]
+//   F2 = a^2 - a*^2 + 1e-12 (p - p*)         [-]
+// With D_f = diag(1/p*, 1/a*^2) and D_u = diag(1/p*, 1/a*) both components are
+// recovered to full relative accuracy.
+STDG_TEST(non_uniform_scaling) {
+  sv::Context ctx;
+  const real ps = 1.5e5, as = 2e-3;
+  sv::NonlinearProblem p;
+  p.size = 2;
+  p.residual = [=](std::span<const real> u, std::span<real> f) {
+    f[0] = u[0] - ps * (1.0 + u[1] - as);
+    f[1] = u[1] * u[1] - as * as + 1e-12 * (u[0] - ps);
+    return CallbackStatus::ok;
+  };
+  sv::KinsolOptions o;
+  o.u_scale = {1.0 / ps, 1.0 / as};
+  o.f_scale = {1.0 / ps, 1.0 / (as * as)};
+  o.fnorm_tol = 1e-12;
+  sv::KinsolSolver solver(ctx, std::move(p), o);
+  std::vector<real> u = {1.0e5, 1.0e-2};
+  const auto r = solver.solve(u);
+  std::printf("  scaled system: %s nni=%ld p=%.12g a=%.12g\n", r.message.c_str(),
+              r.stats.nonlinear_iterations, u[0], u[1]);
+  STDG_CHECK(r.converged());
+  STDG_CHECK(r.fnorm_tol == 1e-12);
+  STDG_CHECK_CLOSE(u[0] / ps, 1.0, 1e-11);
+  STDG_CHECK_CLOSE(u[1] / as, 1.0, 1e-11);
 }
 
 STDG_TEST(invalid_setup_is_rejected) {
@@ -341,7 +423,7 @@ STDG_TEST(invalid_setup_is_rejected) {
   {
     sv::KinsolOptions o;
     o.strategy = sv::Strategy::fixed_point;
-    o.constraints = {2.0, 2.0};  // KINSOL supports constraints only for Newton
+    o.constraints = {2.0, 2.0};  // fixed point + constraints: KINSOL rejects, so do we
     expect_violation(circle_hyperbola(), o);
   }
   {

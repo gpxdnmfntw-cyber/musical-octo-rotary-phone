@@ -188,7 +188,6 @@ STDG_TEST(bratu_near_fold_spfgmr) {
   o.krylov = sv::KrylovMethod::spfgmr;
   o.krylov_max_dim = 50;
   o.krylov_max_restarts = 4;
-  o.max_newton_step = 1e3;  // default would be max(1000 ||u0||, 1) = 1 for u0 = 0
   sv::KinsolSolver solver(ctx, std::move(p), o);
   std::vector<real> u(uz(b.n), 0.0);
   const auto r = solver.solve(u);

@@ -7,4 +7,6 @@ if(TARGET stdg::solver)
                 LABELS solver)
   stdg_add_test(test_kinsol_anderson SOURCES test_kinsol_anderson.cpp LIBS stdg::solver
                 LABELS solver)
+  stdg_add_test(test_kinsol_robustness SOURCES test_kinsol_robustness.cpp LIBS stdg::solver
+                LABELS solver)
 endif()

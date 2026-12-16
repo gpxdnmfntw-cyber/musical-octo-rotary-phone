@@ -8,6 +8,9 @@
 
 #include "stdg/solver/kinsol_solver.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <exception>
 #include <numeric>
@@ -36,6 +39,12 @@ struct KinsolSolver::Impl {
   BlockJacobi bj;
   bool use_bj = false;
   std::exception_ptr pending;
+
+  // Per-solve diagnostics written by the residual trampoline.
+  long evaluations = 0;          // residual calls in the current solve (incl. DQ J*v)
+  long nonfinite_count = 0;      // evaluations rejected for NaN/Inf
+  bool last_nonfinite = false;   // most recent evaluation was rejected for NaN/Inf
+  index_t nonfinite_index = -1;  // first bad component of the last rejected evaluation
 
   Impl() = default;
   Impl(const Impl&) = delete;
@@ -70,8 +79,36 @@ int guarded(void* user_data, F&& f) noexcept {
   }
 }
 
+// Residual trampoline. KINSOL's norms use SUNMAX/SUNRsqrt and do not detect NaN
+// (a NaN residual can be reported as KIN_INITIAL_GUESS_OK), so every residual
+// is scanned here. A non-finite entry is a failed evaluation:
+//  - Newton strategies: recoverable (KINSOL halves the step, up to 5 times, or
+//    the Krylov solve fails cleanly if it happens inside a DQ J*v), except on
+//    the first evaluation of a solve, where there is no step to shorten.
+//  - fixed point: unrecoverable; KINSOL 7.9.0's KINFP ignores positive return
+//    values and would continue with the NaN iterate. For the same reason a
+//    user `recoverable` status is promoted to unrecoverable in that strategy.
 int sys_fn(N_Vector u, N_Vector f, void* user_data) {
-  return guarded(user_data, [&](Impl& s) { return s.prob.residual(as_const_span(u), as_span(f)); });
+  return guarded(user_data, [&](Impl& s) {
+    const bool first = s.evaluations++ == 0;
+    const bool fp = !s.newton();
+    s.last_nonfinite = false;
+    CallbackStatus st = s.prob.residual(as_const_span(u), as_span(f));
+    if (st == CallbackStatus::ok) {
+      const auto fs = as_const_span(f);
+      for (std::size_t i = 0; i < fs.size(); ++i) {
+        if (!std::isfinite(fs[i])) {
+          s.last_nonfinite = true;
+          s.nonfinite_index = static_cast<index_t>(i);
+          ++s.nonfinite_count;
+          st = CallbackStatus::recoverable;
+          break;
+        }
+      }
+    }
+    if (st == CallbackStatus::recoverable && (first || fp)) st = CallbackStatus::unrecoverable;
+    return st;
+  });
 }
 
 int prec_setup_fn(N_Vector uu, N_Vector /*uscale*/, N_Vector fval, N_Vector /*fscale*/,
@@ -81,7 +118,9 @@ int prec_setup_fn(N_Vector uu, N_Vector /*uscale*/, N_Vector fval, N_Vector /*fs
       s.bj.set_zero();
       const CallbackStatus st = s.prob.block_jacobian(as_const_span(uu), as_const_span(fval), s.bj);
       if (st != CallbackStatus::ok) return st;
-      return s.bj.factorize() ? CallbackStatus::ok : CallbackStatus::recoverable;
+      // Any non-zero return ends KINSol with KIN_LSETUP_FAIL (7.9.0 does not
+      // retry a failed setup); the block index is reported in SolveResult.
+      return s.bj.factorize() ? CallbackStatus::ok : CallbackStatus::unrecoverable;
     }
     if (s.prob.prec_setup) return s.prob.prec_setup(as_const_span(uu), as_const_span(fval));
     return CallbackStatus::ok;
@@ -216,9 +255,7 @@ KinsolSolver::KinsolSolver(Context& ctx, NonlinearProblem problem, KinsolOptions
   }
 
   check(KINSetMaxSetupCalls(s.kmem, o.max_setup_calls), "KINSetMaxSetupCalls", ctx);
-  if (o.max_newton_step > 0) {
-    check(KINSetMaxNewtonStep(s.kmem, o.max_newton_step), "KINSetMaxNewtonStep", ctx);
-  }
+  // KINSetMaxNewtonStep is set per solve (default depends on u0).
   if (o.eta_constant > 0) {
     check(KINSetEtaForm(s.kmem, KIN_ETACONSTANT), "KINSetEtaForm", ctx);
     check(KINSetEtaConstValue(s.kmem, o.eta_constant), "KINSetEtaConstValue", ctx);
@@ -266,10 +303,34 @@ SolveResult KinsolSolver::solve(std::span<real> u) {
   Impl& s = *impl_;
   expects(u.size() == static_cast<std::size_t>(s.prob.size), "KinsolSolver::solve: u.size()");
   s.pending = nullptr;
+  s.evaluations = 0;
+  s.nonfinite_count = 0;
+  s.last_nonfinite = false;
+  s.nonfinite_index = -1;
   s.ctx->clear_last_error();
 
-  Vector uv = Vector::wrap(*s.ctx, u);  // zero copy: KINSOL iterates on u's storage
   SolveResult r;
+  r.fnorm_tol = s.opt.fnorm_tol > 0 ? s.opt.fnorm_tol : std::cbrt(SUN_UNIT_ROUNDOFF);  // KINSOL default
+
+  if (s.newton()) {
+    real mx = s.opt.max_newton_step;
+    if (mx <= 0) {
+      // Wrapper default 1000 * max(||D_u u0||_2, sqrt(n)), see KinsolOptions.
+      const auto us = s.u_scale.span();
+      real sum = 0;
+      for (std::size_t i = 0; i < u.size(); ++i) sum += (us[i] * u[i]) * (us[i] * u[i]);
+      mx = 1000.0 * std::max(std::sqrt(sum), std::sqrt(static_cast<real>(u.size())));
+      if (!std::isfinite(mx)) mx = 0;  // non-finite u0: leave KINSOL's own default
+    }
+    check(KINSetMaxNewtonStep(s.kmem, mx), "KINSetMaxNewtonStep", *s.ctx);
+  }
+
+  // Zero copy: KINSOL iterates directly on u's storage through a temporary
+  // N_Vector header. KINSOL keeps that header as kin_uu after KINSol returns;
+  // in SUNDIALS 7.9.0 kin_uu is only dereferenced inside KINSol (the KINGet*
+  // functions below read counters and kin_fnorm only), so the dangling pointer
+  // is never used. Re-check this when bumping SUNDIALS.
+  Vector uv = Vector::wrap(*s.ctx, u);
   r.flag = KINSol(s.kmem, uv.get(), kin_strategy(s.opt.strategy), s.u_scale.get(), s.f_scale.get());
 
   if (s.pending) {
@@ -291,10 +352,54 @@ SolveResult KinsolSolver::solve(std::span<real> u) {
     KINGetNumPrecSolves(s.kmem, &st.preconditioner_solves);
     KINGetNumJtimesEvals(s.kmem, &st.jac_times_vec_evaluations);
   }
+  st.nonfinite_residuals = s.nonfinite_count;
+  if (s.use_bj) r.failed_block = s.bj.failed_block();
 
-  r.message = flag_name(r.flag);
-  if (r.flag < 0 && !s.ctx->last_error().empty()) r.message += ": " + s.ctx->last_error();
+  // Classification. KIN_STEP_LT_STPTOL counts as converged only if the
+  // residual meets the tolerance; the L2 norm bounds the max norm used by
+  // KINSOL's own test from above, so this is conservative.
+  const bool finite = std::isfinite(st.fnorm);
+  std::string detail;
+  if (r.flag == KIN_SUCCESS || r.flag == KIN_INITIAL_GUESS_OK) {
+    r.status = finite ? SolveStatus::converged : SolveStatus::nonfinite_residual;
+  } else if (r.flag == KIN_STEP_LT_STPTOL) {
+    r.status = !finite                 ? SolveStatus::nonfinite_residual
+               : st.fnorm <= r.fnorm_tol ? SolveStatus::converged
+                                         : SolveStatus::stalled;
+  } else if (s.last_nonfinite || !finite) {
+    r.status = SolveStatus::nonfinite_residual;
+  } else if (r.flag == KIN_LSETUP_FAIL) {
+    r.status = SolveStatus::preconditioner_failed;
+  } else {
+    r.status = SolveStatus::failed;
+  }
+  if (r.status == SolveStatus::nonfinite_residual && s.nonfinite_index >= 0) {
+    detail = "non-finite residual component " + std::to_string(s.nonfinite_index) + " (" +
+             std::to_string(s.nonfinite_count) + " evaluation(s) rejected)";
+  } else if (r.status == SolveStatus::preconditioner_failed && r.failed_block >= 0) {
+    detail = "singular element block " + std::to_string(r.failed_block);
+  } else if (r.status == SolveStatus::stalled) {
+    char buf[96];
+    std::snprintf(buf, sizeof buf, "%.3e > fnorm_tol = %.3e", st.fnorm, r.fnorm_tol);
+    detail = std::string("scaled step below scaled_step_tol with ||f_scale F||_2 = ") + buf;
+  }
+  if (r.status == SolveStatus::nonfinite_residual) r.nonfinite_index = s.nonfinite_index;
+
+  r.message = std::string(to_string(r.status)) + " [" + flag_name(r.flag) + "]";
+  if (!detail.empty()) r.message += ": " + detail;
+  if (r.flag < 0 && !s.ctx->last_error().empty()) r.message += "; " + s.ctx->last_error();
   return r;
+}
+
+const char* to_string(SolveStatus s) noexcept {
+  switch (s) {
+    case SolveStatus::converged: return "converged";
+    case SolveStatus::stalled: return "stalled";
+    case SolveStatus::nonfinite_residual: return "nonfinite_residual";
+    case SolveStatus::preconditioner_failed: return "preconditioner_failed";
+    case SolveStatus::failed: return "failed";
+  }
+  return "unknown";
 }
 
 void SolveResult::throw_if_failed() const {

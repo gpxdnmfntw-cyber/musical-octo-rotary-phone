@@ -60,9 +60,6 @@ std::vector<real> newton_reference(sv::Context& ctx) {
   sv::KinsolOptions o;
   o.fnorm_tol = 1e-13;
   o.krylov_max_dim = static_cast<int>(n);
-  // KINSOL's default max step is 1000 ||u0||, clipped below at 1: with u0 = 0
-  // that would cap every Newton step at length 1.
-  o.max_newton_step = 1e3;
   sv::KinsolSolver s(ctx, std::move(p), o);
   std::vector<real> u(uz(n), 0.0);
   const auto r = s.solve(u);
