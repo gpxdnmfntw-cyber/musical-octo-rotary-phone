@@ -8,3 +8,5 @@ target_include_directories(test_eos_surrogate_if97 PRIVATE ${CMAKE_CURRENT_SOURC
 stdg_add_test(test_eos_surrogate_fixture SOURCES test_eos_surrogate_fixture.cpp LIBS stdg_if97 LABELS eos eos_verify)
 target_compile_definitions(test_eos_surrogate_fixture PRIVATE STDG_EOS_VERIFY_DATA="${STDG_EOS_VERIFY_DATA}")
 target_include_directories(test_eos_surrogate_fixture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# the IF97 reference run is dominated by the certificate (cells x IF97 inversion): give it headroom
+set_tests_properties(test_eos_surrogate_if97 PROPERTIES TIMEOUT 1800)

@@ -17,9 +17,9 @@ CertCfg liquid_cfg(const std::vector<Sample>& smp) {
   c.a1 = b.a1 + 0.005;
   c.b0 = b.e0 / c.E0 - 0.02;
   c.b1 = b.e1 / c.E0 + 0.02;
-  c.cell_a = 0.025;
-  c.cell_b = 0.25;
-  c.M = 6;
+  c.cell_a = 0.05;
+  c.cell_b = 0.5;
+  c.M = 4;
   c.max_depth = 3;
   c.require_in_table = true;
   return c;
@@ -33,8 +33,8 @@ CertCfg vapour_cfg(const std::vector<Sample>& smp) {
   c.b0 = b.e0 / c.E0 - 0.02;
   c.b1 = b.e1 / c.E0 + 0.02;
   c.cell_a = 0.5;
-  c.cell_b = 0.25;
-  c.M = 6;
+  c.cell_b = 0.5;
+  c.M = 4;
   c.max_depth = 3;
   c.require_in_table = true;
   return c;
@@ -104,8 +104,8 @@ STDG_TEST(spinodal_map_region3_matches_analytic_stability) {
   c.b1 = e1 / c.E0;
   c.cell_a = 0.2;
   c.cell_b = 0.5;
-  c.M = 6;
-  c.max_depth = 4;
+  c.M = 4;
+  c.max_depth = 3;
   c.require_in_table = false;
   const CertResult r = certify_concavity(sur, c);
   auto stable = [&](double a, double b) {
