@@ -20,7 +20,7 @@ def check(name, ok, detail=""):
 
 
 def order(problem, N, meshes, cfl, **kw):
-    e = [S.run(problem, N, Ne, cfl, **kw)["err"] for Ne in meshes]
+    e = [S.run(problem, N, Ne, cfl, linear="sparse", **kw)["err"] for Ne in meshes]
     return math.log2(e[-2] / e[-1]), e
 
 
@@ -57,6 +57,16 @@ def main():
     J = dg.jacobian_dense(q, qp, 0.07)
     Jfd = np.stack([(dg._res_flat(q + 1e-6 * e, qp, 0.07) - dg._res_flat(q - 1e-6 * e, qp, 0.07)) / 2e-6 for e in np.eye(dg.ndof)], axis=1)
     check("complex-step coloured Jacobian vs finite differences", np.abs(J - Jfd).max() < 1e-6, f"{np.abs(J-Jfd).max():.1e}")
+    # --- padded (over-integrated) flux: Galerkin form == project-first with consistent traces --------
+    for N in (2, 3):
+        qp = rng.standard_normal((6, N + 1))
+        Q = rng.standard_normal((6, N + 1, N + 1))
+        M = (3 * N) // 2 + 1
+        Rg = S.SpaceTimeDG(N, 6, S.Burgers(), pad=M, pad_mode="galerkin").residual(Q, qp, 0.3)
+        Rp = S.SpaceTimeDG(N, 6, S.Burgers(), pad=M, pad_mode="project_first").residual(Q, qp, 0.3)
+        R0 = S.SpaceTimeDG(N, 6, S.Burgers()).residual(Q, qp, 0.3)
+        check(f"N={N} Galerkin (Pi_N last) == project-first with consistent traces", np.abs(Rg - Rp).max() < 1e-12)
+        check(f"N={N} collocated residual differs from Galerkin (aliasing is real)", np.abs(Rg - R0).max() > 1e-3)
     # --- spatial orders ---------------------------------------------------------
     for problem, Ns, meshes in (("advection", (1, 2, 3), (16, 32)), ("burgers", (1, 2), (16, 32))):
         for N in Ns:
@@ -67,9 +77,9 @@ def main():
         for pad in (None, 4):
             if pad and problem == "advection":
                 continue
-            r = S.run(problem, 3, 16, 2.0, pad=pad)
+            r = S.run(problem, 3, 16, 2.0, pad=pad, linear="sparse")
             check(f"{problem} N=3 CFL 2 pad={pad} conservation", abs(r["mass_err"]) < 1e-12, f"{r['mass_err']:.1e}")
-    r = S.run("burgers", 3, 16, 0.5)
+    r = S.run("burgers", 3, 16, 0.5, linear="sparse")
     check("burgers energy (int u^2/2) not increased before shock", r["energy_change"] < 1e-10, f"{r['energy_change']:.1e}")
     # --- Newton / GMRES ---------------------------------------------------------------
     for problem, cfl in (("advection", 2.0), ("burgers", 2.0)):

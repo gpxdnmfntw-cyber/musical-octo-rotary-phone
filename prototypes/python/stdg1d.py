@@ -146,6 +146,9 @@ class Advection:
     def f(self, q):
         return self.a * q
 
+    def df(self, q):
+        return self.a * np.ones_like(q)
+
     def speed(self, q):
         return np.full_like(q, abs(self.a))
 
@@ -160,6 +163,9 @@ class Burgers:
 
     def f(self, q):
         return 0.5 * q * q
+
+    def df(self, q):
+        return q
 
     def speed(self, q):
         return _cabs(q)
@@ -190,12 +196,18 @@ def rusanov(flux, qL, qR):
 class SpaceTimeDG:
     """Space-time Chebyshev DG on a periodic mesh of `Ne` elements, one slab per step."""
 
-    def __init__(self, N: int, Ne: int, flux, length: float = 1.0, pad: int | None = None):
+    def __init__(self, N: int, Ne: int, flux, length: float = 1.0, pad: int | None = None,
+                 pad_mode: str = "galerkin"):
         """pad=None: nonlinear terms by CGL collocation (the stated scheme).
         pad=M: nonlinear terms (volume flux and face fluctuations) evaluated at M Gauss points
-        per direction and L2-projected back onto P_N (over-integration / dealiasing)."""
+        per direction and L2-projected back onto P_N (over-integration / dealiasing).
+        pad_mode='galerkin' (default, T1 Prop 2.3 order of operations): d_xi f(q) = f'(q) q_xi is formed
+        pointwise from the exact polynomial q, Pi_N is applied last, fluctuations use exact flux traces
+        -> exactly the Galerkin form for polynomial f when M >= (3N+1)/2 (Burgers).
+        pad_mode='project_first': f is projected to f_h in P_N first, then differentiated, and the
+        fluctuations use the traces of f_h (conservative, but not the Galerkin form)."""
         assert Ne >= 3
-        self.N, self.Ne, self.flux, self.pad = N, Ne, flux, pad
+        self.N, self.Ne, self.flux, self.pad, self.pad_mode = N, Ne, flux, pad, pad_mode
         self.dx = length / Ne
         self.ops = ChebOps(N)
         self.xi = self.ops.nodes
@@ -218,7 +230,15 @@ class SpaceTimeDG:
         R = R + o.lift_minus[:, None] * jump[..., None, :]
         qL = Q[..., :, 0]  # xi=+1 trace of element e (left state of face e+1/2)
         qR = np.roll(Q, -1, axis=-3)[..., :, N]  # xi=-1 trace of element e+1
-        if self.pad:
+        if self.pad and self.pad_mode == "galerkin":
+            Qg = _mat(self.E, _mat(self.E, Q, -2), -1)
+            Qxg = _mat(self.E, _mat(self.E, o.diff(Q, axis=-1), -2), -1)  # exact q_xi at the Gauss points
+            dxF = _mat(self.P, _mat(self.P, fl.df(Qg) * Qxg, -2), -1)  # Pi_N applied last
+            qLg, qRg = _mat(self.E, qL, -1), _mat(self.E, qR, -1)
+            G = rusanov(fl, qLg, qRg)
+            Dm = _mat(self.P, G - fl.f(qLg), -1)  # Pi^tau_N D-_{e+1/2}
+            Dp = _mat(self.P, fl.f(qRg) - G, -1)
+        elif self.pad:
             Qg = _mat(self.E, _mat(self.E, Q, -2), -1)  # M x M points
             Fh = _mat(self.P, _mat(self.P, fl.f(Qg), -2), -1)  # projected flux f_h in P_N x P_N
             dxF = o.diff(Fh, axis=-1)
@@ -415,11 +435,11 @@ def make_problem(name):
     raise ValueError(name)
 
 
-def run(problem, N, Ne, cfl, linear="dense", precond=None, T=None, pad=None, nsteps=None, **kw):
+def run(problem, N, Ne, cfl, linear="dense", precond=None, T=None, pad=None, nsteps=None, pad_mode="galerkin", **kw):
     """Advance to final time with slabs of dt = T/ceil(T amax/(cfl dx)) (<= nominal CFL)."""
     flux, u0, amax, Tdef = make_problem(problem)
     T = Tdef if T is None else T
-    dg = SpaceTimeDG(N, Ne, flux, pad=pad)
+    dg = SpaceTimeDG(N, Ne, flux, pad=pad, pad_mode=pad_mode)
     if nsteps is None:
         nsteps = max(1, math.ceil(T * amax / (cfl * dg.dx) - 1e-12))
     dt = T / nsteps
