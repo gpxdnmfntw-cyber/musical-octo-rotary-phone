@@ -10,6 +10,9 @@
      in a converging-diverging nozzle, time-marched with a first-order finite-volume scheme: the mass flow
      saturates when the back pressure is lowered (choking arises from the resolved equations), and the choked
      mass flux moves from the frozen value (theta -> infinity) to the HEM value (theta -> 0)
+ C4  licensing-reproduction option (Section 6.6): slip-maximised equilibrium flux, K^3 = v_g/v_f
+ C5  subcooled stagnation: the two non-equilibrium throat relations of Def. 6.7(ii) have one root (toy EOS)
+ C6  prescribed-flux cap on the half-Riemann break as a complementarity condition in the back pressure
 The outlet condition of C3 is decided by the sign of the outgoing characteristic u - c only.
 """
 import numpy as np
@@ -89,6 +92,111 @@ fl = [exit_flux(p)[0] for p in (0.9, 0.6, p_son, 0.2, 0.05, 0.0)]
 check("C2 break as half-Riemann problem: exit mass flux increases down to p_sonic = (2/(g+1))^(2g/(g-1)) = %.4f, then constant, exit Mach 1" % p_son,
       fl[0] < fl[1] < fl[2] and max(abs(f - fl[2]) for f in fl[3:]) < 1e-15 and abs(exit_flux(0.1)[1] - 1) < 1e-12,
       "G(p_res=0.9,0.6,p_son,0.2,0.05,0) = " + ", ".join("%.4f" % f for f in fl))
+
+# ------------------------------------------------------------------ C4 (licensing-reproduction option, Section 6.6)
+import sympy as sp
+x_, K_, vg_, vf_ = sp.symbols("x K v_g v_f", positive=True)
+Dm = (x_ * vg_ / K_ + (1 - x_) * vf_) ** 2 * (x_ * K_ ** 2 + 1 - x_)       # G^2 = 2 (h0 - h_E) / Dm for slip ratio K
+dD = sp.factor(sp.diff(Dm, K_))
+check("C4 slip model with thermal equilibrium: G is stationary in the slip ratio exactly at K^3 = v_g/v_f (and it is a maximum)",
+      sp.simplify(dD.subs(K_, (vg_ / vf_) ** sp.Rational(1, 3))) == 0
+      and sp.simplify(sp.diff(Dm, K_, 2).subs({K_: 2, vg_: 8, vf_: 1, x_: sp.Rational(1, 3)})) > 0,
+      "dD/dK = " + str(dD))
+
+
+def moody(x0):
+    """max over p and K of the slip mass flux for a saturated stagnation state (p0, x0); toy EOS"""
+    s0 = x0 * tp.s_pT(1, p0, T0) + (1 - x0) * tp.s_pT(0, p0, T0)
+    h0 = x0 * tp.h_pT(1, p0, T0) + (1 - x0) * tp.h_pT(0, p0, T0)
+
+    def G(p):
+        v, h, T, Y = hem_state(p, s0)
+        vg, vf = 1 / tp.rho_pT(1, p, T), 1 / tp.rho_pT(0, p, T)
+        K = (vg / vf) ** (1 / 3)
+        return np.sqrt(max(2 * (h0 - h), 0.0) / ((Y * vg / K + (1 - Y) * vf) ** 2 * (Y * K * K + 1 - Y)))
+    r = minimize_scalar(lambda p: -G(p), bounds=(0.02 * p0, 0.9999 * p0), method="bounded", options=dict(xatol=1e-10 * p0))
+    return r.x, G(r.x)
+
+
+rows = []
+ok = True
+for x0 in (0.02, 0.1, 0.5):
+    pm, Gm = moody(x0)
+    ok &= Gm > Gtab[x0][1]
+    rows.append("x0=%.2f: G_slip,max = %.0f (p_t/p0 = %.3f), G_HEM = %.0f, ratio %.2f" % (x0, Gm, pm / p0, Gtab[x0][1], Gm / Gtab[x0][1]))
+check("C4 the maximised slip flux exceeds the HEM flux (K = 1) for the same stagnation state (toy EOS)", ok, "; ".join(rows))
+
+# ------------------------------------------------------------------ C5
+# subcooled stagnation: non-equilibrium throat relation G^2 = [N (v_gE - v_l0)/(s_gE - s_lE) ds_lE/dp]^-1, N = x_E/0.14,
+# together with Bernoulli G^2 = 2 (p0 - p_t)/v_l0   (form stated in [SHHW71] for the model of [HF71]); toy EOS
+Tsub = T0 - 20.0
+psat0 = brentq(lambda p: float(np.real(tp.Tsat(p, T0))) - Tsub, 0.2 * p0, p0, xtol=1e-6)
+vl0, sl0, hl0 = 1 / tp.rho_pT(0, p0, Tsub), tp.s_pT(0, p0, Tsub), tp.h_pT(0, p0, Tsub)
+
+
+def sat_props(p):
+    T = float(np.real(tp.Tsat(p, T0)))
+    return 1 / tp.rho_pT(1, p, T), tp.s_pT(0, p, T), tp.s_pT(1, p, T)
+
+
+def hf_rows(pt):
+    vg, sl, sg = sat_props(pt)
+    dp_ = 1e-4 * pt
+    dsl = (sat_props(pt + dp_)[1] - sat_props(pt - dp_)[1]) / (2 * dp_)
+    xE = (sl0 - sl) / (sg - sl)
+    N = min(xE / 0.14, 1.0)
+    return 2 * (p0 - pt) / vl0, (sg - sl) / (N * (vg - vl0) * dsl), xE
+
+
+pgrid = np.linspace(0.30, 0.995, 400) * psat0
+diff = np.array([hf_rows(p)[0] - hf_rows(p)[1] for p in pgrid])
+nroot = int(np.sum(np.diff(np.sign(diff)) != 0))
+pt_hf = brentq(lambda p: hf_rows(p)[0] - hf_rows(p)[1], pgrid[0], pgrid[-1], xtol=1e-9 * p0)
+G_hf, xE_t = np.sqrt(hf_rows(pt_hf)[0]), hf_rows(pt_hf)[2]
+
+
+def hem_sub(p):
+    """equilibrium isentrope from the subcooled stagnation state"""
+    if p >= psat0 * 1.2:
+        T = brentq(lambda T: tp.s_pT(0, p, T) - sl0, 200.0, 800.0, xtol=1e-12)
+        return 1 / tp.rho_pT(0, p, T), tp.h_pT(0, p, T)
+    v, h, T, Y = hem_state(p, sl0)
+    if Y <= 0:
+        T = brentq(lambda T: tp.s_pT(0, p, T) - sl0, 200.0, 800.0, xtol=1e-12)
+        return 1 / tp.rho_pT(0, p, T), tp.h_pT(0, p, T)
+    return v, h
+
+
+pe_s, G_hem_s = critical(hem_sub, hl0, 0.05 * p0, 0.9999 * p0)
+G_bern = np.sqrt(2 * (p0 - 0.0) / vl0)
+check("C5 subcooled stagnation (20 K): the two non-equilibrium throat relations have exactly one root below p_sat; G_HEM < G_noneq < single-phase Bernoulli bound",
+      nroot == 1 and pt_hf < psat0 and 0 < xE_t < 0.14 and G_hem_s < G_hf < G_bern,
+      "p_sat(T0)/p0 = %.3f, p_t/p0 = %.3f, x_E,t = %.4f, G = %.0f; G_HEM = %.0f (p_t/p0 = %.3f); Bernoulli to vacuum %.0f kg/m2s"
+      % (psat0 / p0, pt_hf / p0, xE_t, G_hf, G_hem_s, pe_s / p0, G_bern))
+
+# ------------------------------------------------------------------ C6
+# prescribed-flux cap on the half-Riemann break of C2 as a complementarity condition in the back pressure p_b:
+#   min(p_b - p_res, G_cap - G(p_b)) = 0,  G(p_b) = exit flux of the fan ending at max(p_b, p_sonic)
+def capped(pres, Gcap):
+    Gfree = exit_flux(pres)[0]
+    if Gfree <= Gcap:
+        return pres, Gfree
+    pb = brentq(lambda p: exit_flux(p)[0] - Gcap, p_son, 1.0, xtol=1e-15)
+    return pb, exit_flux(pb)[0]
+
+
+Gson = exit_flux(0.0)[0]
+ok = True
+for CD in (0.6, 0.8, 1.0):
+    Gcap = CD * 0.9 * Gson                               # any prescribed flux; 0.9 G_sonic stands for the tabulated G_c
+    pr = np.linspace(1.0, 0.0, 801)
+    res = np.array([capped(p, Gcap) for p in pr])
+    Gs = res[:, 1]
+    comp = np.minimum(res[:, 0] - pr, Gcap - Gs)
+    ok &= np.max(np.abs(comp)) < 1e-12 and np.all(np.diff(Gs) > -1e-13) and abs(Gs[-1] - Gcap) < 1e-12 \
+        and np.max(np.abs(Gs - np.minimum([exit_flux(p)[0] for p in pr], Gcap))) < 1e-12 and np.max(np.abs(np.diff(Gs))) < 2e-3
+check("C6 flux cap as complementarity in the back pressure: mdot = min(mdot_Riemann, C_D A G_c), continuous and monotone in p_res; "
+      "uncapped when C_D G_c exceeds the sonic flux", ok and capped(0.0, 1.2 * Gson)[1] == Gson, "C_D = 0.6, 0.8, 1.0 with G_c = 0.9 G_sonic; residual of the complementarity row < 1e-12")
 
 # ------------------------------------------------------------------ C3
 pt = np.logspace(3.5, np.log10(4e6), 1500)

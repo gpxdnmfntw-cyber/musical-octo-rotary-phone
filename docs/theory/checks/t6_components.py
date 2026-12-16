@@ -10,6 +10,7 @@ Pump: homologous four-quadrant curves in Chebyshev form.  a = omega/omega_R, v =
  V1  valve as contraction + Borda-Carnot expansion: K(phi) = (1/phi-1)^2; the product form of the loss relation
      is regular at phi=0 (closed) and phi=1 (open)
  V2  choked valve: mass flow capped by the sonic throat flux through max(p_down, p_crit) (no switching parameter)
+ V3  closed valve: the product-form row has zero gradient at phi = 0; exact closed row mdot = 0; conditioning for phi -> 0
 """
 import numpy as np
 from numpy.polynomial import chebyshev as Cb
@@ -120,4 +121,44 @@ check("V2 throat mass flux: continuous, non-decreasing as p_down falls, constant
       np.all(np.diff(G) > -1e-15) and np.ptp(G[pd < pc]) < 1e-15 and G[0] == 0.0
       and abs((throat_flux(1, 1, pc + 1e-6) - throat_flux(1, 1, pc)) / 1e-6) < 1e-4,
       "G_crit = %.4f sqrt(p0 rho0), p_crit/p0 = %.4f" % (G[-1], pc))
+# ---------------------------------------------------------------- V3
+# Toy two-port: unknowns x = (mdot, p_a, p_b); rows: the two characteristic relations of the adjacent pipes
+# (impedance Z, pipe pressures P_a, P_b) and the valve row.  rho = A_p = Z = 1.
+Zi, Pa, Pb = 1.0, 1.1, 1.0
+
+
+def valve_jac(ph, md, form):
+    """Jacobian of (C_a, C_b, valve row) with respect to (mdot, p_a, p_b)"""
+    if form == "product":                                # (1-phi)^2 mdot|mdot| - 2 phi^2 (p_a - p_b)
+        row = [2 * (1 - ph) ** 2 * abs(md), -2 * ph ** 2, 2 * ph ** 2]
+    elif form == "K":                                    # K(phi) mdot|mdot| - 2 (p_a - p_b), phi > 0
+        row = [2 * (1 / ph - 1) ** 2 * abs(md), -2.0, 2.0]
+    else:                                                # exact closed row: mdot = 0
+        row = [1.0, 0.0, 0.0]
+    return np.array([[Zi, 1.0, 0.0], [-Zi, 0.0, 1.0], row])
+
+
+def valve_mdot(ph):
+    """solution of the toy problem for P_a > P_b: (1-phi)^2 m^2 + 4 phi^2 Z m - 2 phi^2 (P_a - P_b) = 0, m >= 0"""
+    a, b, c = (1 - ph) ** 2, 4 * ph ** 2 * Zi, 2 * ph ** 2 * (Pa - Pb)
+    return 2 * c / (b + np.sqrt(b * b + 4 * a * c))
+
+
+sv_prod = np.linalg.svd(valve_jac(0.0, 0.0, "product"), compute_uv=False)
+sv_closed = np.linalg.svd(valve_jac(0.0, 0.0, "closed"), compute_uv=False)
+check("V3 closed valve (phi = 0, mdot = 0): the product-form row has zero gradient (rank 2 of 3); the exact row mdot = 0 is regular",
+      sv_prod[-1] == 0.0 and np.linalg.matrix_rank(valve_jac(0.0, 0.0, "product")) == 2 and sv_closed[-1] > 0.3,
+      "singular values: product form %s; closed row %s" % (np.array2string(sv_prod, precision=3), np.array2string(sv_closed, precision=3)))
+phs = 10.0 ** -np.arange(1, 7)
+md = np.array([valve_mdot(p_) for p_ in phs])
+check("V3 the solution tends to the closed state linearly in phi: mdot/phi -> A_p sqrt(2 rho dP) (the closed row is the limit, no threshold)",
+      abs(md[-1] / phs[-1] / np.sqrt(2 * (Pa - Pb)) - 1) < 1e-5 and np.all(np.diff(md) < 0), "mdot/phi = " + ", ".join("%.5f" % q for q in md / phs))
+cond = {f: np.array([np.linalg.cond(valve_jac(p_, m_, f)) for p_, m_ in zip(phs, md)]) for f in ("product", "K")}
+cond0 = np.array([np.linalg.cond(valve_jac(p_, 0.0, "product")) for p_ in phs])      # at the no-flow state of an almost closed valve
+Jn = [valve_jac(p_, m_, "product") for p_, m_ in zip(phs, md)]
+condn = np.array([np.linalg.cond(J / np.linalg.norm(J, axis=1)[:, None]) for J in Jn])
+slope = lambda c: np.polyfit(np.log(phs), np.log(c), 1)[0]
+check("V3 conditioning for phi -> 0: product form ~ phi^-1 at the flowing solution and ~ phi^-2 at mdot = 0; K form ~ phi^-1; row-normalised Jacobian bounded",
+      abs(slope(cond["product"]) + 1) < 0.05 and abs(slope(cond0) + 2) < 0.05 and abs(slope(cond["K"]) + 1) < 0.05 and condn.max() < 10 and abs(condn[-1] - condn[-2]) < 1e-3,
+      "slopes d ln cond / d ln phi: product %.2f (solution), %.2f (mdot=0); K form %.2f; row-normalised cond <= %.2f" % (slope(cond["product"]), slope(cond0), slope(cond["K"]), condn.max()))
 finish()

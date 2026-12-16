@@ -8,6 +8,8 @@
  J6  Borda-Carnot: K = (1-r)^2 >= 0
  J7  rest plenum coupled by a plain Riemann problem: pressure drop rho*c*u instead of rho*u^2/2
  J8  equal stagnation enthalpy in all pipes does not admit the hot/cold rest state
+ J11 negative loss coefficient on one port: admissibility is a condition on the node, not on each K_i
+ (J9, J10: t6_areajump.py)
 """
 import numpy as np
 import sympy as sp
@@ -59,7 +61,7 @@ for trial in range(400):
             min_prod_K = min(min_prod_K, prod / scale)
 check("J3 junction solver converges on random subsonic states", nconv > 0.7 * ntot, "%d of %d converged (undamped Newton with a difference Jacobian; failures: iterates crossing a flow reversal)" % (nconv, ntot))
 check("J3 mass and energy balance to round-off", worst_m < 1e-11 and worst_e < 1e-11, "mass %.1e energy %.1e" % (worst_m, worst_e))
-check("J3 entropy production >= 0 (K=0: mixing only)", min_prod > -1e-11, "min %.2e" % min_prod)
+check("J3 entropy production >= 0 (K=0: mixing only; converged states only)", min_prod > -1e-11, "min %.2e" % min_prod)
 check("J3 entropy production >= 0 with loss coefficients K_i in [0,2]", min_prod_K > -1e-12, "min %.2e" % min_prod_K)
 
 # single inflow, K=0: production must vanish (isentropic split); two inflows of different entropy: > 0
@@ -207,4 +209,21 @@ for eps in (1e-6, 1e-9):
     fl = [eu.flux1(eu.cons(star_state(eu, np.array([sgn * eps]), np.array([1.0]), w[1:2], 4.0)[0])) for sgn in (-1, 1)]
     jmp = max(jmp, np.max(np.abs(fl[1] - fl[0])) / eps)
 check("J8 fluxes f(q*) are Lipschitz across u*=0 although the star density jumps (hot pipe, cold node)", jmp < 20, "max |df|/|du*| = %.2f" % jmp)
+# ---------------------------------------------------------------- J11
+# A negative loss coefficient on ONE port (combining tee, ejector effect) is admissible iff the node's total
+# production is non-negative.  Equal thermodynamic states in all pipes (no mixing production), low Mach number:
+# T * production = sum_i K_i A_i rho |u_i*|^3 / 2  to leading order.
+A3 = np.array([1.0, 0.5, 1.0])
+w3 = np.array([[1.0, -0.06, 1.0], [1.0, -0.02, 1.0], [1.0, 0.07, 1.0]])        # ports 0, 1 flow into the node, port 2 out
+rows = []
+ok = True
+for Kn in (np.array([0.3, -0.4, 0.2]), np.array([0.0, -0.4, 0.0005])):
+    ws, pJ, HJ, r = solve_junction(eu, w3, A3, Kn)
+    md = A3 * ws[:, 0] * ws[:, 1]
+    prod = np.sum(md * eu.entropy(ws[:, 0], ws[:, 2]))
+    D = 0.5 * np.sum(Kn * A3 * ws[:, 0] * np.abs(ws[:, 1]) ** 3)
+    ok &= r < 1e-11 and md[0] < 0 and md[1] < 0 and md[2] > 0 and np.sign(prod) == np.sign(D) and abs(prod * eu.T(ws[0, 0], ws[0, 2]) / D - 1) < 0.02
+    rows.append("K=%s: production %.3e, sum K A rho|u|^3/2T = %.3e" % (Kn, prod, D / eu.T(ws[0, 0], ws[0, 2])))
+check("J11 a negative K on one port: node production has the sign of sum_i K_i A_i rho|u_i*|^3 (positive in the first case, negative in the second)",
+      ok and prod < 0, "; ".join(rows))
 finish()

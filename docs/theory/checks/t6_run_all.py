@@ -1,7 +1,7 @@
 """Run all T6 verification scripts; exit nonzero if any fails."""
 import subprocess, sys, os, time
 here = os.path.dirname(os.path.abspath(__file__))
-scripts = ["t6_junction.py", "t6_acoustic.py", "t6_network.py", "t6_wellbalanced.py", "t6_sound_speeds.py", "t6_critical_flow.py", "t6_components.py"]
+scripts = ["t6_junction.py", "t6_areajump.py", "t6_acoustic.py", "t6_network.py", "t6_wellbalanced.py", "t6_sound_speeds.py", "t6_critical_flow.py", "t6_components.py"]
 bad = []
 tot = 0
 for s in scripts:
