@@ -81,14 +81,13 @@ Long natural-circulation transients should monitor it.
 - **Not in this class: junctions and nodes with their own unknowns.** A `net::NodeCondition` supplies a
   ghost τ-series from the traces of *all* its connections and its node unknowns, and it adds node rows;
   T6 / #68 make every junction a node with its volume. These attach in a follow-up through L1-E
-  (`precond::NetworkSolver`, `BlockLine` / `LowRank` attach blocks); see the follow-up issue linked from
-  #67. The slab side of that interface is: the end trace (`xi_trace` at $\xi=\mp1$, layout
+  (`precond::NetworkSolver`, `BlockLine` / `LowRank` attach blocks); issue #117. The slab side of that interface is: the end trace (`xi_trace` at $\xi=\mp1$, layout
   `[variable][time degree]`), the end face residual from a given ghost τ-series, and the end element's
   Jacobian with respect to its own trace and to the ghost.
 - `SystemSlab<Law, N, Mx, Mt>` (`include/stdg/dg/system_slab.hpp`) is a `SlabComponent`. It provides
   `residual`, exact `tangent` ($Jv$), `element_jacobian`, `element_coupling` (±1; zero at an open end;
   for $K=2$ periodic both sides name the same neighbour and its true block is their sum),
-  `line_jacobian`, `block_jacobian` and `scaling`, and works with `march()`. Diagnostics: `totals`,
+  `line_jacobian`, `block_jacobian` and the D17 hooks, and works with `march()`. Diagnostics: `totals`,
   `residual_totals`, `face_flux_integrals`, `end_flux_integrals`, `value_at` and `l2_error`.
 
 **Tangent.** The residual is linearized once per state: $\partial f/\partial q$,
@@ -105,17 +104,20 @@ node and per face τ-node. `tau_mean_linearization(U)` returns their τ-means (C
 element the $m(N+1)\times m(N+1)$ ξ-operator of $V'$, per face the τ-mean fluctuation Jacobians,
 and $\nu_i$.
 
-**KINSOL scaling (PLAN.md D17, ADR 0017).** `scaling()` sets, per element $e$ and component $c$:
-- $U_{ec}=\max$ of `law.magnitude` over the CGL nodes of the slab-start state, and $u_{scale}=1/U_{ec}$;
-- $B_{ec}=\max|\mathcal R(P)|$ over the rows of $(e,c)$, with $P$ the canonical predictor (`initial_guess`,
-  using this slab's boundary data);
-- $T_{ec}=\max_{\text{rows}}(|J|U)$, using the exact element and coupling blocks at the initial guess;
-- $S_{ec}=\max(B_{ec},100\,\gamma_n T_{ec}/u^{1/3})$ and $f_{scale}=1/S_{ec}$.
+**KINSOL scaling (PLAN.md D17, ADR 0017).** The slab implements the `SlabComponent` hooks of the
+shared D17 helper (`include/stdg/solver/scaling.hpp`, PR #99). `SlabSystem` then sets
+$u_{scale}=1/U$ and $f_{scale}=1/\max(B,100\,\gamma_nT/u^{1/3})$:
+- `magnitude`: $U$ per element and component, the maximum of `law.magnitude` over the CGL nodes of the
+  slab-start state (Euler: `stdg::euler::magnitude`, $A\rho(1,c,c^2)$);
+- `residual_fields`: one field per element and component, so $B$ is the largest predictor residual of
+  $(e,c)$. The predictor is `initial_guess()`, the slab-start state held constant in time, with this
+  slab's boundary data;
+- `operation_count`: the law's pointwise count (`euler::pointwise_operation_count` $=64$) plus the
+  accumulation chain $3M_x+2M_t+2N+6$, as in `euler::element_kernel::operation_count`.
 
-Here $\gamma_n=nu/(1-nu)$, $u=\varepsilon/2$, $n=64$ (`residual_operation_count`), and
-$u^{1/3}=\sqrt[3]{\varepsilon}$ is KINSOL's default `fnormtol`. Zero or non-finite scales fall back to 1.
-KINSOL runs entirely on its defaults: tolerances, forcing and `max_iterations` (D16). The wrapper's
-Krylov dimension (30) and restarts (5) are resource limits, not tolerances.
+$T=|J|U$ is taken from the line Jacobian (element and coupling blocks). KINSOL runs entirely on its
+defaults: tolerances, forcing and `max_iterations` (D16). The wrapper's Krylov dimension (30) and
+restarts (5) are resource limits, not tolerances.
 
 ## 3. Verification (`tests/dg/test_dg_system_*.cpp`, label `dg`)
 
@@ -168,12 +170,10 @@ Notes:
 ## 4. Limitations and open points
 
 - Junctions, volumes and two-port nodes (#68) attach through `net::NodeCondition` and L1-E in a
-  follow-up. In tests with flow, $A$ is continuous across faces; area jumps appear only in rest tests
+  follow-up (#117). In tests with flow, $A$ is continuous across faces; area jumps appear only in rest tests
   (T6).
 - Smooth $A$ together with gravity: $Ap$ has degree $2N$, so the hydrostatic state is not in $V_N$ in
   conservative unknowns and is preserved only to truncation error. The rest tests use piecewise-constant
   $A$ with gravity, or smooth $A$ without gravity.
 - The reservoir and massflow conditions take densities instead of temperatures, until the EOS gives $T$.
-- `residual_operation_count` $=64$ is a declared constant, as in the D17 assessment. A count derived per
-  kernel can replace it.
 - Roe at low Mach: see ADR 0017 / #76. The low-Mach cutoff is not part of this PR.

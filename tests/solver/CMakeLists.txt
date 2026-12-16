@@ -1,4 +1,5 @@
 stdg_add_test(test_dense_lu SOURCES test_dense_lu.cpp LIBS stdg::solver_dense LABELS solver)
+stdg_add_test(test_solver_scaling SOURCES test_solver_scaling.cpp LABELS solver)
 
 if(TARGET stdg::solver)
   stdg_add_test(test_kinsol_basic SOURCES test_kinsol_basic.cpp LIBS stdg::solver LABELS solver)
@@ -11,4 +12,5 @@ if(TARGET stdg::solver)
                 LABELS solver)
   stdg_add_test(test_kinsol_globalization SOURCES test_kinsol_globalization.cpp LIBS stdg::solver
                 LABELS solver)
+  stdg_add_test(test_kinsol_d17 SOURCES test_kinsol_d17.cpp LIBS stdg::solver LABELS solver)
 endif()

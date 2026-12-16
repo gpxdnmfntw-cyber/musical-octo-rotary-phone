@@ -70,18 +70,15 @@ struct EulerLaw {
   [[nodiscard]] real max_speed(const svec<3>& q, const svec<2>& a) const {
     return euler::max_speed(eos, q, a[0]);
   }
-  /// L1-A status: false for euler::eos_status::invalid (in_table and extended are usable).
+  /// L1-A status: false for euler::eos_status::invalid (in_table and extended are usable;
+  /// the exact conditions are L1-A's, PLAN.md D19).
   [[nodiscard]] bool admissible(const svec<3>& q, const svec<2>& a) const {
     return euler::admissible(eos, q, a[0]);
   }
-  /// D17 magnitude of (A rho, A rho u, A rho E): A rho (1, c, c^2), the acoustic eigenvector
-  /// scale (nonzero at rest). Zero for an inadmissible state (the caller falls back).
-  [[nodiscard]] svec<3> magnitude(const svec<3>& q, const svec<2>& a) const {
-    const auto w = euler::to_primitive(eos, q, a[0]);
-    if (!w.valid()) return {0, 0, 0};
-    const real c = std::sqrt(w.c2);
-    return {q[0], q[0] * c, q[0] * w.c2};
-  }
+  /// D17 magnitude A rho (1, c, c^2) (stdg::euler::magnitude).
+  [[nodiscard]] svec<3> magnitude(const svec<3>& q, const svec<2>& a) const { return euler::magnitude(eos, q, a[0]); }
+  /// D17 operation count of the pointwise kernels (stdg::euler).
+  static constexpr long pointwise_operation_count = euler::pointwise_operation_count;
 };
 
 static_assert(SystemLaw<EulerLaw<euler::ideal_gas>>);

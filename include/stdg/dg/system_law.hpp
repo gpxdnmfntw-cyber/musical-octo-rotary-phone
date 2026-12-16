@@ -24,6 +24,8 @@
 //                                      residual failure, CallbackStatus::inadmissible)
 //   magnitude(q, a)                    magnitude U of each unknown at q (PLAN.md D17: the
 //                                      solver's u_scale = 1/U; Euler: A rho (1, c, c^2))
+//   L::pointwise_operation_count       optional static: declared operation count of the
+//                                      pointwise kernels for the D17 rounding bound (default 64)
 //
 // and their exact Jacobians (J[i][j] = d out_i / d in_j) for the tangent, the element
 // blocks and the neighbour coupling blocks (T1 Prop 5.2, C10). Non-smooth branches are

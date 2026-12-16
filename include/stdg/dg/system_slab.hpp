@@ -41,8 +41,9 @@
 // Prop 5.2) are linear maps of that linearization (T1 C10: branches frozen). The
 // linearization and its tau-means are public (linearization(), tau_mean_linearization()).
 //
-// KINSOL scaling (PLAN.md D17, ADR 0017): scaling() fills u_scale = 1/U and f_scale = 1/S,
-// S = max(B, 100 gamma_n T / uround^(1/3)) per element and component; see scaling().
+// KINSOL scaling (PLAN.md D17, ADR 0017): the slab provides magnitude(), residual_fields()
+// and operation_count(); SlabSystem applies the shared D17 rule (stdg/solver/scaling.hpp)
+// per element and component. initial_guess() is the canonical predictor.
 
 #include <algorithm>
 #include <array>
@@ -112,9 +113,6 @@ public:
   static constexpr std::size_t nb = m * nc;   ///< unknowns per element = block size
   static constexpr std::size_t gx = Mx + 1, gt = Mt + 1, ng = gx * gt;
   static constexpr std::size_t nf = m * n1;   ///< tau-series of one face (all components)
-  /// Operation count n of one residual entry declared for the D17 round-off bound gamma_n
-  /// (ADR 0017; the value used in its assessment).
-  static constexpr std::size_t residual_operation_count = 64;
 
   using state = svec<m>;
   using aux = svec<na>;
@@ -324,76 +322,41 @@ public:
     return true;
   }
 
-  /// KINSOL scaling, PLAN.md D17 (ADR 0017), per element e and component c:
-  ///   U_ec = max over the CGL nodes of element e of law.magnitude(u^n) (slab-start state;
-  ///          Euler: A rho (1, c, c^2));  u_scale = 1/U_ec on all coefficients of (e, c);
-  ///   B_ec = max |R(P)| over the rows of (e, c), P the canonical predictor (u^n held
-  ///          constant in time, initial_guess(), with this slab's boundary data);
-  ///   T_ec = max over the rows of (e, c) of (|J| U)_row, J the exact slab Jacobian at u0
-  ///          (element and coupling blocks);
-  ///   S_ec = max(B_ec, 100 gamma_n T_ec / uround^(1/3)),  f_scale = 1/S_ec,
-  /// with gamma_n = n u/(1 - n u), u = eps/2, n = residual_operation_count, and
-  /// uround^(1/3) = cbrt(DBL_EPSILON) KINSOL's default fnormtol. Zero or non-finite scales
-  /// (zero state, exact zero rows) fall back to 1.
-  void scaling(const SlabState& u0, index_t self, std::span<real> u_scale,
-               std::span<real> f_scale) const override {
-    const auto U0 = u0.of(self);
-    const auto K = static_cast<std::size_t>(elements());
-    // U: magnitudes of the slab-start state.
-    std::vector<real> mag(K * m, 0.0);
+  /// PLAN.md D17 (ADR 0017): SlabSystem computes u_scale = 1/U, f_scale = 1/max(B, 100 gamma_n
+  /// T / u^(1/3)) with the shared helper (stdg/solver/scaling.hpp) from these three hooks.
+  /// U: per element e and component c, the maximum over the CGL nodes of the slab-start state
+  /// u^n of law.magnitude (Euler: A rho (1, c, c^2)), on every coefficient of (e, c).
+  bool magnitude(const SlabState& /*u0*/, index_t /*self*/, std::span<real> U) const override {
+    expects(U.size() == static_cast<std::size_t>(size()), "SystemSlab::magnitude: size");
     const auto& x = cheb::cgl_nodes<N>();
-    for (index_t e = 0; e < elements(); ++e)
+    for (index_t e = 0; e < elements(); ++e) {
+      state mx{};
       for (std::size_t k = 0; k < n1; ++k) {
-        const state q = value(e, x[k]);
-        const state g = law_.magnitude(q, fields_at(e, x[k]));
-        for (std::size_t c = 0; c < m; ++c)
-          mag[static_cast<std::size_t>(e) * m + c] = std::max(mag[static_cast<std::size_t>(e) * m + c], std::abs(g[c]));
+        const state g = law_.magnitude(value(e, x[k]), fields_at(e, x[k]));
+        for (std::size_t c = 0; c < m; ++c) mx[c] = std::max(mx[c], std::abs(g[c]));
       }
-    for (auto& v : mag)
-      if (!(v > 0) || !std::isfinite(v)) v = 1;
-    // B: predictor residual.
-    std::vector<real> P(static_cast<std::size_t>(size())), R(P.size());
-    initial_guess(P);
-    residual(P, R);
-    // T = |J| U.
-    std::vector<real> blk(nb * nb);
-    const real u = std::numeric_limits<real>::epsilon() / 2;
-    const real n = static_cast<real>(residual_operation_count);
-    const real gamma = n * u / (1 - n * u);
-    const real fnormtol = std::cbrt(std::numeric_limits<real>::epsilon());
-    for (std::size_t e = 0; e < K; ++e) {
-      std::vector<real> T(nb, 0.0);
-      auto add = [&](std::size_t col_elem) {
-        for (std::size_t r = 0; r < nb; ++r)
-          for (std::size_t col = 0; col < nb; ++col)
-            T[r] += std::abs(blk[r * nb + col]) * mag[col_elem * m + col / nc];
-      };
-      element_jacobian(U0, static_cast<index_t>(e), blk);
-      add(e);
-      if (periodic() || e > 0) {
-        element_coupling(U0, static_cast<index_t>(e), -1, blk);
-        add((e + K - 1) % K);
-      }
-      if (periodic() || e + 1 < K) {
-        element_coupling(U0, static_cast<index_t>(e), +1, blk);
-        add((e + 1) % K);
-      }
-      for (std::size_t c = 0; c < m; ++c) {
-        real B = 0, Tm = 0;
-        for (std::size_t r = c * nc; r < (c + 1) * nc; ++r) {
-          B = std::max(B, std::abs(R[e * nb + r]));
-          Tm = std::max(Tm, T[r]);
-        }
-        real S = std::max(B, 100 * gamma * Tm / fnormtol);
-        if (!(S > 0) || !std::isfinite(S)) S = 1;
-        const real us = 1 / mag[e * m + c];
-        for (std::size_t r = c * nc; r < (c + 1) * nc; ++r) {
-          u_scale[e * nb + r] = us;
-          f_scale[e * nb + r] = 1 / S;
-        }
-      }
+      for (std::size_t c = 0; c < m; ++c)
+        std::fill_n(U.begin() + static_cast<std::ptrdiff_t>(off(e) + c * nc), nc, mx[c]);
     }
+    return true;
   }
+  /// Residual fields for B: one per element and component (field = e m + c).
+  void residual_fields(std::span<index_t> field) const override {
+    for (index_t e = 0; e < elements(); ++e)
+      for (std::size_t c = 0; c < m; ++c)
+        std::fill_n(field.begin() + static_cast<std::ptrdiff_t>(off(e) + c * nc), nc,
+                    e * static_cast<index_t>(m) + static_cast<index_t>(c));
+  }
+  /// Declared operation count of one residual entry: the law's pointwise count (64 if it
+  /// declares none) plus the accumulation chain of the slab's polynomial operations, as in
+  /// stdg::euler::element_kernel::operation_count (DCT-I in xi and tau, the xi-derivative,
+  /// Pi_N both ways, lifted face and time terms).
+  [[nodiscard]] long operation_count() const override { return slab_operation_count; }
+  static constexpr long slab_operation_count = [] {
+    long n = 64;
+    if constexpr (requires { Law::pointwise_operation_count; }) n = Law::pointwise_operation_count;
+    return n + static_cast<long>(3 * Mx + 2 * Mt + 2 * N + 6);
+  }();
 
   // ---------------------------------------------------------------- kernels
   /// r <- R(U).

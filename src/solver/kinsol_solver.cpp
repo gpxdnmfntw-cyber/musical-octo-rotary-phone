@@ -57,6 +57,12 @@ struct KinsolSolver::Impl {
   real max_pivot_ratio = 0;      // worst block pivot ratio of this solve
   real min_rcond = -1;           // smallest block rcond estimate of this solve
   bool ptc_active = false;       // residual/J*v/preconditioner include the PTC shift
+  std::vector<real> ptc_mass;    // pseudo-transient mass diagonal of the current solve
+  // Full-Newton-step detection for KIN_STEP_LT_STPTOL (see classify):
+  long backtracks_seen = 0;      // KINSOL's backtrack counter at the latest residual call
+  long call_rejected = 0;        // rejected residual evaluations in the current KINSol call
+  real max_step_effective = -1;  // KINSOL's effective max Newton step of this call (< 0: unknown)
+  bool last_step_full = false;   // the last KINSol call ended after a full Newton step
 
   Impl() = default;
   Impl(const Impl&) = delete;
@@ -103,6 +109,9 @@ int guarded(void* user_data, F&& f) noexcept {
 int sys_fn(N_Vector u, N_Vector f, void* user_data) {
   return guarded(user_data, [&](Impl& s) {
     ++s.evaluations;
+    // kin_nbktrk is updated only at the end of a line search, so the value seen by the last
+    // residual call of a KINSol call excludes the backtracks of its final line search.
+    if (s.newton()) KINGetNumBacktrackOps(s.kmem, &s.backtracks_seen);
     const bool first = s.call_evaluations++ == 0;
     const bool fp = !s.newton();
     s.last_nonfinite = false;
@@ -132,6 +141,7 @@ int sys_fn(N_Vector u, N_Vector f, void* user_data) {
     } else if (st == CallbackStatus::unrecoverable) {
       s.user_unrecoverable = true;
     }
+    if (st == CallbackStatus::recoverable) ++s.call_rejected;
     if (st == CallbackStatus::recoverable && (first || fp)) st = CallbackStatus::unrecoverable;
     if (st != CallbackStatus::ok && first) s.first_eval_failed = true;
     return st;
@@ -260,6 +270,7 @@ void validate_ptc(const PtcOptions& o) {
           "PtcOptions: inner_iterations and polish_iterations > 0");
   expects(o.polish_reduction > 0 && o.polish_reduction < 1,
           "PtcOptions: polish_reduction in (0,1)");
+  for (const real x : o.mass) expects(x > 0 && std::isfinite(x), "PtcOptions: mass entries > 0, finite");
 }
 
 void validate_scale(std::span<const real> v, std::size_t n, const char* what) {
@@ -293,6 +304,7 @@ void validate(const NonlinearProblem& p, const KinsolOptions& o) {
   }
   expects(o.max_iterations > 0, "KinsolOptions: max_iterations > 0");
   validate_ptc(o.ptc);
+  expects(o.ptc.mass.empty() || o.ptc.mass.size() == n, "PtcOptions: mass size");
   validate_scale(o.u_scale, n, "KinsolOptions: u_scale size");
   validate_scale(o.f_scale, n, "KinsolOptions: f_scale size");
   if (o.strategy == Strategy::fixed_point) {
@@ -417,6 +429,8 @@ void apply_max_newton_step(Impl& s, std::span<const real> u) {
     if (!std::isfinite(mx)) mx = 0;  // non-finite u0: leave KINSOL's own default
   }
   check(KINSetMaxNewtonStep(s.kmem, mx), "KINSetMaxNewtonStep", *s.ctx);
+  // KINSolInit floors the maximum step at 1 (kinsol.c); 0 selects a default we do not track.
+  s.max_step_effective = mx > 0 ? std::max(mx, real{1}) : -1;
 }
 
 /// One KINSol call on u; adds the KINSOL counters to `acc`. Rethrows a pending
@@ -427,6 +441,9 @@ void apply_max_newton_step(Impl& s, std::span<const real> u) {
 /// the dangling pointer is never used. Re-check this when bumping SUNDIALS.
 int run_kinsol(Impl& s, std::span<real> u, int strategy, long max_iterations, SolveStats& acc) {
   s.call_evaluations = 0;
+  s.call_rejected = 0;
+  s.backtracks_seen = 0;
+  s.last_step_full = false;
   check(KINSetNumMaxIters(s.kmem, max_iterations), "KINSetNumMaxIters", *s.ctx);
   if (s.newton()) apply_max_newton_step(s, u);
   Vector uv = Vector::wrap(*s.ctx, u);
@@ -435,6 +452,20 @@ int run_kinsol(Impl& s, std::span<real> u, int strategy, long max_iterations, So
     s.ptc_active = false;
     std::exception_ptr e = std::exchange(s.pending, nullptr);
     std::rethrow_exception(e);
+  }
+  if (flag == KIN_INITIAL_GUESS_OK) ++acc.initial_guess_returns;
+  if (flag == KIN_STEP_LT_STPTOL && s.newton()) {
+    // Full Newton step: no backtrack in the final line search (none at all for KIN_NONE), no
+    // rejected residual evaluation (step halving), no constraint shortening, and the step was
+    // not capped at the maximum Newton step. KINStop returns KIN_STEP_LT_STPTOL only with a
+    // current Jacobian/preconditioner (it forces a setup and retries otherwise).
+    long bk = 0;
+    KINGetNumBacktrackOps(s.kmem, &bk);
+    real stepl = 0;
+    KINGetStepLength(s.kmem, &stepl);
+    s.last_step_full = bk == s.backtracks_seen && s.call_rejected == 0 &&
+                       s.opt.constraints.empty() && s.max_step_effective > 0 &&
+                       stepl < s.max_step_effective;
   }
   long v = 0;
   auto add = [&](int (*get)(void*, long*), long& dst) {
@@ -486,6 +517,7 @@ void classify(const Impl& s, SolveResult& r) {
   } else if (r.flag == KIN_STEP_LT_STPTOL) {
     r.status = !finite                 ? SolveStatus::nonfinite_residual
                : st.fnorm <= r.fnorm_tol ? SolveStatus::converged
+               : s.last_step_full        ? SolveStatus::converged_step
                                          : SolveStatus::stalled;
   } else if (s.last_nonfinite || !finite) {
     r.status = SolveStatus::nonfinite_residual;
@@ -516,6 +548,10 @@ void classify(const Impl& s, SolveResult& r) {
     char buf[96];
     std::snprintf(buf, sizeof buf, "%.3e > fnorm_tol = %.3e", st.fnorm, r.fnorm_tol);
     detail = std::string("scaled step below scaled_step_tol with ||f_scale F||_2 = ") + buf;
+  } else if (r.status == SolveStatus::converged_step) {
+    char buf[96];
+    std::snprintf(buf, sizeof buf, "%.3e > fnorm_tol = %.3e", st.fnorm, r.fnorm_tol);
+    detail = std::string("full Newton step below scaled_step_tol with ||f_scale F||_2 = ") + buf;
   }
   r.message = std::string(to_string(r.status)) + " [" + flag_name(r.flag) + "]";
   if (!detail.empty()) r.message += ": " + detail;
@@ -570,9 +606,8 @@ void run_ptc(Impl& s, std::span<real> u, SolveResult& r, SolveStats& acc) {
   const auto n = u.size();
   const real tol = r.fnorm_tol;
   const auto us = s.u_scale.span();
-  const auto fsc = s.f_scale.span();
-  std::vector<real> f(n), usave(n), upol(n), mass(n);
-  for (std::size_t i = 0; i < n; ++i) mass[i] = us[i] / fsc[i];
+  std::vector<real> f(n), usave(n), upol(n);
+  const std::vector<real>& mass = s.ptc_mass;
   s.first_eval_failed = false;
   s.last_prec_nonfinite = false;
   r.used_ptc = true;
@@ -593,6 +628,7 @@ void run_ptc(Impl& s, std::span<real> u, SolveResult& r, SolveStats& acc) {
   }
   acc.fnorm = f2;
   if (finf <= tol) {
+    ++acc.initial_guess_returns;
     r.status = SolveStatus::converged;
     r.flag = KIN_INITIAL_GUESS_OK;
     r.message = "converged [KIN_INITIAL_GUESS_OK]: residual already below tolerance";
@@ -710,6 +746,18 @@ SolveResult KinsolSolver::solve(std::span<real> u) {
     validate_scale(s.u_scale.span(), u.size(), "scaling hook: u_scale size");
     validate_scale(s.f_scale.span(), u.size(), "scaling hook: f_scale size");
   }
+  if (s.newton() && s.opt.ptc.mode != PtcMode::off) {
+    s.ptc_mass.resize(u.size());
+    if (!s.opt.ptc.mass.empty()) {
+      std::copy(s.opt.ptc.mass.begin(), s.opt.ptc.mass.end(), s.ptc_mass.begin());
+    } else {
+      const auto us = s.u_scale.span();
+      const auto fs = s.f_scale.span();
+      for (std::size_t i = 0; i < u.size(); ++i) s.ptc_mass[i] = us[i] / fs[i];
+    }
+    if (s.prob.ptc_mass) s.prob.ptc_mass(u, s.ptc_mass);
+    validate_scale(s.ptc_mass, u.size(), "ptc mass: size");
+  }
   // Settings adaptable between solves (zero selects the KINSOL default).
   check(KINSetFuncNormTol(s.kmem, s.opt.fnorm_tol > 0 ? s.opt.fnorm_tol : 0.0), "KINSetFuncNormTol",
         *s.ctx);
@@ -774,6 +822,8 @@ void KinsolSolver::set_f_scale(std::span<const real> scale) {
 }
 void KinsolSolver::set_ptc(const PtcOptions& ptc) {
   validate_ptc(ptc);
+  expects(ptc.mass.empty() || ptc.mass.size() == static_cast<std::size_t>(impl_->prob.size),
+          "KinsolSolver::set_ptc: mass size");
   expects(ptc.mode == PtcMode::off || impl_->newton(),
           "KinsolSolver::set_ptc: pseudo-transient needs a Newton strategy");
   impl_->opt.ptc = ptc;
@@ -783,6 +833,7 @@ void KinsolSolver::set_block_lu(const BlockLuOptions& opt) { impl_->opt.block_lu
 const char* to_string(SolveStatus s) noexcept {
   switch (s) {
     case SolveStatus::converged: return "converged";
+    case SolveStatus::converged_step: return "converged_step";
     case SolveStatus::stalled: return "stalled";
     case SolveStatus::nonfinite_residual: return "nonfinite_residual";
     case SolveStatus::preconditioner_failed: return "preconditioner_failed";

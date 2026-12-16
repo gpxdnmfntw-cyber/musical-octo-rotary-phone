@@ -108,6 +108,16 @@ For a general EOS ($q_3=A\rho e(\rho,p)$ not polynomial) the hydrostatic state i
 - `face_fluctuations` evaluates $D^\mp$ pointwise at the $M_t+1$ CGL $\tau$-nodes, then applies DCT-I and $\Pi_N$, and returns the status.
 - `xi_trace`, `face_geometry`, `lift_right_face` ($+\ell^+\otimes D^-$) and `lift_left_face` ($+\ell^-\otimes D^+$) are helpers for the slab driver.
 
+## Solver scaling magnitudes (D17)
+
+`magnitude(eos, q, A)` returns U = Aρ(1, c, c²) for (Aρ, Aρu, AρE): the magnitudes of the
+acoustic eigenvector, nonzero at rest. `element_magnitude<N>(eos, U, geo, out)` takes the maximum
+over the (N+1)² CGL nodes per field and writes it to every coefficient of that field (scales per
+element and field). `pointwise_operation_count` (64, the measured margin is about 100, issue #76)
+and `element_kernel<N, Mx, Mt>::operation_count` are the declared operation counts n of the
+rounding bound γ_n. They feed `stdg/solver/scaling.hpp` (PLAN.md D17, ADR 0017); test
+`test_euler_magnitude`.
+
 ## Jacobians
 
 Each kernel is written once, templated on the scalar type. `dual<n>` (forward mode) propagates exact derivatives through the rational algebra. The EOS contributes its analytic partials through `chain2`, and IF97 surrogates will supply exact coefficient derivatives the same way. Branches ($|\cdot|$, min, max, Harten) are differentiated on the active branch, as T1 C10 requires.
