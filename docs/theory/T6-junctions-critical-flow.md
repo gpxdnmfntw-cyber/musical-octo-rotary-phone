@@ -1,7 +1,7 @@
 # T6. Junctions and critical flow for the n-phase Baer–Nunziato network model
 
 Status: draft for adversarial review. Spec: issue #11; plan: `PLAN.md` D1, D5–D7, D15, D16, §3b; notation and contract: T1 (#6, PR #15), model: T2 (#7, PR #22), integration policy: #29. Needed by L6 (networks, breaks) and L7 (pumps, valves).
-Checks: `docs/theory/checks/t6_*.py` (79 checks; every script prints PASS/FAIL and exits non-zero on failure; `t6_run_all.py` runs them, about 3 minutes).
+Checks: `docs/theory/checks/t6_*.py` (94 checks; every script prints PASS/FAIL and exits non-zero on failure; `t6_run_all.py` runs them, about 3 minutes).
 Labels: **Definition**, **Proposition (proved here)**, **Proposition (derived)** (a formal derivation whose hypotheses are stated but not all verified in generality), **Proposition (cited)**, **Numerical** (measured by a named script, no proof), **Conjecture**, **Remark**. The numerical evidence is for single-phase Euler (junctions) and for a two-phase toy thermodynamics (critical flow); the n-phase junction of §5 is derived, not yet run. References carry the status of their verification (§References).
 
 ## 0. Summary of results
