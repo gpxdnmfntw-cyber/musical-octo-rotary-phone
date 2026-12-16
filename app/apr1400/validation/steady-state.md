@@ -1,6 +1,6 @@
 # APR1400 full-power steady state: target values and acceptance metric
 
-This file defines the steady state that the APR1400 application (`app/apr1400/`) must reproduce, and how "matches the DCD to better than 1 %" is measured. It is the reference for decision D21 (PLAN.md §1, ADR 0021) and for the gates M1 and M2 of the roadmap in [docs/roadmap-dcd-steady.md](../../../docs/roadmap-dcd-steady.md).
+This file defines the steady state that the APR1400 application (`app/apr1400/`) must reproduce, and how "matches the DCD to better than 1 %" is measured. It is the reference for decisions D21 and D23 (PLAN.md §1, ADRs 0021 and 0023) and for the gates M1 and M2 of the roadmap in [docs/roadmap-dcd-steady.md](../../../docs/roadmap-dcd-steady.md).
 
 ## 1. Sources
 
@@ -92,8 +92,14 @@ The DCD gives no pressure loss for the steam generator primary side or the loop 
 | D4 | Motor horsepower, hot; rated brake horsepower | 10,000 hp (7,457 kW) | 7.457 MW |
 | D5 | Rotating inertia, pump and motor, minimum | 159,400 lb-ft² (6,717 kg-m²) | 6 717 kg m² |
 | D6 | Suction temperature | 555 °F | 563.71 K |
+| D7 | Pump heat input to the RCS, four pumps (Ch4 Table 4.4-9, p. 4.4-41) | 24.6 MWt | 24.6 MW |
 
 The rated flow D2 is 9.1 % above the flow per pump at the reference state (B3, 111,442 gpm). Note 2 of the table says so: the rated flow exceeds the design minimum flow to give assurance that the minimum flow is reached. The head at the reference flow is not tabulated. No homologous curve data were found in the Chapter 5 text searched; Ch15 §15.0 mentions four-quadrant curves without giving data in the text searched.
+
+Two further facts decide how the pump is treated (D23, ADR 0023).
+
+- The rated head is 116.3 psi (802 kPa) at the cold leg density. The reference state has 91.7 % of the rated flow and a pump pressure rise of 110 psi, between 100 and 120 psi with the rounding. A head curve through the rated point gives 110 psi at that flow only if the head rises with flow, and stays below 120 psi only if its slope is flatter than −0.38 in rated units. The pressures of §2.2 are therefore not derived from the pump characteristic at 1,190 rpm.
+- Ch4 Table 4.4-9 (p. 4.4-41) gives the pump heat input D7. It equals four times the rated hydraulic power ρgHQ with the DCD inlet density of 744.9 kg/m³. No shaft power at the operating point and no efficiency are given.
 
 ### 2.5 Pressurizer (Ch5 Table 5.4.10-1, p. 5.4-109; Ch5 Table 5.1.1-1)
 
@@ -214,43 +220,47 @@ M1 is the primary-side gate with the steam generator secondary as a boundary con
 | Core thermal power | A1 | I | I | |
 | Pressurizer pressure | A3, B1 (pressure), E1 | I | I | |
 | Pump speed | D3 | I | I | |
-| Axial power shape, energy deposition fraction | A20 | I | I | |
+| Axial power shape (§5, assumption U9), energy deposition fraction | A20 | I | I | |
 | Feedwater temperature | F6 | — | I | |
 | SG steam dome pressure | F4 | I (sink temperature = saturation at F4) | I | |
 | Pressurizer water volume | E4 | — | I | |
 | Blowdown and moisture fractions, downcomer/economizer split | F10, F13 | — | I | |
-| RCS mass flow | A9 | C | C | Primary-side form loss of the steam generators (same value in both) |
-| Core bypass fraction | A11 (3.0 %) | C | C | Form loss of the bypass path |
-| Vessel segment pressure losses | C1–C4 | C | C | One form loss per segment |
+| RCS mass flow | A9 | C | C | Primary-side form loss of the steam generators (same value in both), half at the tube inlet and half at the tube outlet |
+| Core bypass fraction | A11 (3.0 %) | C | C | Form loss of the bypass path; K/A² is reported |
+| Vessel segment pressure losses | C1–C4 | C | C | One form loss per segment; the equation is on the irrecoverable loss (friction plus form loss) |
 | Cold leg temperature | A4, F2 (outlet), B3/B4 (temperature) | C | C | M1: secondary-side heat transfer coefficient. M2: tube fouling resistance |
 | SG secondary inventory | F7 | — | C | Downcomer water level |
 | Hot leg temperature | A5, B6, F2 (inlet) | P | P | |
 | Average temperature, SG midpoint temperature | A6, B2, B7 | P | P | |
 | Core-exit average temperature | A7 | P | P | |
 | Average core enthalpy rise | A8 | P | P | |
-| Reactor vessel midpoint temperature | B5 | R | R | Depends on where "midpoint" is taken |
+| Reactor vessel midpoint temperature and pressure | B5 | R | R | Depends on where "midpoint" is taken and, for the pressure, on the static or total convention (D23) |
 | Core mass flow | A12 | P | P | Follows from A9 and A11 |
 | Loop mass flows | A14, A15, F3 | P | P | |
 | Volumetric flows | A10, A13, B2–B7 | P | P | |
 | Core mass velocity, velocity, heat flux, linear heat rate | A16–A19 | P | P | |
 | Vessel total pressure loss | C5 | P | P | Sum of C1–C4, checks the summation only |
-| Pump pressure rise | B4 − B3 | P | P | Tolerance 10 psi (two rounded values) |
-| Process-point pressures | B2–B7 | P | P | |
+| Pump outlet and hot leg pressures | B4, B6 | P | P | Static pressure at the pipe centreline |
+| Pump pressure rise | B4 − B3 | R | R | Set by the head of an assumed curve shape at 91.7 % of rated flow (D23) |
+| Steam generator midpoint and pump suction pressures | B2, B3, B7 | R | R | Downstream of the hot leg the model dissipates the pump head that the DCD loss budget does not contain (D23) |
 | SG heat transfer rate | F1 | P | P | |
 | Steam flow per SG | F5 | R (computed from F1, F4, F6 by energy balance) | P | |
 | Feedwater and total steam flows | F8, F9 | — | P | |
 | Pressurizer temperature | E2 | — | P | |
 | Net heat addition from pumps | A2 − A1 = 17 MW | R | R | Includes losses the DCD does not itemize |
+| Pump heat input | D7 = 24.6 MW | R | R | The model value is the shaft power, with an assumed efficiency (U5) |
+| Steam generator form loss against a handbook estimate; bypass K/A²; recirculation ratio (M2) | — | R | R | No DCD value; reported to show what the calibration absorbed |
 | Pressurizer steam volume, level | E5, E6 | — | R | E3–E5 are inconsistent by 1.3 %; E6 is a figure reading |
 | Steam nozzle outlet conditions | F11 | — | R | Needs separator and dryer losses, not published |
 | Overall heat transfer coefficients | F12 | R | R | |
 | Pump power | D4 | R | R | Rating, not an operating value |
 | Fuel temperatures | §2.8 | R | R | |
-| Component and system volumes | G1–G8 | G | G | |
+| Component and system volumes | G1–G8 | G | G | G1 and G2 are met by construction (U7) and test nothing |
 
 Remarks on the classification.
 
-- The DCD does not publish loss coefficients, so the hydraulic resistances cannot be predicted from public data. The flow and the vessel pressure losses are therefore calibrated, and the hydraulic predictions that remain are the pump pressure rise (from the pump curves) and the pressure distribution along the loop (from geometry, friction and the single steam generator loss).
+- The DCD does not publish loss coefficients, so the hydraulic resistances cannot be predicted from public data. The flow and the vessel pressure losses are therefore calibrated. By D23 the pump pressure rise is not a prediction either, because the DCD publishes one point of the pump curve and the reference state is not at that point (§2.4). The hydraulic predictions that remain are the pressures at the pump outlet and in the hot leg, which follow from the pressurizer pressure, the liquid column, the calibrated vessel losses, the friction of the discharge leg and the density.
+- The loop momentum balance is determined: the pump head is a function of the flow at the input speed, the flow target is met by the steam generator form loss, and no other free parameter acts on the balance. The steam generator form loss therefore also absorbs the difference between the assumed pump head and the DCD loss budget, and is expected to exceed a handbook estimate.
 - The cold leg temperature depends on the tube fouling and on boiling heat transfer to a few percent of the overall coefficient: with a log-mean temperature difference near 17 K and a cold-end pinch near 6 K, 0.33 K in the cold leg temperature corresponds to roughly 2 % to 3 % in the overall coefficient. No correlation set predicts that without adjustment, so the cold leg temperature is calibrated with one resistance. The hot leg and average temperatures are then predictions of the energy balance, the equation of state and the flow split.
 - At M1 the steam flow is not a model result, because the secondary side is a boundary condition. It is computed from the predicted heat rate and reported.
 
@@ -263,6 +273,28 @@ The compared state must satisfy both conditions.
 
 ### 4.5 The claim
 
-"stdg matches the APR1400 DCD steady state to better than 1 %" means: at gate M2, every class P and class G quantity of §4.3 passes §4.2, every class C parameter is admissible and reported, and §4.4 holds. At M1 the same statement is made for the M1 column only and must be worded "primary side, with the secondary side imposed".
+"stdg matches the APR1400 DCD steady state to better than 1 %" means: at gate M2, every class P and class G quantity of §4.3 passes §4.2, every class C parameter is admissible and reported, §4.4 holds, and the sensitivity rule of §5 has been applied. Every statement of the claim lists the calibrated parameters and says that the hydraulic resistances, the pump pressure rise and the pressures between the hot leg and the pump are not predicted (D23). At M1 the same statement is made for the M1 column only and must be worded "primary side, with the secondary side imposed".
 
 A failure of a class P quantity is recorded with its value in the gate report. It is not removed from the table and its class is not changed to make the gate pass, except by a recorded decision that states the physical reason.
+
+## 5. Assumptions for unpublished data (decision D23)
+
+An assumption is a value that the DCD does not publish and that is not calibrated. The decisions behind this list, with the evidence and the rejected alternatives, are in ADR 0023.
+
+| ID | Assumption | Value | Range for the sensitivity test |
+|---|---|---|---|
+| U1 | Layout; surge nozzle position; pressure boundary at M1 | Pipes in a vertical plane with tabulated lengths and elevations; nozzle at mid-length of the Loop 2 hot leg; pressurizer pressure applied at the liquid level 14.14 m above a stagnant column of saturated liquid | Nozzle at either end of the hot leg |
+| U2 | Wall roughness | Steam generator tubes and fuel rods smooth; reactor coolant pipes 0.05 mm (assumed, no source read) | 0 to 0.1 mm |
+| U3 | Pipe bends | ζ = A₁B₁ plus bend friction, Idel'chik Diagram 6-2 (ADAMS ML12209A041), B₁ = 0.171 at R/D = 1.5; hot leg one 35° elbow; suction leg two 90°, one 50° and one 44°10′ elbow; discharge leg none | One 44°10′ elbow moved to the discharge leg; ζ ± 50 % |
+| U4 | Pump curve shape | Generic public homologous set with the source specific speed closest to 5,020 (rpm, gpm, ft), through the rated point D1–D3; named in the gate report | A second public set, if one is available |
+| U5 | Pump rated efficiency (hydraulic power over shaft power) | 0.825, from the rated hydraulic power 6.15 MW and the rated brake horsepower D4 | 0.75 to 0.90 |
+| U6 | Bypass channel | Lower plenum to upper plenum, unheated, flow area 3 % of the core flow area | Area × 0.5 and × 2 |
+| U7 | Volumes the DCD does not itemize | Vessel: 65.3 m³ assigned to the elevation gaps of Ch4 Table 4.4-8 (−6.28 to −5.36 m, −1.55 to −0.83 m, 0.58 to 3.87 m) in proportion to their height. Steam generator: 1.39 m³ added to the plenums. Surge line area 0.0520 m² | Not varied; no steady-state quantity depends on it |
+| U8 | Steam generator secondary side | M1: uniform sink at the saturation temperature of F4 over the active length. M2: one riser channel with the bundle flow area from the tube pitch, assumed downcomer, separator and dome sizes, one assumed loss coefficient for the recirculation loop, economizer not resolved | M2: loop loss coefficient × 0.5 and × 2; downcomer area × 0.5 and × 2 |
+| U9 | Axial power shape | q′(z)/q̄′ = 1.26 cos(2.3003 (z/L − ½)), L = 3.81 m; 2.5 % of the power deposited in the core coolant with the same shape, none in the bypass | Uniform shape |
+| U10 | Equivalent U-tube | Flow path 20.7 m, apex 11.54 m: two legs of 7.98 m and a semicircle of radius 1.507 m; heated length 19.391 m | Not varied |
+| U11 | DCD inconsistencies | Core flow area 5.825 m²; steam nozzle inside diameter 0.72662 m; secondary inventory 98,895 kg | Not varied |
+
+Sensitivity rule. The gate report shows, for each assumption with a range, the change of every class P quantity when the assumption is moved across its range. A class P quantity that moves by more than half its tolerance depends on the assumption and not on the model; it is moved to class R by a recorded decision before the gate is evaluated. An assumption is not changed after a gate result is known, except by a recorded decision.
+
+Expected sizes, from hand estimates made for D23 (not model results): one 30 in elbow is about 1.3 psi; the hot leg velocity head is 14.9 psi and that of the 30 in legs 12.9 psi; the liquid column between the pressurizer level and the hot leg is about 12 psi; the pump efficiency range moves the steam generator heat rate by about 0.1 %.
