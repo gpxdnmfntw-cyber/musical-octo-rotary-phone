@@ -1,10 +1,10 @@
 # Runtime EOS, candidate (B): Helmholtz surrogate f(ρ, T)
 
 Work package L2-C (issue #54, tracking #51). Code: `include/stdg/eos/surrogate_b/`,
-`include/stdg/cheb/jets.hpp`. Tests: `tests/eos/test_surrogate_b_*.cpp`,
-`tests/eos/bench_surrogate_b.cpp`, `tests/cheb/test_cheb_jets.cpp`.
-Specification: T3 chapter (PR #20) §4, §8–§12 and the lead rulings on that PR; EOS concept
-of L1-A (PR #41, final version on issue #51).
+`include/stdg/cheb/jets.hpp`. Tests: `tests/surrogate_b/test_surrogate_b_*.cpp`,
+`tests/surrogate_b/bench_surrogate_b.cpp`, `tests/cheb/test_cheb_jets.cpp`.
+Specification: T3 chapter (`docs/theory/T3-if97-surrogates.md`) §4, §8–§12 and the lead
+rulings on PR #20; EOS concept of L1-A (`include/stdg/euler/eos.hpp`, final version on issue #51).
 
 ## 1. What is implemented
 
@@ -15,7 +15,7 @@ of L1-A (PR #41, final version on issue #51).
 | `surrogate_b/thermo.hpp` | p, e, s, g, c_v, c² and derivatives in (ρ,T) (T3 D4.1); transformation to (ρ,e) by the implicit function theorem (T3 P4.2), including the second partials of p and T |
 | `surrogate_b/inversion.hpp` | scalar root solve with exact stopping conditions |
 | `surrogate_b/eos.hpp` | `helmholtz_eos`: option (i) `eval(ρ, e [, T_start])`, option (ii) `natural(ρ, T)` + `energy_constraint`, batched overloads, `pressure` / `internal_energy` of the L1-A concept |
-| `surrogate_b/euler.hpp` | adapter to `stdg::euler::Eos` (to be included where `stdg/euler/eos.hpp` exists) |
+| `surrogate_b/euler_adapter.hpp` | adapters to `stdg::euler::Eos`: `euler_eos` (stateless) and `euler_eos_warm` (one object per evaluation point, keeps the last T); both declare `warm_start_bytes_per_point` and `temperature(ρ, e)` for the L2-BM harness (`docs/eos/benchmark-protocol.md` §3.6) |
 
 **D15.** Table data are Chebyshev coefficients only (potential, band curves, blend weight).
 They are evaluated through `stdg::cheb` and only at arguments in [-1, 1]: outside a patch the
@@ -39,7 +39,7 @@ carries the first-order part to T.
 
 **Table format.** The L2-A format was not available when this was written. The structs in
 `table.hpp` mirror T3 §12.2 field by field; the L2-A loader has to fill them. The test
-tables are fitted to the IF97 reference at start-up (`tests/eos/surrogate_b_test_tables.hpp`):
+tables are fitted to the IF97 reference at start-up (`tests/surrogate_b/surrogate_b_test_tables.hpp`):
 a two-patch liquid chain (region 1, blend in T), a vapour patch (eq. 15, sheared in T, ideal
 part carried) and a region-3 patch (linear ρ, `n₁ R T ln ρ` carried), each with the smallest
 degree of a ladder that meets the T3 §7 tolerances stored in the table header.
@@ -123,7 +123,7 @@ eliminated exactly at every residual evaluation.
 
 Machine of the development container, g++-13, RelWithDebInfo; processor time, smallest of
 several repetitions over 4000 `in_table` states per table with generic energies (not exact images
-of representable temperatures). `tests/eos/bench_surrogate_b.cpp` prints all of this.
+of representable temperatures). `tests/surrogate_b/bench_surrogate_b.cpp` prints all of this.
 The machine is shared: timings vary by tens of percent between runs (ranges below are over four runs); evaluation counts are deterministic.
 
 **Kernel cost** (one potential evaluation):
@@ -164,7 +164,7 @@ Reading:
   occurs.
 * Energy consistency: |e_B(ρ,T) − e| / |e| ≤ 5.9·10⁻¹⁵ (liquid), ≤ 6.9·10⁻¹⁶ (vapour, region 3).
 
-**History dependence of the warm start** (`test_surrogate_b_inversion.cpp`, 12000 solves per
+**History dependence of the warm start** (`tests/surrogate_b/test_surrogate_b_inversion.cpp`, 12000 solves per
 table from start errors ±10⁻⁶ … ±10 K, compared with the stateless result at the same
 (ρ, e)):
 
@@ -211,7 +211,7 @@ padding issue of §2 (ii) item 2 does not arise.
   changes the discretisation at padded nodes, the unknown and residual layout, the scaling,
   the preconditioner and the boundary interfaces. The benchmark (L2-BM) can use
   `natural` + `energy_constraint` to measure it at solver level if the lead wants that
-  comparison.
+  comparison; the warm-start metric W of the protocol is served by `euler_eos_warm`.
 
 ## 5. Open points
 
@@ -231,3 +231,42 @@ padding issue of §2 (ii) item 2 does not arise.
    and is not part of the concept.
 5. **L2-A format.** Loader from the L2-A file format into `phase_table`; evaluation of the
    stored edge/corner pieces if the format carries them.
+
+## Table file of the fitting pipeline (L2-A, format v1)
+
+`include/stdg/eos/surrogate_b/from_table.hpp` converts a phase of a loaded candidate (B) table
+(`stdg::eos::table::table`, `docs/eos/table-format.md`) into the runtime layout `phase_table`:
+
+| format | runtime |
+|---|---|
+| `dens log\|lin`, `shear d\|z`, `u_affine`, `curve a`, `curve w` | `patch::dens`, `shear`, `u0`, `hu`, `a`, `w` |
+| `carried` (kappa) | `patch::carried` = kappa R |
+| `piece 0 0` | `patch::c`, `nx`, `ny` |
+| `dmax` | `patch::dmax_x`, `dmax_u` |
+| `curve_ext`, the eight edge and corner pieces | not copied: `eval_patch` evaluates the same order-3 clamped expansions from the derivatives of the interior series at the clamped point |
+| `band`, `phase ... z\|lnrho`, `weight` | `phase_table::bands`, `blend`, `weight` |
+| `errors` of a patch | `patch_record` (kept next to the table) |
+
+The header is separate from `surrogate_b.hpp` because it needs the reader. Measured on
+`data/eos/if97_surrogate_B.txt` (`tests/surrogate_b/test_surrogate_b_table_file.cpp`, built where
+the reader and the file are present):
+
+* all 100 conformance vectors of the file are reproduced, status included, with the criterion
+  of the format (1e-10 of the largest magnitude of each partial); largest scaled deviation
+  2.0e-11 (liquid), 1.7e-15 (vapour);
+* against the reference evaluator of the reader at 24 000 random states of the squares
+  enlarged by the declared lengths (interior, extension, beyond): same status everywhere,
+  largest scaled deviation 6.1e-11 (liquid), 1.1e-14 (vapour). The liquid figure is the
+  round-off of the two different evaluation orders of the extension with `dX = 4`;
+* at given (rho, e) against IF97 in the pure zones of the declared domain every patch is
+  within the T3 Sect. 7 tolerances and close to the accuracy record of the file (largest:
+  dT 7.1e-5 K, dp/(rho c^2) 8.1e-7, dc^2/c^2 5.3e-5, dc_v/c_v 6.4e-5). The squares of the
+  region-3 patches reach into the unstable region, where the evaluator returns `invalid`
+  by the sign conditions; the comparison uses the domain the file declares;
+* the stateless inner solve returns T within 66 spacings at the in-table conformance states,
+  6.3 to 6.4 potential evaluations per solve.
+
+The geometric status of the format and the status of this evaluator differ only by the sign
+conditions of T3 D10.4 (format section 5); `eval_table` additionally returns `invalid` for
+T <= 0 and for a non-positive continued band width, neither of which occurs on the declared
+lengths of the file (producer gate `w_gate`).

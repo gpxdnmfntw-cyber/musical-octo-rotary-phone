@@ -21,7 +21,7 @@
 #include "test_util.hpp"
 
 #if __has_include("stdg/euler/eos.hpp")
-#include "stdg/eos/surrogate_b/euler.hpp"
+#include "stdg/eos/surrogate_b/euler_adapter.hpp"
 #endif
 
 using namespace sbt;
@@ -301,10 +301,10 @@ STDG_TEST(constraint_form_matches_inner_solve) {
 }
 
 // ----------------------------------------------------------------------------- concept
-// The L1-A EOS concept (stdg/euler/eos.hpp, final version posted on issue #51). While that
-// header is not on this branch's base, the same requirements are stated here on the
-// candidate's own result type; with the header present the adapter is checked against
-// the real concept.
+// The L1-A EOS concept (stdg/euler/eos.hpp, final version posted on issue #51). The same
+// requirements are stated here on the candidate's own result type; where the Euler header
+// is present the adapters are checked against the concept itself and used through the
+// kernels' thermo helper.
 template <class E>
 concept EosShape = requires(const E& eos, real rho, real e, real p) {
   { eos.pressure(rho, e) } -> std::same_as<sb::pressure_point>;
@@ -319,6 +319,46 @@ static_assert(static_cast<int>(sb::status::in_table) == 0 && static_cast<int>(sb
               static_cast<int>(sb::status::invalid) == 2);
 #if __has_include("stdg/euler/eos.hpp")
 static_assert(stdg::euler::Eos<sb::euler_eos>);
+static_assert(stdg::euler::Eos<sb::euler_eos_warm>);
+static_assert(sb::euler_eos::warm_start_bytes_per_point == 0);
+static_assert(sb::euler_eos_warm::warm_start_bytes_per_point == sizeof(real));
+
+STDG_TEST(euler_concept_adapters) {
+  for (const named_table& nt : tables()) {
+    const sb::helmholtz_eos eos(nt.t);
+    const sb::euler_eos cold{&eos};
+    tally tl;
+    for (const sample& x : states(nt.t, 606, 60)) {
+      const sb::natural_state<real> n = eos.natural(x.rho, x.T);
+      const sb::state<real> s = eos.eval(x.rho, n.e);
+      const stdg::euler::eos_point P = cold.pressure(x.rho, n.e);
+      STDG_CHECK(static_cast<int>(P.status) == static_cast<int>(s.st));
+      // The kernels' own algebra on the concept's partials reproduces c^2 of the potential.
+      const auto th = stdg::euler::thermo<real>(cold, x.rho, n.e);
+      if (n.p > 0) {  // the kernels treat p <= 0 as invalid
+        STDG_CHECK(static_cast<int>(th.status) == static_cast<int>(s.st));
+        tl.add("thermo c2", th.c2, s.c2);
+        tl.add("thermo p", th.p, s.p);
+      }
+      // Exact derivatives through the kernels' dual numbers.
+      using dual = stdg::euler::dual<2>;
+      const sb::state<dual> sd = eos.eval(dual::variable(x.rho, 0), dual::variable(n.e, 1));
+      tl.add("dual p_rho", sd.p.d[0], s.p_rho);
+      tl.add("dual p_e", sd.p.d[1], s.p_e);
+      tl.add("dual c2_rho", sd.c2.d[0], s.c2_rho);
+      tl.add("dual c2_e", sd.c2.d[1], s.c2_e);
+      // Warm adapter (one per point): the first call starts stateless, later calls from
+      // the stored temperature.
+      const sb::euler_eos_warm warm{&eos};
+      const stdg::euler::eos_point W1 = warm.pressure(x.rho, n.e);
+      STDG_CHECK(W1.p == P.p && warm.T_last == s.T);
+      const stdg::euler::eos_point W2 = warm.pressure(x.rho, n.e * (1 + 1e-6));
+      tl.add("warm vs cold p", W2.p, cold.pressure(x.rho, n.e * (1 + 1e-6)).p);
+      tl.add("temperature()", cold.temperature(x.rho, n.e), s.T);
+    }
+    tl.check(nt.name);
+  }
+}
 #endif
 
 STDG_TEST(pressure_point_matches_state) {

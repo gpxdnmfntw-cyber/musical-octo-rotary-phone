@@ -29,7 +29,7 @@
 //
 // Termination: without a bracket every accepted step strictly decreases |r|; with a
 // bracket every evaluation strictly shrinks it. Both sequences are finite in floating
-// point. Measured evaluation counts: tests/eos/bench_surrogate_b.cpp and
+// point. Measured evaluation counts: tests/surrogate_b/bench_surrogate_b.cpp and
 // docs/eos/surrogate-b.md.
 
 #include <cmath>

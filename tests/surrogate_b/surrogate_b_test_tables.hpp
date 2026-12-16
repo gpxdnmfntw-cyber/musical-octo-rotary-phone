@@ -92,6 +92,7 @@ inline sb::tolerances t3_tolerances() { return {1e-3, 1e-6, 1e-4, 1e-4}; }
 
 struct errors {
   real T = 0, p = 0, c2 = 0, cv = 0;
+  std::size_t states = 0;  ///< states compared
   [[nodiscard]] bool within(const sb::tolerances& t) const {
     return T <= t.T_abs && p <= t.p_rel_rc2 && c2 <= t.c2_rel && cv <= t.cv_rel;
   }
@@ -101,8 +102,10 @@ struct errors {
 /// zone): `count` random interior states of the reference square and a sweep of its four
 /// edges including the corners, where interpolation errors are largest (T3 Sect. 11.1:
 /// the state set contains interior, edge and corner states).
+/// `accept` restricts the states to a declared domain (default: the whole square).
 inline errors measure(const sb::phase_table& table, std::size_t ipatch, if97::Equation eq,
-                      std::uint64_t seed, std::size_t count) {
+                      std::uint64_t seed, std::size_t count,
+                      const std::function<bool(real, real, const if97::State&)>& accept = {}) {
   const sb::helmholtz_eos eos(table);
   const sb::patch& P = table.patches[ipatch];
   uniform rnd(seed);
@@ -119,6 +122,8 @@ inline errors measure(const sb::phase_table& table, std::size_t ipatch, if97::Eq
     while (zone < table.bands.size() && zeta >= table.bands[zone].hi) ++zone;
     if (zone != ipatch) return;
     const if97::State ref = reference(eq, rho, T);
+    if (accept && !accept(rho, T, ref)) return;
+    ++m.states;
     const sb::state<real> s = eos.eval(rho, ref.props.u);
     if (s.st == sb::status::invalid) {
       failed = true;
