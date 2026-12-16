@@ -33,8 +33,10 @@ jobs:
         with:
           path: build/_deps
           key: deps-${{ matrix.compiler }}-${{ hashFiles('cmake/**') }}
+      - name: Python tools for the symbolic MMS check (WP L1-V)
+        run: python3 -m venv .venv && .venv/bin/pip install -r tools/verification/requirements.txt
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSTDG_WERROR=ON
+        run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSTDG_WERROR=ON -DPython3_EXECUTABLE=${{ github.workspace }}/.venv/bin/python
       - name: Build
         run: cmake --build build --parallel
       - name: Test

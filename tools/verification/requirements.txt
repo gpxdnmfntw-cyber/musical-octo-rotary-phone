@@ -1,0 +1,4 @@
+# Pinned versions for the verification tooling (tools/verification/*.py). Python >= 3.10.
+# Used only to generate/check manufactured-solution headers; not part of the C++ build.
+sympy==1.14.0
+mpmath==1.3.0

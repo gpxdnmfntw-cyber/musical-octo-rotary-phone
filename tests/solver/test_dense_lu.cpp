@@ -256,7 +256,9 @@ STDG_TEST(block_jacobi_conditioning_reports) {
   set(1, 1, 0, 0, 1e-300);     // tiny pivot: passes lu_factor, rejected by the ratio test
   set(2, 1, nan_v, 0, 1);      // NaN in the strictly upper triangle
   set(3, 1, 1, 1, 1);          // exactly singular
-  STDG_CHECK(!P.factorize());
+  sv::BlockLuOptions ratio;     // opt-in ratio test (default is report-only, D16)
+  ratio.max_pivot_ratio = 1e15;
+  STDG_CHECK(!P.factorize(ratio));
   STDG_CHECK(P.failed_block() == 1);
   const auto rep = P.reports();
   STDG_CHECK(rep.size() == 4);
@@ -265,7 +267,7 @@ STDG_TEST(block_jacobi_conditioning_reports) {
   STDG_CHECK(rep[2].health == sv::BlockHealth::nonfinite);
   STDG_CHECK(rep[3].health == sv::BlockHealth::singular);
   STDG_CHECK_CLOSE(rep[0].pivot_ratio, 1.5, 1e-14);
-  // Disabling the ratio test accepts the tiny pivot (block 1) again.
+  // The default (report-only, D16) accepts the tiny pivot (block 1).
   sv::BlockLuOptions off;
   off.max_pivot_ratio = 0;
   set(0, 2, 0, 0, 3); set(1, 1, 0, 0, 1e-300); set(2, 1, 0, 0, 1); set(3, 2, 1, 1, 2);

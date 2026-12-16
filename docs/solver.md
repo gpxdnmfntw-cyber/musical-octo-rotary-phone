@@ -249,9 +249,9 @@ reaches the root $-1.7693$ in 9 accepted steps.
 |---|---|
 | `singular` | exactly zero or non-finite pivot (`lu_factor` `info != 0`) |
 | `nonfinite` | NaN/Inf anywhere in the factors, e.g. in the strictly upper triangle, which no pivot test sees |
-| `ill_conditioned` | pivot ratio $\max|U_{ii}|/\min|U_{ii}|>$ `max_pivot_ratio` (default $10^{15}$; $\le0$ disables), or, with `estimate_condition`, reciprocal 1-norm condition estimate $<$ `min_rcond` |
+| `ill_conditioned` | pivot ratio $\max|U_{ii}|/\min|U_{ii}|>$ `max_pivot_ratio` (opt-in; default $0$ = report only, PLAN.md D16), or, with `estimate_condition`, reciprocal 1-norm condition estimate $<$ `min_rcond` |
 
-A pivot of $10^{-300}$ therefore no longer slips through. `reports()` gives
+With the default (report only), a pivot of $10^{-300}$ is accepted in setup and caught by the non-finite check on $P^{-1}v$ if the solve overflows. `reports()` gives
 pivot ratio and (optional) rcond per block; `stats.max_block_pivot_ratio` and
 `stats.min_block_rcond` the worst values over the setups of a solve. The rcond
 estimate (Hager 1984, Higham 1988; the LAPACK `xGECON` algorithm) costs a few

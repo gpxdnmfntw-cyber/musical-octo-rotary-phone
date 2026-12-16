@@ -10,10 +10,10 @@ namespace stdg::solver {
 
 /// Conditioning safeguards applied by BlockJacobi::factorize().
 struct BlockLuOptions {
-  /// A block is rejected if max|U_ii| / min|U_ii| exceeds this value (a cheap
-  /// indicator of near-singularity: a pivot of 1e-300 passes lu_factor's
-  /// exact-zero test but would make the solve return Inf). <= 0 disables.
-  real max_pivot_ratio = 1e15;
+  /// Optional: reject a block if max|U_ii| / min|U_ii| exceeds this value.
+  /// Default 0 = report only (PLAN.md D16: no hand-picked solver thresholds;
+  /// only exactly singular / non-finite factors and non-finite P^{-1}v are rejected).
+  real max_pivot_ratio = 0;
   /// Also compute the Hager/Higham reciprocal 1-norm condition estimate of
   /// every block (O(b^2) extra per block; for diagnostics, see
   /// BlockReport::rcond) and reject blocks with rcond < min_rcond.
