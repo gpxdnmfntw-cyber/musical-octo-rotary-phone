@@ -100,7 +100,51 @@ for N in (1, 2, 3):
     pn, pd, pr = res[N]
     report(f"stiff ramp, exact Galerkin N={N}: unrecovered n(t_n+1) only order N+1", abs(pn - (N + 1)) < 0.4, f"({pn:.2f})")
     report(f"stiff ramp, exact Galerkin N={N}: d_1 and recovered n reach ~2N+1 (None = below round-off)",
-           all(p is None or p > 2 * N + 1 - 1.0 for p in (pd, pr)), f"(d_1 {pd}, recovered n {pr})")
+           all(p is None or p > 2 * N + 1 - 1.0 for p in (pd, pr)), f"(d_1 {pd}, recovered n {pr}; None = not measured, below round-off)")
+
+# ------------------------------------------------------------------ (2b) realistic Lam: default output u(1-) vs recovery
+def recovery_criterion(uend, rho_end, rho_t, Lam_, h, eps_out, z_min=10.0):
+    """Stated, checkable criterion for using the recovery (5.3) instead of the slab-end value u(1-):
+    (i) rho < beta; (ii) stiff prompt mode z = h(beta-rho)/Lam >= z_min; (iii) estimated floor kappa^2 <= eps_out, where
+    kappa = |n_rec - n_rec0|/n_rec is the size of the first-order Lam correction and n_rec0 = sum lam d/(beta-rho).
+    (The slab must also lie outside the prompt layer: t_{n+1}-t_jump >= 5 Lam/(beta-rho); not tested here.)"""
+    if rho_end >= BETA:
+        return False, None
+    z = h * (BETA - rho_end) / Lam_
+    n0 = np.sum(LAM_I * uend[1:7]) / (BETA - rho_end)
+    nr = recovered_n(uend, rho_end, rho_t, Lam_)
+    kappa = abs(nr - n0) / abs(nr)
+    return (z >= z_min and kappa ** 2 <= eps_out), kappa
+
+
+Lam_r = 2e-5
+E_r = np.concatenate([[Lam_r], np.ones(6)])
+fr2_ = pke_rhs_factory(Lam_r, lambda t, u: rho_r * t)
+ref_r = solve_ivp(lambda t, u: fr2_(t, u).real, [0, T], pke_equilibrium(), method="Radau", rtol=1e-13, atol=1e-20).y[:, -1]
+fsr_ = lambda t, u: np.concatenate([[((rho_r * t - BETA) * u[0] + np.sum(LAM_I * u[1:])) ], BETA_I * u[0] - LAM_I * u[1:]])
+print("   Lam = 2e-5 s ramp (T=0.8): relative error of n(T): slab-end u(1-)  |  recovery (5.3)  | criterion(eps_out=1e-6) kappa")
+floor_ok = True
+for N in (1, 2, 3):
+    rows = []
+    for ns in (4, 8, 16, 32, 64):
+        tg = np.linspace(0, T, ns + 1)
+        sv = SlabDG(N, "exact")
+        ends, slabs = sv.march(fsr_, pke_equilibrium(), tg, E=E_r)
+        ue = sv.evaluate(slabs[-1], 1.0)[0]
+        nrec = recovered_n(ue, rho_r * T, rho_r, Lam_r)
+        use, kap = recovery_criterion(ue, rho_r * T, rho_r, Lam_r, T / ns, 1e-6)
+        rows.append((ns, abs(ends[-1][0] - ref_r[0]) / ref_r[0], abs(nrec - ref_r[0]) / ref_r[0], use, kap))
+    print(f"   N={N}: " + "; ".join(f"{r[0]} slabs: {r[1]:.1e} | {r[2]:.1e} | use={r[3]}, kappa={r[4]:.1e}" for r in rows))
+    # the recovery error saturates at an h-independent floor (does not decrease with h), the slab-end value does
+    floor_ok &= rows[-1][2] > 1e-5 and rows[-1][1] < rows[0][1] / 10 and rows[-1][1] < rows[-1][2]
+    floor_ok &= not any(r[3] for r in rows)
+report("Lam=2e-5: recovery (5.3) has an h-independent floor; u(1-) converges below it; criterion never selects recovery at eps_out=1e-6", floor_ok)
+# in the stiff limit Lam=1e-9 the criterion selects recovery (kappa^2 << eps_out) on the coarse slabs
+sv = SlabDG(2, "exact")
+tg = np.linspace(0, T, 9)
+ends, slabs = sv.march(fs_, pke_equilibrium(), tg, E=E_s)
+use, kap = recovery_criterion(sv.evaluate(slabs[-1], 1.0)[0], rho_r * T, rho_r, Lam_s, T / 8, 1e-6)
+report("Lam=1e-9 (stiff limit): criterion selects recovery", use, f"(kappa={kap:.1e})")
 
 # ------------------------------------------------------------------ (3) stiff with temperature feedback
 rho0f, alf, af, bf = 0.002, 2e-4, 20.0, 0.5

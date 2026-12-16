@@ -229,7 +229,7 @@ for N in range(1, 9):
         if v < 0:
             wit = (z0, v)
             break
-    report(f"N={N}: exact rational witness ({'R' if N % 2 else chr(82) + chr(39)}(z0)<0, z0<0) => R_N not absolutely monotone (Theorem 5.12)", wit is not None,
+    report(f"N={N}: exact rational witness ({'R' if N % 2 else chr(82) + chr(39)}(z0)<0, z0<0) => R_N not absolutely monotone (Theorem 5.11)", wit is not None,
            f"(z0 = {wit[0]}, R' = {float(wit[1]):.3e})" if wit else "")
 
 # ------------------------------------------------------------- (h) scale-relative detection and fast decay-heat groups

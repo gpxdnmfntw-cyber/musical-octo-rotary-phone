@@ -3,7 +3,7 @@
 Status: revised after adversarial review of PR #24; binding scheme for L2b is exact Galerkin with padded interpolation and slab-end recovery (§5.4, §8). Spec: issue #9; plan: `PLAN.md` D9, §3b. Needed by L2b.
 Companion checks: `docs/theory/checks/t4_*.py` (Python, SymPy/mpmath/NumPy/SciPy; not part of the C++ build).
 
-Labels used throughout: **Definition**, **Proposition** (proved here), **Proposition (cited)**, **Conjecture**,
+Labels used throughout: **Definition**, **Proposition** (proved here), **Proposition (cited)**, **Conjecture**, **Theorem** (proved here), **Observation** (numerical finding),
 **Remark**. Results found only by the numerical checks are said so explicitly. Where a detail of a reference could not be checked from the sources available while writing, the text says so in words.
 
 All nuclear data in this chapter (delayed-neutron parameters, yields, half-lives, cross sections) appear **only** as
@@ -178,7 +178,7 @@ $$
   infinite-medium relation for spatial effects; they are calibrated to design data, not derived.
 
 The decomposition is additive (first order); cross terms are to be absorbed in the tables $\mathcal R_r$.
-When $\mathcal R_r$ is not polynomial, it is evaluated inside the slab by padded interpolation and projection, $\Pi_N\mathcal I_M[\mathcal R_r(z_r)]$ with $M\ge2N+1$ CGL nodes (§5.1, §5.4); the interpolation is applied to the product, not to $\mathcal R_r$ separately.
+When $\mathcal R_r$ is not polynomial, it is evaluated inside the slab by padded interpolation and projection, $\Pi_N\mathcal I_M[\mathcal R_r(z_r)]$ with $M\ge2N+1$ CGL nodes (§5.1, §5.4); the observable $z_r$ is interpolated onto the padded CGL nodes, $\mathcal R_r$ is evaluated pointwise there, and the resulting degree-$(M-1)$ interpolant $r_r$ is multiplied *exactly* with the unknowns ($n$, ...) and projected by $\Pi_N$ (§5.1, $\mathsf T^M$ in §6.2E). The interpolation is applied to $r_r$ (a function of the state), not to the product $r_r n$. Non-polynomial *data* ($\rho_{\rm ext}(t)$, the capture factor $G(t)$ of §3.4) go through the same padded CGL interpolation (exact if polynomial of degree $\le M-1$); Gauss or Radau nodes appear only in analysis (Prop. 5.5).
 
 ### 2.2 Heat source into fluid and heat structures
 
@@ -455,8 +455,8 @@ measured $4.614\cdot10^{-6}$, predicted $4.612\cdot10^{-6}$ (`t4_pke_dg.py`).
 (`t4_dg_amplification.py`; the Jacobian condition number jumps by $\ge10^{3}$ at these values, `t4_pke_dg.py`; e.g. $\rho=300$ pcm gives $\omega_0=0.141\,\mathrm{s}^{-1}$ and singular slabs at $h=7.1$ s ($N=0$), $25.7$ s ($N=2$).)
 
 *Sign flip.* For even $N$, $P_N$ has positive coefficients, hence $P_N>0$ for $\mathsf z>0$, and $Q_{N+1}$ changes sign at $p_N$ (leading coefficient $(-1)^{N+1}<0$), so
-$R_N>0$ on $(0,p_N)$ and **$R_N<0$ for all $\mathsf z>p_N$** (e.g. $R_0(1.1)=-10$, $R_2(1.1\,p_2)=-50.8$, $R_4(1.1\,p_4)=-437$; `t4_positivity.py`). A supercritical slab with $h\omega_0>p_N$ therefore flips the sign of the growing mode — the even-$N$ generalisation of Prop. 5.9. **Time-step guard:** keep $h\,\omega_0\le p_N/2$ for even $N$ in supercritical slabs ($\omega_0$ from the linearised Jacobian/inhour estimate at the current iterate).
-*Odd $N$ is safe only for real spectra.* The poles of $R_N$ for odd $N$ are complex with positive real part (e.g. $N=1$: $\mathsf z=2\pm i\sqrt2$). With feedback the linearised slab operator can have complex growing eigenvalues $\omega$ (oscillatory instability) and the slab matrix is singular if $h\omega$ hits such a pole; the guard is $|h\omega-\mathsf z_{\rm pole}|$ bounded away from zero for every complex $\omega$ with $\mathrm{Re}\,\omega>0$.
+$R_N>0$ on $(0,p_N)$ and **$R_N<0$ for all $\mathsf z>p_N$** (e.g. $R_0(1.1)=-10$, $R_2(1.1\,p_2)=-50.8$, $R_4(1.1\,p_4)=-437$; `t4_positivity.py`). A supercritical slab with $h\omega_0>p_N$ therefore flips the sign of the growing mode — the even-$N$ generalisation of Prop. 5.9. **Time-step guard (all $N$).** Let $\omega$ be the largest real positive eigenvalue of the *coupled* linearised slab operator (kinetics, feedback, thermal-hydraulic modes: positive moderator/void feedback can contribute), not only the inhour root $\omega_0$. For even $N$ keep $h\omega\le p_N/2$: the slab-end value is sign-correct only for $h\omega<p_N$, and the *interior* polynomial already turns negative before the pole for $N\ge4$ (at $\mathsf z=5.19,\ 6.78,\ 8.48$ for $N=4,6,8$, i.e. $0.83p_4,\ 0.76p_6,\ 0.73p_8$; independent check by the reviewer); at $p_N/2$ the interior minimum is $\ge1$ and $R_N$ is accurate (relative error $8\cdot10^{-3}$ for $N=2$, $3.6\cdot10^{-4}$ for $N=4$). For odd $N$ there is no real pole, but the interior polynomial of a supercritical slab goes negative at $\mathsf z^*_N\approx1.50,\,3.24,\,5.03,\,6.81$ for $N=1,3,5,7$ (for $N=1$: $u(0^+)=0$ exactly at $\mathsf z=1.5$, $u(0^+)=-1$ at $\mathsf z=2$ while $u(1)=5>0$); keep $h\omega\le\mathsf z^*_N$. The interior $n$ feeds the heat source $\int n\,v$, so this matters. The a-posteriori Bernstein/sign check (§5.6) remains the backstop.
+*Odd $N$: complex poles.* The poles of $R_N$ for odd $N$ are complex with positive real part (e.g. $N=1$: $\mathsf z=2\pm i\sqrt2$). With feedback the linearised slab operator can have complex growing eigenvalues $\omega$ (oscillatory instability) and the slab matrix is singular if $h\omega$ hits such a pole; the guard is $|h\omega-\mathsf z_{\rm pole}|$ bounded away from zero for every complex $\omega$ with $\mathrm{Re}\,\omega>0$.
 
 **Remark (stage order).** DG(N) with right-Radau quadrature is Radau IIA with $N+1$ stages (Prop. 5.4), which has stage order $N+1$ (Hairer–Wanner II): the polynomial $u(t)$ inside the slab is $O(h^{N+1})$ accurate; only slab-end values are superconvergent. See §5.4.
 
@@ -468,7 +468,7 @@ $R_N>0$ on $(0,p_N)$ and **$R_N<0$ for all $\mathsf z>p_N$** (e.g. $R_0(1.1)=-10
 $p(0)=u^-$, $p(c_i)=u(c_i)$, and $p'(c_i)=f(p(c_i))$ iff $w_ic_i\,\omega'(c_i)^2=\omega(0)^2$; $p(1)=u(1)$. I verified this identity to $10^{-25}$ for $N\le8$
 (`t4_dg_amplification.py`); a general proof is the content of the cited equivalence.
 
-**Proposition 5.4b (cited).** DG(N) with exact integration (variant E) applied to a smooth ODE has slab-end order $2N+1$ (Delfour, Hager & Trochu 1981). For linear constant-coefficient problems E coincides with R (the integrand has degree $2N$) and with the Padé result of Prop. 5.2.
+**Proposition 5.4b (cited).** DG(N) with exact integration (variant E) applied to a smooth ODE has slab-end order $2N+1$ for the upwind member (Delfour, Hager & Trochu 1981, who treat a family of DG methods with weighted-average fluxes reaching order $2k+2$ for degree $k$; the upwind case is $2N+1$). For linear constant-coefficient problems E coincides with R (the integrand has degree $2N$) and with the Padé result of Prop. 5.2.
 
 **Measured slab-end orders (`t4_pke_dg.py`, `t4_galerkin.py`).** Relative error of $n$ (or the stated variable) against an accurate Radau reference (rtol $10^{-13}$), last asymptotic window above round-off:
 
@@ -483,7 +483,7 @@ $p(0)=u^-$, $p(c_i)=u(c_i)$, and $p'(c_i)=f(p(c_i))$ iff $w_ic_i\,\omega'(c_i)^2
 
 ($^\dagger$ last window before round-off; the preceding pairs give 3.8–3.96. $^\ddagger$ short window; errors reach $10^{-14}$.) The "exact Galerkin" runs use a quadrature of $M=3N+8$ Gauss points, exact for the bilinear terms. An earlier version of this chapter labelled an *under-integrated* $M=N+1$ rule "Gauss"; in the stiff limit it reproduces the E column.
 
-* **E is $2N+1$** for the nonlinear non-stiff kinetics/feedback problem. For the **stiff/DAE limit** the slab-end value of the slaved amplitude $n(t_{n+1})$ drops to order $N+1$, while everything that propagates ($d_i$, θ, ...) keeps $2N+1$ (Observation 5.5 below).
+* **E is $2N+1$** for the nonlinear non-stiff kinetics/feedback problem. For the **stiff/DAE limit** the slab-end value of the slaved amplitude $n(t_{n+1})$ drops to order $N+1$, while everything that propagates ($d_i$, θ, ...) keeps $2N+1$ (Observation 5.5a below).
 * **Non-polynomial feedback** ($\rho\ni-a_D(\sqrt{\theta+1}-1)$, non-stiff, `t4_galerkin.py`; order of $n$, $N=1,2,3$):
 
 | evaluation of $r_D$ inside E | order |
@@ -511,7 +511,7 @@ where $\psi$ is the adjoint solution; in general $\delta=O(h^{M+1})$. Consequent
 
 *Remark.* This is the time-direction analogue of the aliasing discussion of T1 §5, and explains why T1's CGL collocation in time measures $2.00/4.00/4.00/6.00$ ($N=1..4$): $2\lfloor N/2\rfloor+2$.
 
-**Observation 5.6 (stiff limit: slab-end amplitude; measured, mechanism only sketched).** At $\Lambda=0$ the $n$-row of variant E reads $\Pi_N[(\rho-\beta)n+\sum\lambda_id_i]=0$: the algebraic relation holds in the $L^2$ sense only, so the *value* of $n$ at $s=1$ carries the $O(h^{N+1})$ projection error, whereas $d_i$, θ, poisons and decay heat — which are tested against $\mathbb P_N$ and see $n$ only through $\int n\,v$ — keep $2N+1$ (table above). Variant R enforces the relation at the node $c_{N+1}=1$ (stiff accuracy) and therefore also gives $n(t_{n+1})$ at order $2N+1$.
+**Observation 5.5a (stiff limit: slab-end amplitude; measured, mechanism only sketched).** At $\Lambda=0$ the $n$-row of variant E reads $\Pi_N[(\rho-\beta)n+\sum\lambda_id_i]=0$: the algebraic relation holds in the $L^2$ sense only, so the *value* of $n$ at $s=1$ carries the $O(h^{N+1})$ projection error, whereas $d_i$, θ, poisons and decay heat — which are tested against $\mathbb P_N$ and see $n$ only through $\int n\,v$ — keep $2N+1$ (table above). Variant R enforces the relation at the node $c_{N+1}=1$ (stiff accuracy) and therefore also gives $n(t_{n+1})$ at order $2N+1$.
 
 **Slab-end recovery (part of the binding scheme).** The slab-end amplitude is *recovered* from the differential variables: from (1.2), $(\beta-\rho)n=\sum_i\lambda_id_i+\Lambda q-\Lambda\dot n$; eliminating $\dot n=[\sum_i\lambda_i(\beta_in-\lambda_id_i)+n\dot\rho]/(\beta-\rho)$ (first order in $\Lambda$) gives the explicit formula
 
@@ -524,9 +524,20 @@ evaluated at $t_{n+1}$ with $d_i$ and $\rho$ (hence θ, $\chi$, ... ) from the s
 * $d_i,\theta,\iota,\chi,\pi,\varsigma,h_j$ propagate to the next slab (upwind values) and to the PDE rows; they are $2N+1$.
 * The heat source into the PDE rows is $\int n\,v$ over the slab (exact), not $n(t_{n+1})$.
 * The upwind jump of $n$ in the next slab enters only multiplied by $E_{nn}=\Lambda$, i.e. as $\Lambda\,(n_h(0^+)-n^-_{\rm up})$; it is zero at $\Lambda=0$ and $O(\Lambda\,h^{N+1})$ otherwise; the scripts propagate the **unrecovered** $u(1^-)$ (so the discrete scheme remains exactly the Galerkin scheme of §0.2) and still observe $2N+1$ for $d_1$, θ and the recovered $n$.
-* $n^{\rm rec}$ is used for **output** (power, trip logic, edits) and by any consumer that needs the amplitude at $t_{n+1}$; the unrecovered $n(t_{n+1})$ must not be used for those.
+* **Default output.** The slab-end value $u(1^-)$ of the exact-Galerkin solution is the default for power, trip logic and edits. $n^{\rm rec}$ is an *option*, used only where the criterion below holds.
 
-**Recommendation to L2b (binding).** Variant E, with padded interpolation ($M\ge2N+1$ CGL nodes, or $N+1$ Gauss/Radau nodes) for non-polynomial feedback, and the recovery (5.3) for slab-end output. Variant R is retained only as a compared alternative (it needs nodal evaluation and a different node set, but gives stiffly accurate $n(t_{n+1})$ without recovery). Variant C is rejected for the kinetics block ($2\lfloor N/2\rfloor+2$).
+**Criterion for using (5.3) (checkable per slab).** Use $n^{\rm rec}$ instead of $u(1^-)$ iff (i) $\rho(t_{n+1})<\beta$; (ii) the prompt mode is stiff on the slab, $z=h(\beta-\rho)/\Lambda\ge z_{\min}$ ($z_{\min}=10$ in the checks); (iii) the slab lies outside the prompt layer, $t_{n+1}-t_{\rm jump}\ge5\Lambda/(\beta-\rho)$; (iv) the estimated floor is below the output tolerance, $\kappa^2\le\varepsilon_{\rm out}$, where $\kappa=|n^{\rm rec}-n^{{\rm rec},0}|/n^{\rm rec}$ is the size of the first-order $\Lambda$ correction and $n^{{\rm rec},0}=\sum\lambda_id_i/(\beta-\rho)$. Reason: (5.3) is a first-order expansion in $\Lambda$; its error has an **$h$-independent floor $\approx2\kappa^2$**, whereas $u(1^-)$ converges at order $N+1$ (stiff) or $2N+1$ (non-stiff) in $h$. `t4_galerkin.py`, ramp $\rho=0.004t$, $T=0.8$ s, relative error of $n(T)$ (slab-end $u(1^-)$ | recovery):
+
+| $\Lambda$ | $N$ | 4 slabs | 16 slabs | 64 slabs |
+|---|---|---|---|---|
+| $2\cdot10^{-5}$ s ($\kappa=9\cdot10^{-3}$) | 1 | $8.0\cdot10^{-3}$ \| $1.3\cdot10^{-4}$ | $4.0\cdot10^{-4}$ \| $1.6\cdot10^{-4}$ | $1.1\cdot10^{-5}$ \| $1.6\cdot10^{-4}$ |
+| | 2 | $5.6\cdot10^{-4}$ \| $1.6\cdot10^{-4}$ | $5.5\cdot10^{-6}$ \| $1.6\cdot10^{-4}$ | $1.3\cdot10^{-8}$ \| $1.6\cdot10^{-4}$ |
+| | 3 | $3.0\cdot10^{-5}$ \| $1.6\cdot10^{-4}$ | $4.7\cdot10^{-8}$ \| $1.6\cdot10^{-4}$ | $9.5\cdot10^{-12}$ \| $1.6\cdot10^{-4}$ |
+| $10^{-9}$ s (stiff limit) | 1,2,3 | $u(1^-)$ order $N+1$; recovery order $\approx2N+1$ (table above) | | |
+
+At the realistic $\Lambda=2\cdot10^{-5}$ s the recovery is *worse* than $u(1^-)$ once $h$ is moderately small (and inside the prompt layer it can be wrong by $10\%$), so the criterion (iv) excludes it for $\varepsilon_{\rm out}=10^{-6}$ (checked); at $\Lambda=10^{-9}$ s ($\kappa=5\cdot10^{-7}$) it selects the recovery. Consumers that propagate state never use $n^{\rm rec}$. Using the derivative of the slab polynomial instead of the algebraic $\dot n$ in $(\beta-\rho)n=\sum\lambda_id_i+\Lambda q-\Lambda\dot n$ has no floor but only order $N$, so it is not an alternative.
+
+**Recommendation to L2b (binding).** Variant E, with padded interpolation on $M\ge2N+1$ CGL nodes **only** (D15; Gauss/Radau nodes appear only in the analysis of Prop. 5.5) for non-polynomial feedback, $\rho_{\rm ext}(t)$ and $G(t)$, the slab-end value $u(1^-)$ of the Galerkin solution as the default output, and the recovery (5.3) as an option under the criterion below. Variant R is retained only as a compared alternative (it needs nodal evaluation and a different node set, but gives stiffly accurate $n(t_{n+1})$ without recovery). Variant C is rejected for the kinetics block ($2\lfloor N/2\rfloor+2$).
 
 ### 5.5 Prompt-jump limit $\Lambda\to0$
 
@@ -590,7 +601,7 @@ The negative window coincides with slab sizes where the prompt layer is badly re
 
 **Remedies, evaluated** (all in `t4_positivity.py`):
 1. *Detect* with a rigorous lower bound, **applied only to the controlled components with a scale-relative tolerance**: express the slab polynomial in the Bernstein basis; the minimum Bernstein coefficient is $\le\min_s u(s)$ (convex-hull property). It flags $N=2$'s interior minimum; false alarms on truly positive benign slabs (scrams $\rho\in\{-\beta,-2\beta,-5\beta\}$, $h\in[10^{-5},1]$): $0/78$ ($N=1$), $5/78$ ($N=2$), $10/78$ ($N=3$).
-   **Specification:** test $n$, the precursors $d_i$, the poisons and the **total** decay power $\sum_jh_j$ — *not* the individual decay-heat groups or the actinide chain; flag a slab if the minimum Bernstein coefficient of a tested quantity $c$ is below $-\tau\,\max_{s}|c(s)|$ over the slab (default $\tau=10^{-3}$; for $c=\sum_jh_j$ the scale is that of the total). Reason (`t4_positivity.py`): with fast groups ($\lambda_j\ge1\,\mathrm{s}^{-1}$) and $N=1$, a sign test on each group flags 48 of 60 geometric cooldown slabs (the sign alternates with tiny amplitude, since $R_1(-10)=-0.096$) and would drive $h$ to $\sim0.3$ s over a $10^8$ s cooldown, whereas the total-power and tolerance-relative tests flag none.
+   **Specification** (interior undershoot down to $-\tau\cdot\max$ passes by design, so the PDE heat source must tolerate it): test $n$, the precursors $d_i$, the poisons and the **total** decay power $\sum_jh_j$ — *not* the individual decay-heat groups or the actinide chain; flag a slab if the minimum Bernstein coefficient of a tested quantity $c$ is below $-\tau\,\max_{s}|c(s)|$ over the slab (default $\tau=10^{-3}$; for $c=\sum_jh_j$ the scale is that of the total). Reason (`t4_positivity.py`): with fast groups ($\lambda_j\ge1\,\mathrm{s}^{-1}$) and $N=1$, a sign test on each group flags 48 of 60 geometric cooldown slabs (the sign alternates with tiny amplitude, since $R_1(-10)=-0.096$) and would drive $h$ to $\sim0.3$ s over a $10^8$ s cooldown, whereas the total-power and tolerance-relative tests flag none.
 2. **Slab bisection** (recommended): reject the slab and halve $h$ (up to a depth limit). Restores positivity with 2–3 sub-slabs and keeps accuracy: $N=1,\rho=-15\beta$: $n_{\rm end}=0.0636$ vs exact $0.0676$; $N=2,\rho=-20\beta$: $0.0489$ vs $0.0486$.
 3. *Degree reduction* $N\to0$ on the offending slab: positive but first order and inaccurate (relative error $2.2$ at $h\approx$ few prompt lifetimes); not recommended except as a last resort at the minimum slab size.
 4. *Log-variable transform* $y=\ln n$, $r_i=d_i/n$: positive by construction, but DG(2) in these variables resolves the stiff scram very badly (e.g. $\rho=-20\beta$, $h=2$ ms: $n_{\rm end}=10^{-6}$ vs exact $0.0476$): **negative result, not recommended** (L-stability of the stiffly accurate structure is lost under the nonlinear variable change).
@@ -661,7 +672,7 @@ All entries are analytic; no finite differencing is needed. `t4_jacobian.py` ass
 
 ### 6.2E Binding scheme: exact Galerkin residual and Jacobian (variant E)
 
-All unknowns (kinetics, poisons, decay heat, and the PDE time-nodal values) live on the **same** $N+1$ CGL time nodes $s_j$ with Lagrange basis $\ell_j$ (or the Chebyshev coefficients of the same polynomials). Let
+The stored and exchanged unknowns (kinetics, poisons, decay heat, and the PDE time-dependent fields) are the **Chebyshev coefficients** of the slab polynomials (D15). The CGL-nodal values on the $N+1$ time nodes $s_j$ with Lagrange basis $\ell_j$ are the equivalent description used below to write the tensors; they are related by the fixed $(N+1)\times(N+1)$ Chebyshev transform, which commutes with all formulas. Let
 $\mathsf A_{ik}=\int_0^1\ell_i\ell_k'\,ds$, $\mathsf M_{ik}=\int\ell_i\ell_k$, $L_k=\ell_k(0)$, and the exact **triple-product tensors**
 
 $$
@@ -670,7 +681,7 @@ $$
 \mathsf B_{ik}=\int_0^1\ell_i\ell_k\,\rho_{\rm ext}(t_n+hs)\,ds ,
 $$
 
-($q_m$ = Lagrange basis of the $M\ge2N+1$ padding nodes; $\mathsf B$ is data, integrated once per slab with a rule exact for the data). Padded values: $z_{r}(s_m^{\rm pad})=\sum_l\mathcal I^{M}_{ml}\bar z_{r,l}$ with $\mathcal I^M_{ml}=\ell_l(s^{\rm pad}_m)$, $r_{r,m}=\mathcal R_r(z_r(s_m^{\rm pad}))$. The residual rows ($i=0..N$) are
+($q_m$ = Lagrange basis of the $M\ge2N+1$ padding nodes; $\rho_{\rm ext}$ is replaced by its padded-CGL interpolant, $\Pi_N\mathcal I_M\rho_{\rm ext}$, so $\mathsf B_{ik}=\sum_m\mathsf T^M_{ikm}\rho_{{\rm ext},m}$ with $\rho_{{\rm ext},m}=\rho_{\rm ext}(t_n+hs^{\rm pad}_m)$ (exact if $\rho_{\rm ext}$ is a polynomial of degree $\le M-1$); the same holds for $G(t)$ in the decay-heat power). Padded values: $z_{r}(s_m^{\rm pad})=\sum_l\mathcal I^{M}_{ml}\bar z_{r,l}$ with $\mathcal I^M_{ml}=\ell_l(s^{\rm pad}_m)$, $r_{r,m}=\mathcal R_r(z_r(s_m^{\rm pad}))$. The residual rows ($i=0..N$) are
 
 $$
 \begin{aligned}
@@ -709,7 +720,7 @@ Krylov method (GMRES in KINSOL) then handles the low-rank border. **Remark (not 
 
 ### 6.4 Scaling and initial guesses
 
-* Row scaling by $E_{nn}=\Lambda$ as in (6.1); column scaling: $d_i\sim10^{-3}n$, $\iota,\chi\sim10^{-2}$, $h_j\sim a_j/\lambda_j$; give KINSOL `fscale`/`uscale` accordingly.
+* Row scaling by $E_{nn}=\Lambda$ as in (6.1) (variant R) and §6.2E (variant E, where $\Lambda$ multiplies the $n$-row); column scaling: $d_i\sim10^{-3}n$, $\iota,\chi\sim10^{-2}$, $h_j\sim a_j/\lambda_j$; give KINSOL `fscale`/`uscale` accordingly.
 * Predictor for the first Newton iterate of a slab: $d_i$ continuous from the previous slab; $n$ from the quasi-static relation $n\approx(\sum\lambda_id_i+\Lambda q)/(\beta-\rho_{\rm pred})$ if $\rho_{\rm pred}<\beta$ (untested suggestion), which jumps directly across the prompt layer.
 * Initialisation (steady state): $d_i=\beta_in_0/\lambda_i$; $\iota,\chi,\pi,\varsigma$ at their equilibria for the nominal $\Phi_X,\Phi_S$ (Prop. 4.1); $h_j=a_jn_0/\lambda_j$ or §3.5; $\rho_{\rm ext}(0)$ from the criticality condition $\rho(0)=0$ (or $-\Lambda q/n_0$).
 * A supercritical slab has the singular step sizes of §5.3; the Newton line search should detect $\mathcal J$ near-singularity and shrink $h$ rather than damp the update.
@@ -727,7 +738,7 @@ All use the illustrative six-group set (Keepin-type thermal-U-235 $\beta_i=(2.15
 | `t4_pke_dg.py` | inhour; step-reactivity vs 40-digit matrix exponential, slab-end order $2N+1$; ramp vs Radau reference; $\Lambda\to0$ rate $O(\Lambda)$, prompt jump, leading error constant; feedback order for variants R/G/C; stiff-regime orders; singular steps at real poles | all PASS |
 | `t4_positivity.py` | $N=0$ criterion; scram scans for $N\le3$; Metzler counterexample; Bernstein detection; bisection; degree reduction; log transform (negative result) | all PASS |
 | `t4_jacobian.py` | analytic Jacobian blocks of §6.2 vs complex-step (kinetics–kinetics, kinetics–PDE, PDE–kinetics, PDE–PDE); border ranks | PASS ($10^{-16}$) |
-| `t4_galerkin.py` (about 4 min) | exact Galerkin (variant E): non-stiff orders $2N+1$; stiff ramp: slab-end $n$ only $N+1$, $d_i$ and recovered $n$ (5.3) keep $2N+1$; $\theta$-feedback; padded interpolation of $\sqrt{\cdot}$ Doppler term (CGL $M=N+1$ capped, $M=2N+1$ and Gauss/Radau $N+1$ give $2N+1$); defect moments behind Prop. 5.5 for $N\le8$ | all PASS |
+| `t4_galerkin.py` (about 4 min) | exact Galerkin (variant E): non-stiff orders $2N+1$; stiff ramp: slab-end $n$ only $N+1$, $d_i$ and recovered $n$ (5.3) keep $2N+1$; $\theta$-feedback; realistic-$\Lambda$ ($2\cdot10^{-5}$ s) comparison of $u(1^-)$ vs recovery and the selection criterion; padded interpolation of $\sqrt{\cdot}$ Doppler term (CGL $M=N+1$ capped, $M=2N+1$ and Gauss/Radau $N+1$ give $2N+1$); defect moments behind Prop. 5.5 for $N\le8$ | all PASS |
 | `t4_poisons_decayheat.py` | Xe equilibrium/saturation, peak time and existence criterion; I/Xe and Pm/Sm after shutdown vs closed form (geometric slabs, $N\le3$, rates $2.9/4.9/6.9$ in the number of slabs); NNLS decay-heat fit; $30$-group decay heat with 3-year irradiation and $10^{8}$ s cooling (error ratio $\ge16$ under 2× refinement); Bateman chain; coupled PKE + Doppler + I/Xe loop (stiffness ratio $1.5\cdot10^{7}$) vs Radau | all PASS |
 
 `t4_lib.py` is the Python reference of the slab solve (variants R/G/C) used by all scripts; it is *not* the production implementation.
@@ -736,7 +747,7 @@ All use the illustrative six-group set (Keepin-type thermal-U-235 $\beta_i=(2.15
 
 * The reference solutions for nonlinear/ramp cases are an implicit RK code (Radau, rtol $10^{-13}$); orders above $\approx6$ cannot be resolved cleanly because the error hits round-off (hence 6.4–6.7 instead of 7 for $N=3$).
 * Positivity thresholds ($-12\beta$, ...) are for the illustrative data set and $\Lambda=2\cdot10^{-5}$ s; they scale with $h(\beta-\rho)/\Lambda$ through $R_N$ (Prop. 5.10), but were measured only for the first slab after a step from equilibrium.
-* Prop. 5.5 and Theorem 5.11 are proved; the measured stiff-limit orders of Observation 5.6 (d, theta, recovered n at 2N+1) are numerical only (the simple projection argument fails for bilinear terms).
+* Prop. 5.5 and Theorem 5.11 are proved; the measured stiff-limit orders of Observation 5.5a (d, theta, recovered n at 2N+1) are numerical only (the simple projection argument fails for bilinear terms).
 * The coupled test uses a toy fuel-temperature model; real PDE coupling (arrowhead Jacobian, preconditioning) is for L2b.
 
 ---
@@ -745,10 +756,10 @@ All use the illustrative six-group set (Keepin-type thermal-U-235 $\beta_i=(2.15
 
 1. **Variables:** $d_i=\Lambda c_i$ with $E_{nn}=\Lambda$ (regular as $\Lambda\to0$); poisons in reactivity units (4.3) with worth multipliers $w_X,w_S$; decay-heat groups as $h_j=H_j/P_0$.
 2. **Time scheme for the kinetics block (binding, per #29):** exact Galerkin (variant E: exact integration, products projected by $\Pi_N$), non-polynomial feedback terms evaluated by padded interpolation $\Pi_N\mathcal I_M$ with $M\ge2N+1$ CGL nodes, and slab-end recovery of the algebraic amplitude $n$ by (5.3); nothing that propagates uses the unrecovered $n$. Orders: $2N+1$ for $d_i$, $\theta$ and recovered $n$. Right-Radau (variant R) is the compared alternative; CGL-interpolated collocation of the whole right-hand side is rejected (capped at $2\lfloor N/2\rfloor+2$, Prop. 5.5).
-3. **Slab control:** accuracy-based $h$; additionally avoid $h\,\omega_0\approx p_N$ for even $N$ in supercritical slabs (§5.3) and apply positivity detection (Bernstein) plus bisection (§5.6). *Open:* choice of $N$ — $N=1$ or odd $N$ avoids the real-pole singularity but has the largest scalar undershoot; even $N$ keeps slab-end positivity for decay but has interior undershoot and real poles.
-4. **Decay heat:** line-oriented data file with loader/validator (§3.2); ship no ANS-5.1 numbers; the DCD option is an offline NNLS fit with non-negative coefficients. *Open:* confirmation that the project holds a licensed copy of ANSI/ANS-5.1-2014 (or will use an alternative public summation data set) and the exact number of terms/nuclides in the 2014 edition.
+3. **Slab control:** accuracy-based $h$; additionally guard the step by the growth rate (see below, §5.3) and apply positivity detection (Bernstein) plus bisection (§5.6). The step guard applies to all $N$ and uses the largest real growth rate of the coupled linearised system: $h\omega\le p_N/2$ for even $N$, $h\omega\le\mathsf z^*_N$ ($1.50/3.24/5.03/6.81$ for $N=1/3/5/7$) for odd $N$ (§5.3). *Open:* choice of $N$ — odd $N$ has no real pole but a smaller interior-positivity limit and the largest scalar undershoot; even $N$ has real poles.
+4. **Decay heat:** line-oriented data file with loader/validator (§3.2); ship no ANS-5.1 numbers; the DCD option is an offline NNLS fit with non-negative coefficients. *Decision (lead):* the default data are public evaluated-library data delivered through #30 (the repository is MIT); ANSI/ANS-5.1 enters only through a user-supplied licensed file that is never committed. *Open:* the exact public data set and its term count (#30).
 5. **Feedback interface:** observables $z_r$ as weighted averages with user-given weights; $\mathcal R_r$ with analytic derivatives; the heat-source shapes $\psi$ and direct-heating fractions $\eta$ as inputs. *Open:* source of weights and tables for the APR1400 model (L8).
-6. **Jacobian/preconditioning:** analytic blocks (§6.2); kinetics as an exact-LU block in the block-Jacobi preconditioner; monitor GMRES iterations vs feedback strength.
+6. **Jacobian/preconditioning:** analytic blocks (§6.2E, binding; §6.2 for the alternative R); kinetics as an exact-LU block in the block-Jacobi preconditioner; monitor GMRES iterations vs feedback strength.
 
 ---
 
@@ -756,12 +767,12 @@ All use the illustrative six-group set (Keepin-type thermal-U-235 $\beta_i=(2.15
 
 * D. L. Hetrick, *Dynamics of Nuclear Reactors*, University of Chicago Press, 1971.
 * G. R. Keepin, *Physics of Nuclear Kinetics*, Addison-Wesley, 1965.
-* J. Ott and R. W. Neuhold, *Introductory Nuclear Reactor Dynamics*, American Nuclear Society, 1985.
+* K. O. Ott and R. J. Neuhold, *Introductory Nuclear Reactor Dynamics*, American Nuclear Society, 1985.
 * ANSI/ANS-5.1-2014, *Decay Heat Power in Light Water Reactors*, American Nuclear Society (licensed; no data reproduced here).
 * P. Lesaint and P.-A. Raviart, "On a finite element method for solving the neutron transport equation", in *Mathematical Aspects of Finite Elements in Partial Differential Equations*, Academic Press, 1974, pp. 89–123 (C. de Boor, ed.).
 * E. Hairer and G. Wanner, *Solving Ordinary Differential Equations II. Stiff and Differential-Algebraic Problems*, 2nd ed., Springer, 1996 (Radau IIA, Padé approximants/order stars, stage order, DAEs).
-* C. Bolley and M. Crouzeix, "Conservation de la positivité lors de la discrétisation des problèmes d'évolution paraboliques", RAIRO Anal. Numér. 12 (1978), 237–245 (page numbers as recalled, not re-checked).
-* B. L. Ehle, "On Padé approximations to the exponential function and A-stable methods for the numerical solution of initial value problems", Research Report, University of Waterloo, 1969 (report number not recalled with certainty).
+* C. Bolley and M. Crouzeix, "Conservation de la positivité lors de la discrétisation des problèmes d'évolution paraboliques", RAIRO Anal. Numér. 12 (1978), no. 3, 237–245 (DOI 10.1051/m2an/1978120302371). Cited at statement level: unconditional positivity of a rational approximation forces order at most one.
+* B. L. Ehle, "On Padé approximations to the exponential function and A-stable methods for the numerical solution of initial value problems", Research Report CSRR 2010, Department of Applied Analysis and Computer Science, University of Waterloo, 1969.
 * G. Wanner, E. Hairer and S. P. Nørsett, "Order stars and stability theorems", BIT 18 (1978), 475–489.
 * M. C. Delfour, W. Hager and F. Trochu, "Discontinuous Galerkin methods for ordinary differential equations", Math. Comp. 36 (1981), 455–473.
-* K. Way and E. P. Wigner, "The rate of decay of fission products", Phys. Rev. 73 (1948), 1318.
+* K. Way and E. P. Wigner, "The rate of decay of fission products", Phys. Rev. 73 (1948), 1318–1330.
