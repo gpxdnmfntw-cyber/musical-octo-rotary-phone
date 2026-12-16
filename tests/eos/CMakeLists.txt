@@ -1,0 +1,1 @@
+stdg_add_test(test_if97_verification SOURCES test_if97_verification.cpp LIBS stdg_if97 LABELS eos)

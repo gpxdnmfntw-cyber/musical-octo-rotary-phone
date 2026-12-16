@@ -1,0 +1,388 @@
+// IAPWS-IF97: region selection, validity classification and inverse problems.
+// Owner: WP L2-R.
+//
+// Inverse problems (all one-dimensional, monotone on a mechanically/thermally stable
+// branch) are solved by a bracketed, safeguarded Newton iteration:
+//   1. bracketing: starting from an initial guess, step in the direction indicated by
+//      the residual with geometrically growing steps until the residual changes sign.
+//      Every sample must lie on a stable branch (derivative of the residual with the
+//      sign required by stability); otherwise the branch through the initial guess has
+//      no root and Error::no_solution is returned;
+//   2. refinement: Newton steps, replaced by bisection whenever the Newton iterate
+//      leaves the current bracket or does not halve the step (rtsafe-type safeguard,
+//      cf. Press et al., Numerical Recipes, 3rd ed., 2007, Sec. 9.4). The bracket
+//      shrinks monotonically, so the iteration always terminates; once in the basin
+//      of the simple root, convergence is quadratic.
+//   Stopping: |Newton/bisection step| <= 4 eps |x| (eps = machine epsilon), or an
+//   exact zero of the residual, or bracket width <= 4 eps |x|. At most 200 steps.
+// The returned derivatives are those of the equation at the converged (p,T) or
+// (rho,T); the residual |v(p,T) rho - 1| is then at round-off level (tests check
+// <= 1e-14).
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <utility>
+
+#include "stdg/eos/if97/if97.hpp"
+
+namespace stdg::eos::if97 {
+
+namespace {
+
+constexpr double eps = std::numeric_limits<double>::epsilon();
+/// Relative tolerance for comparisons with the saturation line and region
+/// boundaries in the validity classification (states computed by an inverse
+/// iteration land on the line only up to round-off).
+constexpr double boundary_rtol = 1.0e-11;
+
+bool le(double a, double b) { return a <= b + boundary_rtol * std::abs(b); }
+bool lt(double a, double b) { return a < b - boundary_rtol * std::abs(b); }
+
+bool all_finite(const Partials& P) {
+  for (int i = 0; i <= 3; ++i)
+    for (int j = 0; i + j <= 3; ++j)
+      if (!std::isfinite(P(i, j))) return false;
+  return true;
+}
+
+struct Eval {
+  double F = 0.0;
+  double dF = 0.0;
+  bool ok = false;
+};
+
+struct Root {
+  double x = 0.0;
+  int iterations = 0;
+};
+
+/// Safeguarded Newton on [a, b] with F(a) F(b) <= 0.
+template <class Fn>
+Expected<Root, Error> refine(Fn&& fn, double a, double b, double Fa, double Fb) {
+  if (Fa == 0.0) return Root{a, 0};
+  if (Fb == 0.0) return Root{b, 0};
+  // Orient so that F(xl) < 0 < F(xh).
+  double xl = Fa < 0.0 ? a : b;
+  double xh = Fa < 0.0 ? b : a;
+  double x = 0.5 * (a + b);
+  double dxold = std::abs(b - a);
+  double dx = dxold;
+  for (int it = 1; it <= 200; ++it) {
+    const Eval e = fn(x);
+    if (!e.ok) return unexpected(Error::non_finite);
+    if (e.F == 0.0) return Root{x, it};
+    if (e.F < 0.0)
+      xl = x;
+    else
+      xh = x;
+    const double xn = x - e.F / e.dF;
+    const double lo = std::min(xl, xh), hi = std::max(xl, xh);
+    const bool newton_ok = e.dF != 0.0 && std::isfinite(xn) && xn > lo && xn < hi &&
+                           std::abs(2.0 * e.F) <= std::abs(dxold * e.dF);
+    dxold = dx;
+    if (newton_ok) {
+      dx = x - xn;
+      x = xn;
+    } else {
+      dx = 0.5 * (xh - xl);
+      x = xl + dx;
+    }
+    const double tol = 4.0 * eps * std::max(std::abs(x), std::numeric_limits<double>::min());
+    if (std::abs(dx) <= tol || (hi - lo) <= tol) return Root{x, it};
+  }
+  return unexpected(Error::no_convergence);
+}
+
+/// Bracketing from x0 in the direction `dir` (+1/-1) with initial step `step`.
+/// `stable(e)` must hold at every sample. Returns (a, b, Fa, Fb, evaluations).
+struct Bracket {
+  double a, b, Fa, Fb;
+  int evals;
+};
+template <class Fn, class Stable>
+Expected<Bracket, Error> bracket_from(Fn&& fn, Stable&& stable, double x0, double step,
+                                           double xmin, double xmax) {
+  const Eval e0 = fn(x0);
+  if (!e0.ok) return unexpected(Error::non_finite);
+  if (!stable(e0)) return unexpected(Error::no_solution);
+  if (e0.F == 0.0) return Bracket{x0, x0, 0.0, 0.0, 1};
+  // Residuals are increasing on stable branches (by construction of callers):
+  // F > 0 -> go down, F < 0 -> go up.
+  const double dir = e0.F > 0.0 ? -1.0 : 1.0;
+  double x1 = x0, F1 = e0.F;
+  for (int k = 0; k < 200; ++k) {
+    const double x2 = std::clamp(x1 + dir * step, xmin, xmax);
+    step *= 2.0;
+    if (x2 == x1) return unexpected(Error::no_solution);
+    const Eval e2 = fn(x2);
+    if (!e2.ok) return unexpected(Error::non_finite);
+    if (!stable(e2)) return unexpected(Error::no_solution);
+    if ((e2.F > 0.0) != (F1 > 0.0) || e2.F == 0.0) return Bracket{x1, x2, F1, e2.F, k + 2};
+    x1 = x2;
+    F1 = e2.F;
+  }
+  return unexpected(Error::no_solution);
+}
+
+bool is_gibbs(Equation eq) { return eq != Equation::region3; }
+
+/// Equilibrium vapour quality of the state (p, h) (enthalpy-based), using the
+/// saturated liquid (region 1) and vapour (region 2) at T_s(p). Requires p <= p(623.15 K).
+double equilibrium_quality(double p, double h) {
+  const double Ts = Tsat(p);
+  const double h1 = properties(region1_gibbs(p, Ts)).h;
+  const double h2 = properties(region2_gibbs(p, Ts)).h;
+  return (h - h1) / (h2 - h1);
+}
+
+/// Metastable-vapour domain of IF97 Sec. 6.2: p <= 10 MPa, between the saturated-vapour
+/// line and the 5 % equilibrium-moisture line.
+bool in_metastable_vapour_domain(const Properties& pr) {
+  if (!(pr.T >= T_min && pr.T <= T_13 && pr.p > 0.0 && pr.p <= p_meta_max)) return false;
+  if (le(pr.p, psat(pr.T))) return false;  // stable side (or on the line)
+  return equilibrium_quality(pr.p, pr.h) >= 0.95;
+}
+
+bool stable_region2(double p, double T) {
+  if (!(p > 0.0)) return false;
+  if (T >= T_min && T <= T_13) return le(p, psat(T));
+  if (T > T_13 && T <= T_23_max) return le(p, p_b23(T));
+  if (T > T_23_max && T <= T_25) return le(p, p_max);
+  return false;
+}
+
+Expected<State, Error> finish(Equation eq, const GibbsState& gs, int iterations) {
+  if (!all_finite(gs.g)) return unexpected(Error::non_finite);
+  State st;
+  st.equation = eq;
+  st.gibbs = gs;
+  st.helmholtz = to_helmholtz(gs);
+  if (!all_finite(st.helmholtz.f)) return unexpected(Error::non_finite);
+  st.props = properties(gs);
+  st.validity = classify(eq, st.props);
+  st.iterations = iterations;
+  return st;
+}
+
+Expected<State, Error> finish(const HelmholtzState& hs, int iterations) {
+  if (!all_finite(hs.f)) return unexpected(Error::non_finite);
+  State st;
+  st.equation = Equation::region3;
+  st.helmholtz = hs;
+  st.props = properties(hs);
+  st.validity = classify(Equation::region3, st.props);
+  st.iterations = iterations;
+  return st;
+}
+
+/// Region 3: rho(p,T) on a branch. The density axis [0.5, 1400] kg/m^3 is scanned on
+/// 3000 logarithmically spaced points; candidate roots are the sign changes of
+/// p3(rho,T) - p with p increasing in rho (stable or metastable branch). The liquid
+/// branch takes the largest, the vapour branch the smallest candidate.
+Expected<Root, Error> region3_rho(double p, double T, Branch branch) {
+  if (branch == Branch::automatic) {
+    const bool liquid = (T < Tc && T >= T_min) ? p >= psat(T) : p >= pc;
+    branch = liquid ? Branch::liquid : Branch::vapour;
+  }
+  constexpr int N = 3000;
+  const double l0 = std::log(0.5), l1 = std::log(1400.0);
+  auto pres = [&](double rho) {
+    const HelmholtzState hs = region3_helmholtz(rho, T);
+    return Eval{rho * rho * hs.f(1, 0) - p,
+                2.0 * rho * hs.f(1, 0) + rho * rho * hs.f(2, 0),
+                std::isfinite(hs.f(1, 0)) && std::isfinite(hs.f(2, 0))};
+  };
+  double best_a = 0.0, best_b = 0.0, best_Fa = 0.0, best_Fb = 0.0;
+  bool found = false;
+  double ra = std::exp(l0);
+  Eval ea = pres(ra);
+  for (int k = 1; k < N; ++k) {
+    const double rb = std::exp(l0 + (l1 - l0) * static_cast<double>(k) / (N - 1));
+    const Eval eb = pres(rb);
+    if (ea.ok && eb.ok && ea.F <= 0.0 && eb.F > 0.0) {
+      if (!found || branch == Branch::liquid) {
+        best_a = ra, best_b = rb, best_Fa = ea.F, best_Fb = eb.F;
+      }
+      found = true;
+      if (branch == Branch::vapour) break;
+    }
+    ra = rb;
+    ea = eb;
+  }
+  if (!found) return unexpected(Error::no_solution);
+  auto r = refine(pres, best_a, best_b, best_Fa, best_Fb);
+  if (r) r->iterations += N;
+  return r;
+}
+
+/// Gibbs regions: p(rho,T) from v(p,T) = 1/rho. Unknown z = p (region 1) or ln p.
+/// Residual F = 1 - rho v(p,T) is increasing in z on a stable branch (g_pp < 0).
+Expected<std::pair<GibbsState, int>, Error> gibbs_p_from_rho(Equation eq, double rho,
+                                                                  double T, double p_guess) {
+  const bool logp = eq != Equation::region1;
+  auto to_p = [&](double z) { return logp ? std::exp(z) : z; };
+  auto fn = [&](double z) {
+    const double p = to_p(z);
+    const GibbsState gs = gibbs(eq, p, T);
+    Eval e;
+    e.F = 1.0 - rho * gs.g(1, 0);
+    e.dF = -rho * gs.g(2, 0) * (logp ? p : 1.0);
+    e.ok = std::isfinite(e.F) && std::isfinite(e.dF);
+    return e;
+  };
+  auto stable = [](const Eval& e) { return e.dF > 0.0; };
+  double p0 = p_guess;
+  if (!(p0 > 0.0)) {
+    if (eq == Equation::region1)
+      p0 = (T >= T_min && T <= T_13) ? std::max(psat(T), 1.0e5) : 10.0e6;
+    else
+      p0 = rho * R * T;
+  }
+  const double z0 = logp ? std::log(p0) : p0;
+  const double step = logp ? 0.25 : 1.0e6;
+  // Search interval: region 1 down to -1 GPa (liquid under tension) and up to 10 GPa;
+  // gas-type regions between 1e-6 Pa and 10 GPa.
+  const double zmin = logp ? std::log(1.0e-6) : -1.0e9;
+  const double zmax = logp ? std::log(1.0e10) : 1.0e10;
+  auto br = bracket_from(fn, stable, z0, step, zmin, zmax);
+  if (!br) return unexpected(br.error());
+  auto root = refine(fn, br->a, br->b, br->Fa, br->Fb);
+  if (!root) return unexpected(root.error());
+  return std::pair{gibbs(eq, to_p(root->x), T), br->evals + root->iterations};
+}
+
+}  // namespace
+
+Validity classify(Equation eq, const Properties& pr) {
+  if (!(pr.cv > 0.0) || !(pr.dpdrho_T > 0.0) || !(pr.w2 > 0.0)) return Validity::unstable;
+  const double p = pr.p, T = pr.T;
+  switch (eq) {
+    case Equation::region1: {
+      if (T >= T_min && T <= T_13 && le(p, p_max)) {
+        return lt(p, psat(T)) ? Validity::metastable : Validity::stable;
+      }
+      return Validity::extrapolated;
+    }
+    case Equation::region2: {
+      if (stable_region2(p, T)) return Validity::stable;
+      if (in_metastable_vapour_domain(pr)) return Validity::metastable;
+      return Validity::extrapolated;
+    }
+    case Equation::region2_meta: {
+      if (in_metastable_vapour_domain(pr)) return Validity::metastable;
+      return Validity::extrapolated;
+    }
+    case Equation::region3: {
+      if (T >= T_13 && T <= T_23_max && le(p, p_max) && !lt(p, p_b23(T))) {
+        if (T >= Tc) return Validity::stable;
+        const double ps = psat(T);
+        if (pr.rho > rhoc) return lt(p, ps) ? Validity::metastable : Validity::stable;
+        return le(p, ps) ? Validity::stable : Validity::metastable;
+      }
+      return Validity::extrapolated;
+    }
+    case Equation::region5: {
+      if (T >= T_25 && T <= T_max && p > 0.0 && le(p, p_max_5)) return Validity::stable;
+      return Validity::extrapolated;
+    }
+  }
+  return Validity::extrapolated;
+}
+
+Expected<Equation, Error> region_pT(double p, double T) {
+  if (!std::isfinite(p) || !std::isfinite(T) || !(T > 0.0))
+    return unexpected(Error::invalid_input);
+  if (!(p > 0.0) || T < T_min || T > T_max) return unexpected(Error::out_of_domain);
+  if (T <= T_25) {
+    if (p > p_max) return unexpected(Error::out_of_domain);
+    if (T <= T_13) return p >= psat(T) ? Equation::region1 : Equation::region2;
+    if (T <= T_23_max) return p > p_b23(T) ? Equation::region3 : Equation::region2;
+    return Equation::region2;
+  }
+  if (p > p_max_5) return unexpected(Error::out_of_domain);
+  return Equation::region5;
+}
+
+Expected<State, Error> evaluate_pT(double p, double T) {
+  const auto r = region_pT(p, T);
+  if (!r) return unexpected(r.error());
+  return evaluate_pT(*r, p, T);
+}
+
+Expected<State, Error> evaluate_pT(Equation eq, double p, double T, Branch branch) {
+  if (!std::isfinite(p) || !std::isfinite(T) || !(T > 0.0))
+    return unexpected(Error::invalid_input);
+  if (eq != Equation::region1 && !(p > 0.0)) return unexpected(Error::invalid_input);
+  if (is_gibbs(eq)) return finish(eq, gibbs(eq, p, T), 0);
+  const auto rho = region3_rho(p, T, branch);
+  if (!rho) return unexpected(rho.error());
+  return finish(region3_helmholtz(rho->x, T), rho->iterations);
+}
+
+Expected<State, Error> evaluate_rhoT(Equation eq, double rho, double T, double p_guess) {
+  if (!std::isfinite(rho) || !std::isfinite(T) || !(rho > 0.0) || !(T > 0.0))
+    return unexpected(Error::invalid_input);
+  if (!is_gibbs(eq)) return finish(region3_helmholtz(rho, T), 0);
+  const auto r = gibbs_p_from_rho(eq, rho, T, p_guess);
+  if (!r) return unexpected(r.error());
+  return finish(eq, r->first, r->second);
+}
+
+Expected<State, Error> evaluate_rho_e(Equation eq, double rho, double e, double T_guess) {
+  if (!std::isfinite(rho) || !std::isfinite(e) || !(rho > 0.0))
+    return unexpected(Error::invalid_input);
+  double T0 = T_guess;
+  if (!(T0 > 0.0)) {
+    switch (eq) {
+      case Equation::region1: T0 = 450.0; break;
+      case Equation::region2: T0 = 600.0; break;
+      case Equation::region2_meta: T0 = 450.0; break;
+      case Equation::region3: T0 = 700.0; break;
+      case Equation::region5: T0 = 1500.0; break;
+    }
+  }
+  double p_last = 0.0;
+  int inner = 0;
+  auto fn = [&](double T) {
+    Eval ev;
+    const auto st = evaluate_rhoT(eq, rho, T, p_last);
+    if (!st) return ev;  // ok = false
+    if (is_gibbs(eq)) p_last = st->props.p;
+    inner += st->iterations;
+    ev.F = st->props.u - e;
+    ev.dF = st->props.cv;
+    ev.ok = std::isfinite(ev.F) && std::isfinite(ev.dF);
+    return ev;
+  };
+  auto stable = [](const Eval& ev) { return ev.dF > 0.0; };
+  auto br = bracket_from(fn, stable, T0, 20.0, 1.0, 1.0e4);
+  if (!br) return unexpected(br.error() == Error::non_finite ? Error::no_solution
+                                                                  : br.error());
+  auto root = refine(fn, br->a, br->b, br->Fa, br->Fb);
+  if (!root) return unexpected(root.error());
+  auto st = evaluate_rhoT(eq, rho, root->x, p_last);
+  if (st) st->iterations = br->evals + root->iterations;
+  return st;
+}
+
+Expected<Saturation, Error> saturation_T(double T) {
+  if (!std::isfinite(T)) return unexpected(Error::invalid_input);
+  if (!(T >= T_min && T < Tc)) return unexpected(Error::out_of_domain);
+  Saturation sat;
+  sat.T = T;
+  sat.p = psat(T);
+  const bool low = T <= T_13;
+  const auto l = low ? evaluate_pT(Equation::region1, sat.p, T)
+                     : evaluate_pT(Equation::region3, sat.p, T, Branch::liquid);
+  const auto v = low ? evaluate_pT(Equation::region2, sat.p, T)
+                     : evaluate_pT(Equation::region3, sat.p, T, Branch::vapour);
+  if (!l) return unexpected(l.error());
+  if (!v) return unexpected(v.error());
+  if (!(l->props.rho > v->props.rho)) return unexpected(Error::no_solution);
+  sat.liquid = *l;
+  sat.vapour = *v;
+  return sat;
+}
+
+}  // namespace stdg::eos::if97
