@@ -42,7 +42,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `src/net/` | Network parsing, build, layout, time series |
 | `src/precond/` | Network preconditioner kernels |
 | `src/solver/` | KINSOL wrapper, block-Jacobi, dense LU, solver context |
-| `tests/` | Test harness (`tests/test_util.hpp`) and per-module tests: `cheb`, `core`, `dg`, `eos`, `euler`, `geom`, `net`, `precond`, `solver`, `verify` |
+| `tests/` | Test harness (`tests/test_util.hpp`) and per-module tests: `cheb`, `core`, `dg`, `eos`, `euler`, `geom`, `net`, `precond`, `solver`, `verify`, and `acc` (APR1400 acceptance checker, Python) |
 | `benchmarks/eos/` | EOS benchmark harness (`bench_eos`) and report script |
 | `cmake/Sundials.cmake` | Fetches and builds the pinned SUNDIALS; defines `stdg::sundials` |
 | `tools/ci/` | CI checks: `check_chebyshev_only.py` (D15) and `check_readme_sync.py` (README entries) |
@@ -57,7 +57,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `docs/verification/` | Verification case definitions (`L1.md`) |
 | `docs/eos/` | EOS benchmark protocol |
 | `docs/examples/` | Example input files (`docs/examples/net/`: networks) |
-| `app/apr1400/` | APR1400 application: plant inputs and data, steady-state driver, validation targets. So far only `app/apr1400/validation/steady-state.md` (DCD steady-state target values and the 1 % acceptance metric) |
+| `app/apr1400/` | APR1400 application: plant inputs and data, steady-state driver, validation targets. So far only `app/apr1400/validation/`: `steady-state.md` (DCD steady-state target values and the 1 % acceptance metric), `targets.json` (the same targets, machine-readable), `acceptance.py` (the checker that applies the metric to a results file and gives the M1 or M2 verdict), `consistency.py` (steady-state.md section 3 recomputed with the repository's IF97) |
 | `.github/` | CI workflow and pull request template |
 
 ## Build and test
@@ -111,6 +111,7 @@ Some scripts import further packages (for example `iapws` in the T3 checks); ins
   - [T5 radial conduction](docs/theory/T5-radial-conduction.md)
 - [docs/roadmap-dcd-steady.md](docs/roadmap-dcd-steady.md): roadmap to the APR1400 DCD steady state (gates M1 and M2, work packages, dependencies); decisions D21 and D22.
 - [app/apr1400/validation/steady-state.md](app/apr1400/validation/steady-state.md): DCD full-power steady-state target values with sources, and the acceptance metric.
+- [app/apr1400/validation/acceptance.md](app/apr1400/validation/acceptance.md): the acceptance checker, the target file and the results file format; tests in `tests/acc/` (ctest `acc_*`, Python 3 standard library only).
 - [docs/dg.md](docs/dg.md): implicit space-time DG slab for scalar conservation laws (L0-D).
 - [docs/solver.md](docs/solver.md): KINSOL backend and Newton–Krylov wrapper (L0-C).
 - [docs/euler.md](docs/euler.md): quasi-1D Euler kernels (L1-A).
