@@ -1,6 +1,7 @@
 // Pointwise flux, non-conservative terms and their Jacobians (WP L1-A, issue #38).
 
 #include <cmath>
+#include <initializer_list>
 
 #include "euler_test_util.hpp"
 

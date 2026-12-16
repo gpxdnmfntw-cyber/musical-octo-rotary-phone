@@ -1,6 +1,7 @@
 #pragma once
 // Shared helpers for the Euler kernel tests (WP L1-A, issue #38).
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <functional>
