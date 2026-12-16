@@ -1,0 +1,86 @@
+# decay-heat data set; '#' starts a comment; keys are case-sensitive; one record per line
+# format: docs/theory/T4-point-kinetics.md section 3.2 (format_version 1)
+# Fission-product decay heat after a fission pulse, PU241 thermal fission (ENDF/B-VIII.0 yields at 0.0253 eV), component: gamma ONLY (not a total decay-heat set; total = beta + gamma)
+#
+# SOURCE
+#   decay data : ENDF/B-VIII.0 radioactive decay sublibrary (ENDF/B-VIII.0     Material 1800, DIST-FEB18), MF8/MT457: half-lives, mean decay energies, branching ratios
+#   yields     : ENDF/B-VIII.0 neutron-induced fission product yields, nfy-094_Pu_241.endf (England-Rider, ENDF-349), MF8/MT454 independent yields
+#   E_rec      : ENDF/B-VIII.0 neutron sublibrary n-094_Pu_241.endf, MF1/MT458 at 0.0253 eV: ER = EFR+ENP+END+EGP+EGD+EB (total less neutrinos; capture gammas not included)
+#   obtained   : https://www.nndc.bnl.gov/endf-b8.0/zips/ENDF-B-VIII.0_{decay,nfy,neutrons}.zip (NNDC, official), retrieved 2026-12-16;
+#                zip SHA-256: ENDF-B-VIII.0_decay.zip 9087395f6d74fe35b47bb4c8b37ef53b44e67569196c933f835a53cdf8d03d5e, ENDF-B-VIII.0_nfy.zip 92c5371fdb21eecf4989f48828671b904186abc6386b3d7510c8fcee2ee5ffcf, ENDF-B-VIII.0_neutrons.zip a1cced11710eb36690c5ad7b64d414465c5849f5428904049c864e9beca28894;
+#                extracted files verified by SHA-256:
+#                decay sublibrary digest 3d7e8130f2a6795e022b3ac7e315eff7c682356d2e15849c4f7a6ba80100cff0
+#                nfy-094_Pu_241.endf cc8b16b267a89502989be7bda5b068a480d93a24da16ca95285915910a30e393
+#                n-094_Pu_241.endf 8fe214040ef887a285e2593c2ca30f5d794bb2474c26baf43bcea645312b5f25
+#   mirrors    : identical files in https://github.com/sandialabs/xsec@aaafe23d5f80a5eefbf49421a8e7ff591676c13a (fetch.py --mirror); github.com/SterlingButters/MCNP-Tool-Suite@e53e24fc2bd5e703f78bbf1ca7c2ff117c111725 bateman/decay: all 3821 files byte-identical; github.com/jlanversin/ONIX@7328dc6acf705827470819a4367ef2a98c642b74 onix/data/other_libs/ENDFVIII/original/ENDF-B-VIII.0_nfy: the four nfy files byte-identical
+#   terms      : ENDF/B-VIII.0 is public evaluated nuclear data produced by CSEWG and distributed free of charge by NNDC/BNL; neither the library files nor the NNDC download pages (checked 2026-12-16) state a licence restriction; NNDC asks users to cite D.A. Brown et al., Nucl. Data Sheets 148 (2018) 1. This file contains only numbers derived by the processing below (fitted coefficients) and public decay constants and energies; it reproduces no ENDF file and no ANSI/ANS-5.1 data.
+#
+# PROCESSING (tools/decay_heat, MIT)
+#   tool commit: 4594205d0828d0ae05df677cf0c514c8283b82fe
+#   summation  : Bateman equations dN/dt = A N, N(0) = independent yields, for all radioactive fission
+#                products (1009 nuclides; half-lives < 1e-05 s collapsed into their daughters);
+#                N(t) = exp(A t) N(0) by matrix exponentials and repeated squaring on the grid
+#                t = 0.1 s * 2^(k/16) up to 1e+09 s (see summation.py, selftest.py)
+#   components : beta = mean light-particle + heavy-particle energy (E_LP + E_HP),
+#                gamma = mean electromagnetic energy (E_EM)
+#   fit        : f(t) = sum_j alpha_j exp(-lambda_j t), alpha_j >= 0 by NNLS in relative norm on [0.1, 1e+09] s;
+#                lambda_j from a log grid (5/decade, 1e-10..30 /s) plus decay constants of dominant long-lived nuclides
+#   fit error  : max |rel err| 3.98e-03; per decade: 1e-01:1.4e-05 1e+00:4.4e-05 1e+01:5.1e-05 1e+02:4.3e-05 1e+03:2.9e-05 1e+04:1.4e-05 1e+05:1.8e-04 1e+06:2.3e-03 1e+07:3.4e-03 1e+08:4.0e-03
+#   energy     : sum(alpha/lambda) = 6.3431 MeV; summation 0.1..1e+09 s 6.2636 MeV, 0..inf 6.3440 MeV;
+#                MT458 EB+EGD = 12.980 MeV, EB = 6.580, EGD = 6.400
+#   validity   : fit range 0.1 s .. 1e9 s; fission-pulse, no neutron capture in fission products (capture_correction none);
+#                no uncertainty curve (alpha_sigma absent)
+#   actinide   : U-239 and Np-239 half-lives and mean decay energies (E_LP+E_EM+E_HP) from the same
+#                decay sublibrary; capture_per_fission r_c is reactor-specific and is NOT supplied here (written as 0)
+#
+format_version   1
+title            ENDF/B-VIII.0 summation, PU241 thermal fission pulse, gamma decay heat (exponential fit)
+source           summation calculation from ENDF/B-VIII.0 decay + fission yield sublibraries (tools/decay_heat @ 4594205d0828)
+placeholder      no
+energy_rec_J     3.235996337e-11
+energy_convention total
+nuclide          PU241
+group            PU241 2.034376121e-17 1.000000000e+01
+group            PU241 6.159113063e-16 6.309573445e+00
+group            PU241 9.176435172e-15 2.511886432e+00
+group            PU241 4.878040013e-15 1.584893192e+00
+group            PU241 2.186102104e-14 1.000000000e+00
+group            PU241 1.448036539e-14 6.309573445e-01
+group            PU241 2.264094127e-14 3.981071706e-01
+group            PU241 2.913081202e-15 2.511886432e-01
+group            PU241 1.218752607e-14 1.584893192e-01
+group            PU241 4.586199129e-15 1.000000000e-01
+group            PU241 4.341358893e-16 6.309573445e-02
+group            PU241 1.276393037e-15 3.981071706e-02
+group            PU241 2.388509323e-15 2.511886432e-02
+group            PU241 1.443030213e-15 1.584893192e-02
+group            PU241 5.282204041e-16 1.000000000e-02
+group            PU241 1.803873692e-16 6.309573445e-03
+group            PU241 1.323279641e-16 3.981071706e-03
+group            PU241 2.944720529e-17 2.511886432e-03
+group            PU241 5.814081175e-17 1.584893192e-03
+group            PU241 2.937198335e-17 1.000000000e-03
+group            PU241 2.668064259e-17 6.685447343e-04
+group            PU241 1.634093208e-17 5.323711064e-04
+group            PU241 1.537550955e-17 5.180472201e-04
+group            PU241 8.285920836e-19 2.058747017e-04
+group            PU241 1.980719099e-17 1.955722534e-04
+group            PU241 1.048095865e-18 1.000000000e-04
+group            PU241 3.511477730e-19 9.168613499e-05
+group            PU241 2.884152570e-19 4.911757232e-05
+group            PU241 5.496654366e-19 4.375929170e-05
+group            PU241 2.200799885e-19 2.511886432e-05
+group            PU241 3.000051686e-19 2.136968740e-05
+group            PU241 2.705985917e-20 1.149566443e-05
+group            PU241 1.760904517e-19 1.000000000e-05
+group            PU241 1.868992920e-21 2.918347331e-06
+group            PU241 5.234279849e-20 2.511886432e-06
+group            PU241 6.106967328e-21 7.306499829e-07
+group            PU241 1.281962333e-20 6.309573445e-07
+group            PU241 3.538246862e-22 1.371139431e-07
+group            PU241 1.684491450e-21 1.252894884e-07
+group            PU241 4.537281448e-23 2.511886432e-08
+group            PU241 9.866830766e-24 1.584893192e-08
+group            PU241 1.396402095e-24 1.000000000e-09
+group            PU241 3.030536980e-24 6.309573445e-10
+capture_correction  none

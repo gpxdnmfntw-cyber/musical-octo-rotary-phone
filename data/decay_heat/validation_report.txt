@@ -1,0 +1,77 @@
+Validation of the ENDF/B-VIII.0 summation data set (exponential fits) against fission decay-heat measurements
+measurements: IAEA CoNDERC fission archive (https://www-nds.iaea.org/conderc/fission; acknowledgement: IAEA Nuclear Data Section),
+read from its conversion https://github.com/nuclidahq/nis @ 96f0e99cca2e74f9e9877db3d3cee3e327ae8a60 (benchmarks/fission_decay_heat); five official CSV files checked identical;
+measured values are not reproduced here. C/E = calculated / measured; z = (C - E) / sigma_E.
+
+case                                   qty     n       t range [s] mean C/E    min    max  rms z
+U235_thermal / Dickens_pulse           beta   32      2.7- 1.2e+04    0.995  0.932  1.049   0.94
+U235_thermal / Dickens_pulse           gamma  32      2.7- 1.2e+04    1.027  0.889  1.190   2.16
+U235_thermal / Dickens_pulse           total  32      2.7- 1.2e+04    1.012  0.957  1.071   1.03
+U235_thermal / Jurney_20000            gamma  12       29- 1.5e+05    1.005  0.893  1.076   1.03
+U235_thermal / Lott_100                total  11       70-   3e+03    0.993  0.944  1.088   1.00
+U235_thermal / Lott_1000               total  13    2e+02-   2e+04    0.995  0.977  1.029   0.41
+U235_thermal / Lott_5000               total  15    3e+02-   7e+04    0.994  0.975  1.035   0.36
+U235_thermal / Lowell_pulse            beta   17     0.41-   4e+04    0.979  0.895  1.091   0.85
+U235_thermal / Lowell_pulse            gamma  19     0.25- 1.4e+04    0.969  0.745  1.632   5.04
+U235_thermal / MacMahon_10             beta   21       10- 1.5e+04    1.159  1.060  1.298   3.19
+U235_thermal / MacMahon_100            beta   31        4-   7e+04    1.143  1.017  1.343   2.73
+U235_thermal / MacMahon_1000           beta   34      3.5-   1e+05    1.154  1.001  1.352   3.03
+U235_thermal / MacMahon_10000          beta   34      3.5-   1e+05    1.236  1.037  1.550   4.25
+U235_thermal / MacMahon_100000         beta   31      3.5-   3e+04    1.252  1.081  1.462   4.84
+U235_thermal / McNair_10               beta   10        1-   1e+03    0.978  0.765  1.058   1.09
+U235_thermal / McNair_100              beta   12        1-   5e+03    1.032  0.880  1.090   1.45
+U235_thermal / McNair_1000             beta   13        1-   1e+04    1.054  0.938  1.112   1.69
+U235_thermal / McNair_10000            beta   16        1- 9.9e+04    1.048  0.947  1.104   1.50
+U235_thermal / McNair_100000           beta   18        1-   5e+05    1.042  0.952  1.110   1.32
+U235_thermal / Scobie_10000            beta   17       60-   2e+05    0.924  0.120  1.113   3.73
+U235_thermal / Scobie_100000           beta   16       60-   2e+05    1.020  0.911  1.211   1.46
+U235_thermal / Tobias_pulse            beta   31        1-   1e+05    0.977  0.858  1.035   0.64
+U235_thermal / Tobias_pulse            gamma  31        1-   1e+05    0.958  0.838  1.096   1.87
+U235_thermal / Tobias_pulse            total  31        1-   1e+05    0.968  0.851  1.042   1.51
+U235_thermal / Yarnell_20000           total  79       10-   1e+05    0.987  0.926  1.021   1.04
+U238_fast / Akiyama_pulse              beta   34       20- 2.3e+04    0.990  0.905  1.213   0.64
+U238_fast / Akiyama_pulse              gamma  34       20- 2.3e+04    0.955  0.867  0.992   0.88
+U238_fast / Akiyama_pulse              total  34       20- 2.3e+04    0.970  0.922  1.029   0.54
+U238_fast / Lowell_pulse               beta   19      0.4- 3.2e+04    0.950  0.835  1.137   1.65
+U238_fast / Lowell_pulse               gamma  14     0.33- 3.7e+04    1.102  0.811  2.312   9.30
+PU239_thermal / Dickens_pulse_series1  beta   15      2.7- 1.2e+02    0.981  0.966  1.014   0.49
+PU239_thermal / Dickens_pulse_series1  gamma  15      2.7- 1.2e+02    0.992  0.908  1.035   0.85
+PU239_thermal / Dickens_pulse_series1  total  15      2.7- 1.2e+02    0.987  0.945  1.010   0.47
+PU239_thermal / Dickens_pulse_series2  beta   15       23-   1e+03    0.991  0.934  1.024   0.61
+PU239_thermal / Dickens_pulse_series2  gamma  15       23-   1e+03    1.006  0.970  1.035   0.84
+PU239_thermal / Dickens_pulse_series2  total  15       23-   1e+03    0.999  0.961  1.023   0.60
+PU239_thermal / Dickens_pulse_series3  beta   13  3.5e+02- 1.2e+04    0.938  0.914  0.983   1.69
+PU239_thermal / Dickens_pulse_series3  gamma  13  3.5e+02- 1.2e+04    0.997  0.956  1.027   0.64
+PU239_thermal / Dickens_pulse_series3  total  13  3.5e+02- 1.2e+04    0.971  0.949  0.997   0.88
+PU239_thermal / Jurney_20000           gamma  12       29- 1.5e+05    1.011  0.945  1.042   0.61
+PU239_thermal / Lowell_pulse           beta   17      0.4- 4.1e+04    1.031  0.888  1.331   1.46
+PU239_thermal / Lowell_pulse           gamma  14        1- 3.2e+04    1.149  0.831  2.277  11.08
+PU239_thermal / McNair_10              beta    7       15-   1e+03    0.953  0.919  0.972   1.08
+PU239_thermal / McNair_100             beta    9       15-   5e+03    0.950  0.925  0.995   1.33
+PU239_thermal / McNair_1000            beta   10       15-   1e+04    0.936  0.907  0.954   1.59
+PU239_thermal / McNair_10000           beta   12       15- 4.9e+04    0.967  0.929  1.085   1.26
+PU239_thermal / McNair_100000          beta   13       15- 9.2e+04    0.997  0.908  1.247   1.73
+PU239_thermal / Tobias_pulse           beta   31        1-   1e+05    0.962  0.855  1.045   0.82
+PU239_thermal / Tobias_pulse           gamma  31        1-   1e+05    1.000  0.892  1.127   0.90
+PU239_thermal / Tobias_pulse           total  31        1-   1e+05    0.980  0.891  1.042   0.92
+PU239_thermal / Yarnell_20000          total  50       20-   1e+05    0.922  0.896  0.953   2.50
+PU241_thermal / Dickens_pulse          beta   31      2.7- 1.2e+04    0.968  0.927  1.039   0.69
+PU241_thermal / Dickens_pulse          gamma  31      2.7- 1.2e+04    1.006  0.959  1.058   0.55
+PU241_thermal / Dickens_pulse          total  31      2.7- 1.2e+04    0.987  0.961  1.020   0.62
+
+references:
+  Akiyama: M. Akiyama et al., J. Nucl. Sci. Technol. 24 (1982) 709-722 (gamma) and 803-816 (beta)
+  Dickens: J.K. Dickens et al., Fission product energy release for times following thermal-neutron fission of U235 between 2 and 14000 seconds, ORNL/NUREG-14 (1979); J.K. Dickens, ORNL/TM-10094 (1986)
+  Jurney: E. Jurney, P. Bendt, T. England, Fission product gamma spectra, LA-7620-MS (1979)
+  Lott: M. Lott, G. Lhiaubet, F. Defreche, Journal of Nuclear Energy 27 (1973) 597-605
+  Lowell: W.A. Schier, G.P. Couchell, DOE/ER/40723-4, University of Massachusetts Lowell (1997)
+  MacMahon: T.D. MacMahon, R. Wellum, H.W. Wilson, Journal of Nuclear Energy 24 (1970) 493-501
+  McNair: A. McNair et al., Journal of Nuclear Energy 23 (1969) 73-86 (U235) and 697-703 (Pu239)
+  Scobie: J. Scobie, R.D. Scott, H.W. Wilson, Journal of Nuclear Energy 25 (1971) 1-10
+  Tobias: A. Tobias, Derivation of decay heat benchmarks for U235 and Pu239 by a least squares fit to measured data, CEGB (1989)
+  Yarnell: J.L. Yarnell, P.J. Bendt, LA-NUREG-6713 (1977) and LA-7452-MS (1978)
+
+sanity check (U-235 thermal): ratio fit / Way-Wigner-type power law c t^-1.2 MeV/s per fission, t = 10 s .. 100 d
+  beta : ratio 0.63 .. 1.44  PASS (factor 2)
+  gamma: ratio 0.67 .. 1.76  PASS (factor 2)
+  total: ratio 0.78 .. 1.59  PASS (factor 2)
