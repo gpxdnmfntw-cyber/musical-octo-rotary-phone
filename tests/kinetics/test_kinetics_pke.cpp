@@ -1,0 +1,208 @@
+// Point kinetics with KINSOL (default tolerances): step and ramp reactivity against
+// independent references, slab-end order 2N+1, prompt jump, positivity, step guard
+// (T4 sections 5.2-5.6, 7). WP L2b-PK (#57).
+#include <cstdio>
+
+#include "pke_common.hpp"
+#include "test_util.hpp"
+
+using namespace pke;
+
+namespace {
+
+ref::Vec expm_apply(const KineticsModel& m, ref::ld rho, ref::ld T, const std::vector<real>& y0) {
+  const std::size_t n = y0.size();
+  const ref::Mat E = ref::expm(pke_matrix(m.dn, rho), n, T);
+  ref::Vec y(n, 0);
+  for (std::size_t i = 0; i < n; ++i)
+    for (std::size_t j = 0; j < n; ++j) y[i] += E[i * n + j] * y0[j];
+  return y;
+}
+
+template <std::size_t N>
+void step_orders(const KineticsModel& m, real rho, real T, std::initializer_list<int> Ks, double min_err) {
+  const auto y0 = m.steady_state(1.0);
+  const ref::Vec ex = expm_apply(m, rho, T, y0);
+  std::vector<double> en, ed;
+  for (const int K : Ks) {
+    const auto y = march_uniform<N>(m, [rho](real) { return rho; }, y0, T, K);
+    STDG_CHECK(!y.empty());
+    if (y.empty()) return;
+    en.push_back(static_cast<double>(std::abs(y[0] - ex[0]) / std::abs(ex[0])));
+    ed.push_back(static_cast<double>(std::abs(y[1] - ex[1]) / std::abs(ex[1])));
+  }
+  std::printf("  step N=%zu rho=%g:", N, rho);
+  for (std::size_t k = 0; k < en.size(); ++k) std::printf(" n %.2e d1 %.2e |", en[k], ed[k]);
+  std::printf("\n   rates n:");
+  for (std::size_t k = 1; k < en.size(); ++k) std::printf(" %.2f", rate(en[k - 1], en[k]));
+  std::printf("\n");
+  // asymptotic rate 2N+1 on every pair above round-off
+  for (std::size_t k = 1; k < en.size(); ++k)
+    if (en[k] > min_err) STDG_CHECK(rate(en[k - 1], en[k]) > 2.0 * N + 1 - 0.25);
+}
+
+}  // namespace
+
+// Linear step: the reference is the long-double matrix exponential. For constant coefficients
+// DG(N) is the (N, N+1) Pade approximant (T4 Prop. 5.2), so the slab-end order is 2N+1.
+STDG_TEST(step_reactivity_order_2N_plus_1) {
+  KineticsModel m;
+  m.dn = keepin(1e-3);  // prompt mode resolved by the slabs: asymptotic regime
+  step_orders<1>(m, 0.003, 1.0, {4, 8, 16, 32, 64}, 1e-13);
+  step_orders<2>(m, 0.003, 1.0, {4, 8, 16, 32}, 1e-13);
+  step_orders<3>(m, 0.003, 1.0, {2, 4, 8, 16}, 1e-13);
+}
+
+// Realistic Lambda = 2e-5 s: step to rho = beta/2 against the matrix exponential, including the
+// prompt jump (T4 Prop. 5.6): n(0+) -> beta/(beta - rho) = 2 in the limit Lambda -> 0.
+STDG_TEST(step_reactivity_realistic_lambda) {
+  KineticsModel m;
+  m.dn = keepin(2e-5);
+  const real beta = m.dn.beta_total(), rho = 0.5 * beta;
+  const auto y0 = m.steady_state(1.0);
+  for (const real T : {0.05, 1.0, 10.0}) {
+    const ref::Vec ex = expm_apply(m, rho, T, y0);
+    const auto y = march_uniform<3>(m, [rho](real) { return rho; }, y0, T, static_cast<int>(std::ceil(T / 2.5e-4)));
+    STDG_CHECK(!y.empty());
+    const double e = static_cast<double>(std::abs(y[0] - ex[0]) / ex[0]);
+    std::printf("  rho = beta/2, N=3, h=2.5e-4: T=%g n=%.10f exact=%.10Lf rel.err %.2e\n", T, y[0], ex[0], e);
+    STDG_CHECK(e < 1e-9);
+  }
+  // prompt jump: after a few prompt periods n ~ 2 (plus slow delayed growth)
+  const ref::Vec ex = expm_apply(m, rho, 0.05, y0);  // 8 prompt periods Lambda/(beta - rho)
+  STDG_CHECK(std::abs(ex[0] - 2.0) < 0.05);
+}
+
+// Linear ramp rho = 0.004 t (T4 5.4 table, Lambda = 2e-5 s, T = 0.8 s). The reference is a 4-stage
+// Gauss-Legendre IRK in long double. The slab-end errors of u(1^-) reproduce the T4 table
+// computed by the independent Python prototype (docs/theory/checks/t4_galerkin.py).
+STDG_TEST(ramp_reactivity_vs_gauss_irk_and_T4_table) {
+  KineticsModel m;
+  m.dn = keepin(2e-5);
+  const auto y0 = m.steady_state(1.0);
+  const real T = 0.8;
+  const ref::GaussIRK irk(4);
+  const auto& dn = m.dn;
+  auto f = [&](ref::ld t, const ref::Vec& y) {
+    ref::Mat A = pke_matrix(dn, 0.004L * t);
+    ref::Vec r(7, 0);
+    for (std::size_t i = 0; i < 7; ++i)
+      for (std::size_t j = 0; j < 7; ++j) r[i] += A[i * 7 + j] * y[j];
+    return r;
+  };
+  auto jac = [&](ref::ld t, const ref::Vec&) { return pke_matrix(dn, 0.004L * t); };
+  ref::Vec ye(y0.begin(), y0.end());
+  const int steps = 16000;
+  for (int k = 0; k < steps; ++k) ye = irk.step(f, jac, T * k / steps, ye, T / steps);
+  // T4 table (slab-end u(1^-) relative error of n): {4, 16, 64} slabs
+  const double t4[3][3] = {{8.0e-3, 4.0e-4, 1.1e-5}, {5.6e-4, 5.5e-6, 1.3e-8}, {3.0e-5, 4.7e-8, 9.5e-12}};
+  auto run = [&](auto tag, int row) {
+    constexpr std::size_t N = decltype(tag)::value;
+    int c = 0;
+    std::printf("  ramp N=%zu:", N);
+    for (const int K : {4, 16, 64}) {
+      const auto y = march_uniform<N>(m, [](real t) { return 0.004 * t; }, y0, T, K);
+      STDG_CHECK(!y.empty());
+      if (y.empty()) return;
+      const double e = static_cast<double>(std::abs(y[0] - ye[0]) / ye[0]);
+      const double ed = static_cast<double>(std::abs(y[1] - ye[1]) / ye[1]);
+      std::printf(" K=%d n %.2e (T4 %.1e) d1 %.2e |", K, e, t4[row][c], ed);
+      // agreement with the T4 prototype to its two printed digits
+      STDG_CHECK(std::abs(e - t4[row][c]) <= 0.06 * t4[row][c] + 2e-13);
+      // the precursors stay several orders more accurate than n (T4 Obs. 5.5a)
+      STDG_CHECK(ed < 1e-2 * e);
+      ++c;
+    }
+    std::printf("\n");
+  };
+  run(std::integral_constant<std::size_t, 1>{}, 0);
+  run(std::integral_constant<std::size_t, 2>{}, 1);
+  run(std::integral_constant<std::size_t, 3>{}, 2);
+}
+
+// T4 5.6: no negative n for a scram of rho = -5 beta for any h (N <= 3), single slab from
+// equilibrium; a deep scram (-15 beta, N = 1, h = 1.5 ms) gives a negative slab-end n, flagged by
+// the Bernstein report; four sub-slabs (bisection, T4 remedy 2) restore positivity.
+STDG_TEST(positivity_scram) {
+  KineticsModel m;
+  m.dn = keepin(2e-5);
+  const real beta = m.dn.beta_total();
+  const auto y0 = m.steady_state(1.0);
+  auto scan = [&](auto tag) {
+    constexpr std::size_t N = decltype(tag)::value;
+    for (const real h : {1e-5, 1e-4, 5e-4, 1e-3, 2e-3, 5e-3, 1e-2, 0.1, 1.0}) {
+      const auto y = march_uniform<N>(m, [beta](real) { return -5 * beta; }, y0, h, 1);
+      STDG_CHECK(!y.empty() && y[0] > 0);
+      for (std::size_t i = 1; i < y.size(); ++i) STDG_CHECK(y[i] > 0);
+    }
+  };
+  scan(std::integral_constant<std::size_t, 1>{});
+  scan(std::integral_constant<std::size_t, 2>{});
+  scan(std::integral_constant<std::size_t, 3>{});
+
+  const real rho = -15 * beta, h = 1.5e-3;
+  std::vector<SlabRecord> rec;
+  const auto y1 = march_uniform<1>(m, [rho](real) { return rho; }, y0, h, 1, true, &rec);
+  const ref::Vec ex = expm_apply(m, rho, h, y0);
+  std::printf("  N=1 rho=-15 beta h=1.5 ms: n_end %.4e (exact %.4Le), Bernstein ratio %.3e\n", y1[0], ex[0],
+              rec.back().bernstein_ratio);
+  STDG_CHECK(y1[0] < 0);
+  STDG_CHECK(rec.back().bernstein_ratio < 0 && rec.back().bernstein_var == 0);
+  const auto y4 = march_uniform<1>(m, [rho](real) { return rho; }, y0, h, 4, true, &rec);
+  std::printf("  four sub-slabs: n_end %.4e\n", y4[0]);
+  STDG_CHECK(y4[0] > 0);
+  STDG_CHECK(std::abs(y4[0] - static_cast<double>(ex[0])) < 0.1 * static_cast<double>(ex[0]));
+}
+
+// T4 5.3 step guard: supercritical step, N = 2, requested slab of 60 s. Without the guard
+// h omega_0 > p_2 and the slab-end value flips sign. With the guard the slab is split so that
+// h omega <= p_2/2, and the result is positive and accurate.
+STDG_TEST(step_guard_supercritical) {
+  KineticsModel m;
+  m.dn = keepin(2e-5);
+  const real rho = 0.003;  // ~460 pcm
+  const auto y0 = m.steady_state(1.0);
+  std::size_t dim = 0;
+  const auto A = core_linearisation(m, y0, rho, dim);
+  const real om = growth_rate(A, dim).omega_real;
+  const real T = 60;
+  std::printf("  omega_0 = %.5f 1/s, h omega = %.2f, p_2 = %.4f\n", om, T * om, pade_real_pole(2));
+  STDG_CHECK(T * om > pade_real_pole(2));
+  const auto ybad = march_uniform<2>(m, [rho](real) { return rho; }, y0, T, 1, false);
+  STDG_CHECK(!ybad.empty() && ybad[0] < 0);
+  std::vector<SlabRecord> rec;
+  const auto y = march_uniform<2>(m, [rho](real) { return rho; }, y0, T, 1, true, &rec);
+  const ref::Vec ex = expm_apply(m, rho, T, y0);
+  std::printf("  guarded: %zu sub-slabs, n_end %.6e exact %.6Le\n", rec.size(), y[0], ex[0]);
+  const std::size_t expect = static_cast<std::size_t>(std::ceil(T * om / step_guard_limit<2>()));
+  STDG_CHECK(rec.size() == expect);
+  for (const auto& r : rec) STDG_CHECK(r.h * om <= step_guard_limit<2>() * (1 + 1e-12));
+  STDG_CHECK(y[0] > 0);
+  // The guard bounds sign and stability, not accuracy: at h omega = p_2/2 the per-slab error of
+  // R_2 is 8e-3 (T4 5.3), so five slabs give a few per cent.
+  STDG_CHECK(std::abs(y[0] - static_cast<double>(ex[0])) < 0.05 * static_cast<double>(ex[0]));
+}
+
+// Prompt-jump limit Lambda = 0 (T4 Prop. 5.7): the DAE slab solve is regular and the result is
+// the Lambda -> 0 limit of the Lambda > 0 solutions (difference O(Lambda)).
+STDG_TEST(prompt_jump_limit) {
+  KineticsModel m0;
+  m0.dn = keepin(0.0);
+  const real beta = m0.dn.beta_total(), rho = 0.5 * beta;
+  const auto y0 = m0.steady_state(1.0);
+  const auto ya = march_uniform<2>(m0, [rho](real) { return rho; }, y0, 0.1, 1);
+  STDG_CHECK(!ya.empty());
+  std::vector<double> d;
+  for (const real L : {1e-7, 1e-8, 1e-9}) {
+    KineticsModel m = m0;
+    m.dn.Lambda = L;
+    const auto y = march_uniform<2>(m, [rho](real) { return rho; }, y0, 0.1, 1);
+    d.push_back(std::abs(y[0] - ya[0]) / ya[0]);
+  }
+  std::printf("  |n(Lambda) - n(0)|/n: %.2e %.2e %.2e; n(0) = %.6f\n", d[0], d[1], d[2], ya[0]);
+  STDG_CHECK(d[1] < d[0] / 5 && d[2] < d[1] / 5);
+  // quasi-static level: n ~ beta/(beta - rho) = 2 right after the jump (slow growth on top)
+  STDG_CHECK(ya[0] > 2.0 && ya[0] < 2.1);
+}
+
+int main() { return stdg::test::run_all(); }

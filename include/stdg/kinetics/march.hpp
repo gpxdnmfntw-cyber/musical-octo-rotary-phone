@@ -1,0 +1,404 @@
+#pragma once
+// Standalone driver: slab-by-slab march of the point-kinetics block with KINSOL, optionally
+// coupled monolithically to a small system through the T4 border interface. WP L2b-PK (#57).
+//
+// Per slab the nonlinear system is solved by KINSOL with default tolerances (D16). The solver
+// is given:
+//   - the exact Jacobian-vector product;
+//   - an exact right preconditioner: the inverse of the Jacobian at the iterate KINSOL passes in.
+//     It is refreshed whenever that iterate changes, so each Krylov solve gives the exact Newton
+//     step. Standalone, it is the structured block solve of KineticsSlab::Factorization; coupled,
+//     it is a dense LU of the bordered Jacobian;
+//   - the unknown scaling and the residual scaling, both defined by the discretisation.
+//     u_scale is 1/magnitude (KineticsSlab::unknown_magnitudes): per variable the largest of
+//     |y^-|, its equilibrium at the slab's amplitude scale, and eps times its equilibrium at
+//     n = 1. The default KINSOL tolerance then acts relative to each variable's own size, so
+//     decay-heat tails and subcritical amplitudes far below full power stay resolved.
+//     f_scale is 1/(absolute row sum of the Jacobian with columns scaled by the magnitudes),
+//     evaluated at the initial guess. The scaled residual is then the residual relative to the
+//     size of its row, measured in units of the unknowns.
+// No tolerance or acceptance threshold is chosen here.
+//
+// Step guard (T4 5.3). Before each requested slab the largest real growth rate omega of the
+// core linearisation is computed at the upwind state, for the extreme rho_ext over the slab's
+// padded nodes, with the feedback reactivity frozen at the upwind observables. If
+// h omega > step_guard_limit<N>(), the slab is split into equal sub-slabs that satisfy the bound.
+// The coupled system's own modes are not part of this omega; they need the linearisation of the
+// coupled system (L3).
+//
+// Output: the slab-end value u(t_{n+1}^-) (T4 5.4 default). The slab-end recovery (5.3) is not
+// implemented, because its selection criterion is not derived. Positivity: Bernstein bounds of
+// n, the precursors, the poisons and the total decay power are recorded per slab (report only,
+// D16).
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <limits>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "stdg/kinetics/slab.hpp"
+#include "stdg/kinetics/step_guard.hpp"
+#include "stdg/solver/dense_lu.hpp"
+#include "stdg/solver/kinsol_solver.hpp"
+
+namespace stdg::kinetics {
+
+/// The other side of the border (e.g. heat structures and fluid): unknowns X over the slab.
+template <std::size_t N>
+class Coupling {
+public:
+  virtual ~Coupling() = default;
+  [[nodiscard]] virtual index_t size() const = 0;
+  /// Magnitudes of the unknowns (for KINSOL scaling).
+  [[nodiscard]] virtual std::vector<real> magnitudes() const = 0;
+  virtual void set_slab(real t0, real h) = 0;
+  virtual void initial_guess(std::span<real> X) const = 0;
+  /// Called with the converged slab solution before the march moves on.
+  virtual void accept(std::span<const real> X) = 0;
+  /// Observable coefficients z (num_observables (N+1)) and dz/dX (row-major, z x size()).
+  virtual void observables(std::span<const real> X, std::span<real> z, std::span<real> dzdX) const = 0;
+  /// Residual of the coupled rows given the fission and decay power series (N+1 each).
+  virtual void residual(std::span<const real> X, std::span<const real> p_fis, std::span<const real> p_dh,
+                        std::span<real> R) const = 0;
+  /// dR/dX (size()^2) and dR/d(p_fis, p_dh) (size() x 2(N+1)), row-major.
+  virtual void jacobian(std::span<const real> X, std::span<const real> p_fis, std::span<const real> p_dh,
+                        std::span<real> JXX, std::span<real> JXp) const = 0;
+};
+
+struct MarchOptions {
+  bool step_guard = true;
+  solver::Strategy strategy = solver::Strategy::line_search;
+};
+
+struct SlabRecord {
+  real t0 = 0, h = 0;
+  std::vector<real> Y;      ///< kinetics coefficients
+  std::vector<real> X;      ///< coupled unknowns (empty standalone)
+  std::vector<real> y_end;  ///< slab-end state
+  real power_end = 0;       ///< P/P0 at the slab end
+  long newton = 0, krylov = 0;
+  real omega = -std::numeric_limits<real>::infinity();  ///< guard growth rate (real)
+  real max_real_part = -std::numeric_limits<real>::infinity();
+  /// Smallest Bernstein coefficient relative to the largest, over n, d_i, poisons and the
+  /// total decay power (report only; >= 0 certifies non-negativity of all of them).
+  real bernstein_ratio = 1;
+  index_t bernstein_var = -1;  ///< variable attaining it (-1: total decay power)
+};
+
+template <std::size_t N>
+class PointKineticsMarch {
+public:
+  static constexpr std::size_t n1 = N + 1;
+
+  PointKineticsMarch(solver::Context& ctx, KineticsSlab<N> slab, MarchOptions opt = {},
+                     Coupling<N>* coupling = nullptr)
+      : ctx_(&ctx), slab_(std::move(slab)), opt_(opt), cpl_(coupling), facj_(slab_) {
+    nk_ = static_cast<std::size_t>(slab_.size());
+    nx_ = cpl_ ? static_cast<std::size_t>(cpl_->size()) : 0;
+    nz_ = static_cast<std::size_t>(slab_.observable_size());
+    expects(nz_ == 0 || cpl_ != nullptr, "PointKineticsMarch: feedback observables need a Coupling");
+    y_.assign(static_cast<std::size_t>(slab_.num_vars()), 0.0);
+    build_solver();
+  }
+
+  // the factorization objects hold a pointer to slab_
+  PointKineticsMarch(const PointKineticsMarch&) = delete;
+  PointKineticsMarch& operator=(const PointKineticsMarch&) = delete;
+
+  void set_state(real t, std::vector<real> y) {
+    expects(y.size() == y_.size(), "PointKineticsMarch::set_state: size");
+    t_ = t;
+    y_ = std::move(y);
+  }
+  [[nodiscard]] real time() const noexcept { return t_; }
+  [[nodiscard]] const std::vector<real>& state() const noexcept { return y_; }
+  [[nodiscard]] const std::vector<SlabRecord>& records() const noexcept { return rec_; }
+  [[nodiscard]] KineticsSlab<N>& slab() noexcept { return slab_; }
+  [[nodiscard]] const std::string& last_failure() const noexcept { return failure_; }
+  void keep_records(bool on) { keep_ = on; }
+
+  /// Advance by h (split by the step guard if needed). Returns false on a failed slab solve.
+  bool advance(real h) {
+    expects(h > 0, "PointKineticsMarch::advance: h > 0");
+    index_t nsub = 1;
+    real om = -std::numeric_limits<real>::infinity(), mr = om;
+    if (opt_.step_guard && !slab_.prescribed_amplitude()) {
+      const GrowthRate g = growth_at(t_, h);
+      om = g.omega_real;
+      mr = g.max_real_part;
+      if (om > 0) {
+        const real lim = step_guard_limit<N>();
+        if (h * om > lim) nsub = static_cast<index_t>(std::ceil(h * om / lim));
+      }
+    }
+    const real hs = h / static_cast<real>(nsub);
+    for (index_t s = 0; s < nsub; ++s) {
+      const real t1 = (s + 1 == nsub) ? t_ + (h - hs * static_cast<real>(s)) : t_ + hs;
+      if (!one_slab(t1 - t_, om, mr)) return false;
+    }
+    return true;
+  }
+
+  /// March to t_end in uniform slabs of (at most) h.
+  bool run(real t_end, real h) {
+    while (t_ < t_end * (1 - 4 * std::numeric_limits<real>::epsilon()) && t_end - t_ > 0) {
+      const real step = std::min(h, t_end - t_);
+      if (!advance(step)) return false;
+    }
+    return true;
+  }
+
+private:
+  GrowthRate growth_at(real t, real h) const {
+    // extreme rho_ext over the slab's padded nodes (the largest gives the largest growth rate,
+    // the inhour root being increasing in rho), feedback frozen at the upwind observables
+    const auto& x = GalerkinOps<N>::nodes();
+    real rho = -std::numeric_limits<real>::infinity();
+    for (const real xi : x) rho = std::max(rho, rho_ext_at(t + 0.5 * h * (xi + 1)));
+    rho += feedback_rho_upwind();
+    std::size_t dim = 0;
+    const auto A = core_linearisation(slab_.model(), y_, rho, dim);
+    return growth_rate(A, dim);
+  }
+  real rho_ext_at(real t) const { return slab_.rho_ext(t); }
+  real feedback_rho_upwind() const { return fb_upwind_; }
+
+  bool one_slab(real h, real om, real mr) {
+    slab_.set_slab(t_, h, y_);
+    if (cpl_) cpl_->set_slab(t_, h);
+    jac_ok_ = false;  // the slab changed: the cached Jacobian is stale
+    std::vector<real> u(nx_ + nk_);
+    if (cpl_) cpl_->initial_guess(std::span<real>(u).subspan(0, nx_));
+    slab_.initial_guess(std::span<real>(u).subspan(nx_, nk_));
+    const solver::SolveResult r = kin_->solve(u);
+    if (!r.converged()) {
+      failure_ = r.message;
+      return false;
+    }
+    const auto Y = std::span<const real>(u).subspan(nx_, nk_);
+    SlabRecord rec;
+    rec.t0 = t_;
+    rec.h = h;
+    rec.y_end = slab_.end_values(Y);
+    rec.newton = r.stats.nonlinear_iterations;
+    rec.krylov = r.stats.linear_iterations;
+    rec.omega = om;
+    rec.max_real_part = mr;
+    std::vector<real> pf(n1), pd(n1);
+    slab_.power(Y, pf, pd);
+    for (std::size_t k = 0; k < n1; ++k) rec.power_end += pf[k] + pd[k];
+    positivity_report(Y, pd, rec);
+    if (cpl_) {
+      const auto X = std::span<const real>(u).subspan(0, nx_);
+      std::vector<real> z(nz_), dz(nz_ * nx_);
+      cpl_->observables(X, z, dz);
+      fb_upwind_ = upwind_feedback(z);
+      cpl_->accept(X);
+      if (keep_) rec.X.assign(X.begin(), X.end());
+    }
+    if (keep_) rec.Y.assign(Y.begin(), Y.end());
+    y_ = rec.y_end;
+    t_ += h;
+    rec_.push_back(std::move(rec));
+    return true;
+  }
+
+  real upwind_feedback(std::span<const real> z) const {
+    // sum_r R_r(z_r(t_{n+1}^-)): the observables' slab-end values
+    real s = 0;
+    for (std::size_t r = 0; r * n1 < z.size(); ++r) {
+      real zr = 0;
+      for (std::size_t k = 0; k < n1; ++k) zr += z[r * n1 + k];
+      s += slab_.feedback()[r].value(zr);
+    }
+    return s;
+  }
+
+  void positivity_report(std::span<const real> Y, std::span<const real> pd, SlabRecord& rec) const {
+    const Layout& L = slab_.layout();
+    auto test = [&](std::span<const real> c, index_t var) {
+      const BernsteinBounds b = bernstein_bounds(c);
+      const real ratio = b.max_abs > 0 ? b.min / b.max_abs : 0.0;
+      if (ratio < rec.bernstein_ratio) {
+        rec.bernstein_ratio = ratio;
+        rec.bernstein_var = var;
+      }
+    };
+    for (index_t v = 0; v < L.core(); ++v) test(Y.subspan(static_cast<std::size_t>(v) * n1, n1), v);
+    if (slab_.model().decay_heat) test(pd, -1);
+  }
+
+  void build_solver() {
+    solver::NonlinearProblem p;
+    p.size = static_cast<index_t>(nx_ + nk_);
+    p.residual = [this](std::span<const real> u, std::span<real> f) {
+      eval_residual(u, f);
+      return solver::CallbackStatus::ok;
+    };
+    // The preconditioner is the exact inverse of the Jacobian at the iterate KINSOL passes in
+    // (refreshed whenever that iterate changes), so every Krylov solve gives the exact Newton step.
+    p.prec_setup = [this](std::span<const real> u, std::span<const real>) {
+      return ensure_jacobian(u) ? solver::CallbackStatus::ok : solver::CallbackStatus::unrecoverable;
+    };
+    p.prec_solve = [this](std::span<const real> u, std::span<const real>, std::span<real> v) {
+      if (!ensure_jacobian(u)) return solver::CallbackStatus::unrecoverable;
+      if (cpl_) {
+        solver::lu_solve(dense_lu_, static_cast<index_t>(nx_ + nk_), dense_piv_, v);
+      } else {
+        facj_.solve_in_place(v);
+      }
+      return solver::CallbackStatus::ok;
+    };
+    p.jac_times_vec = [this](std::span<const real> u, std::span<const real> v, std::span<real> jv, bool) {
+      if (!ensure_jacobian(u)) return solver::CallbackStatus::unrecoverable;
+      if (cpl_) {
+        const std::size_t n = nx_ + nk_;
+        for (std::size_t i = 0; i < n; ++i) {
+          real s = 0;
+          for (std::size_t j = 0; j < n; ++j) s += jv_dense_[i * n + j] * v[j];
+          jv[i] = s;
+        }
+      } else {
+        facj_.apply(v, jv);
+      }
+      return solver::CallbackStatus::ok;
+    };
+    p.scaling = [this](std::span<const real> u0, std::span<real> us, std::span<real> fs) { scaling(u0, us, fs); };
+    solver::KinsolOptions ko;  // KINSOL default tolerances (D16)
+    ko.strategy = opt_.strategy;
+    kin_ = std::make_unique<solver::KinsolSolver>(*ctx_, std::move(p), ko);
+  }
+
+  void eval_residual(std::span<const real> u, std::span<real> f) {
+    const auto X = u.subspan(0, nx_);
+    const auto Y = u.subspan(nx_, nk_);
+    std::vector<real> z(nz_);
+    if (cpl_) {
+      std::vector<real> dz(nz_ * nx_);
+      cpl_->observables(X, z, dz);
+      std::vector<real> pf(n1), pd(n1);
+      slab_.power(Y, pf, pd);
+      cpl_->residual(X, pf, pd, f.subspan(0, nx_));
+    }
+    slab_.residual(Y, z, f.subspan(nx_, nk_));
+  }
+
+  /// Dense bordered Jacobian [[dRX/dX, dRX/dp Jp], [dRK/dz dz/dX, J_KK]].
+  void assemble_dense(std::span<const real> u, std::vector<real>& J) const {
+    const std::size_t n = nx_ + nk_;
+    J.assign(n * n, 0.0);
+    const auto X = u.subspan(0, nx_);
+    const auto Y = u.subspan(nx_, nk_);
+    std::vector<real> z(nz_), dz(nz_ * nx_);
+    cpl_->observables(X, z, dz);
+    std::vector<real> pf(n1), pd(n1);
+    slab_.power(Y, pf, pd);
+    std::vector<real> JXX(nx_ * nx_), JXp(nx_ * 2 * n1), Jp(2 * n1 * nk_), Jz(nk_ * nz_), JKK(nk_ * nk_);
+    cpl_->jacobian(X, pf, pd, JXX, JXp);
+    slab_.power_jacobian(Jp);
+    slab_.jacobian_observables(Y, z, Jz);
+    slab_.jacobian(Y, z, JKK);
+    for (std::size_t i = 0; i < nx_; ++i) {
+      for (std::size_t j = 0; j < nx_; ++j) J[i * n + j] = JXX[i * nx_ + j];
+      for (std::size_t c = 0; c < nk_; ++c) {
+        real s = 0;
+        for (std::size_t q = 0; q < 2 * n1; ++q) s += JXp[i * 2 * n1 + q] * Jp[q * nk_ + c];
+        J[i * n + nx_ + c] = s;
+      }
+    }
+    for (std::size_t r = 0; r < nk_; ++r) {
+      for (std::size_t j = 0; j < nx_; ++j) {
+        real s = 0;
+        for (std::size_t q = 0; q < nz_; ++q) s += Jz[r * nz_ + q] * dz[q * nx_ + j];
+        J[(nx_ + r) * n + j] = s;
+      }
+      for (std::size_t c = 0; c < nk_; ++c) J[(nx_ + r) * n + nx_ + c] = JKK[r * nk_ + c];
+    }
+  }
+
+public:
+  /// Dense bordered Jacobian at u (coupled mode; for tests and diagnostics).
+  [[nodiscard]] std::vector<real> dense_jacobian(std::span<const real> u) const {
+    std::vector<real> J;
+    assemble_dense(u, J);
+    return J;
+  }
+  /// Residual at u (coupled layout [X | Y]); the slab must have been set.
+  void residual(std::span<const real> u, std::span<real> f) { eval_residual(u, f); }
+  /// Prepare the current slab without solving (diagnostics).
+  void prepare_slab(real h) {
+    jac_ok_ = false;
+    slab_.set_slab(t_, h, y_);
+    if (cpl_) cpl_->set_slab(t_, h);
+  }
+
+private:
+  /// Assemble (and factorize) the exact Jacobian at u unless it is already the current one.
+  bool ensure_jacobian(std::span<const real> u) {
+    if (jac_ok_ && std::equal(u.begin(), u.end(), jac_u_.begin(), jac_u_.end())) return jac_info_ == 0;
+    jac_u_.assign(u.begin(), u.end());
+    jac_ok_ = true;
+    if (cpl_) {
+      assemble_dense(u, jv_dense_);
+      dense_lu_ = jv_dense_;
+      dense_piv_.assign(nx_ + nk_, 0);
+      jac_info_ = solver::lu_factor(dense_lu_, static_cast<index_t>(nx_ + nk_), dense_piv_);
+    } else {
+      facj_.assemble(u, {});
+      jac_info_ = facj_.info();
+    }
+    return jac_info_ == 0;
+  }
+
+  void scaling(std::span<const real> u0, std::span<real> us, std::span<real> fs) {
+    std::vector<real> mag(nx_ + nk_);
+    if (cpl_) {
+      const auto mx = cpl_->magnitudes();
+      std::copy(mx.begin(), mx.end(), mag.begin());
+    }
+    const auto mk = slab_.unknown_magnitudes();
+    std::copy(mk.begin(), mk.end(), mag.begin() + static_cast<std::ptrdiff_t>(nx_));
+    for (std::size_t i = 0; i < mag.size(); ++i) us[i] = 1.0 / mag[i];
+    std::vector<real> rs(nx_ + nk_);
+    if (cpl_) {
+      std::vector<real> J;
+      assemble_dense(u0, J);
+      const std::size_t n = nx_ + nk_;
+      for (std::size_t i = 0; i < n; ++i) {
+        real s = 0;
+        for (std::size_t j = 0; j < n; ++j) s += std::abs(J[i * n + j]) * mag[j];
+        rs[i] = s;
+      }
+    } else {
+      jac_ok_ = false;
+      (void)ensure_jacobian(u0);  // a singular block shows up in prec_setup
+      facj_.scaled_row_norms(mag, rs);
+    }
+    for (std::size_t i = 0; i < rs.size(); ++i) fs[i] = rs[i] > 0 ? 1.0 / rs[i] : 1.0;
+  }
+
+  solver::Context* ctx_;
+  KineticsSlab<N> slab_;
+  MarchOptions opt_;
+  Coupling<N>* cpl_;
+  typename KineticsSlab<N>::Factorization facj_;
+  std::vector<real> jac_u_;
+  bool jac_ok_ = false;
+  index_t jac_info_ = 0;
+  std::size_t nk_ = 0, nx_ = 0, nz_ = 0;
+  std::unique_ptr<solver::KinsolSolver> kin_;
+  std::vector<real> dense_lu_, jv_dense_;
+  std::vector<index_t> dense_piv_;
+  std::vector<real> y_;
+  real t_ = 0;
+  std::vector<SlabRecord> rec_;
+  bool keep_ = true;
+  std::string failure_;
+  real fb_upwind_ = 0;
+};
+
+}  // namespace stdg::kinetics

@@ -1,0 +1,12 @@
+set(_kin_defs STDG_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+stdg_add_test(test_kinetics_data SOURCES test_kinetics_data.cpp LIBS stdg::kinetics LABELS kinetics)
+target_compile_definitions(test_kinetics_data PRIVATE ${_kin_defs})
+stdg_add_test(test_kinetics_ops SOURCES test_kinetics_ops.cpp LIBS stdg::kinetics LABELS kinetics)
+stdg_add_test(test_kinetics_jacobian SOURCES test_kinetics_jacobian.cpp LIBS stdg::kinetics LABELS kinetics)
+target_compile_definitions(test_kinetics_jacobian PRIVATE ${_kin_defs})
+if(TARGET stdg::solver)
+  stdg_add_test(test_kinetics_pke SOURCES test_kinetics_pke.cpp LIBS stdg::kinetics stdg::solver LABELS kinetics)
+  stdg_add_test(test_kinetics_poisons_dh SOURCES test_kinetics_poisons_dh.cpp LIBS stdg::kinetics stdg::solver
+                LABELS kinetics)
+  target_compile_definitions(test_kinetics_poisons_dh PRIVATE ${_kin_defs})
+endif()
