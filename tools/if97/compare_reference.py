@@ -210,6 +210,14 @@ def main():
                 "supplementary equation", a.exe, "2m", band, ref95)
         compare(f"Metastable vapour, subcooling {lo}-{hi} K, p <= 10 MPa: region-2 basic "
                 "equation", a.exe, "2", band, ref95)
+    # Baseline: IF97 vs IAPWS-95 in the stable states next to saturation.
+    base = [(p, T) for p in np.exp(cheb(math.log(psat(273.16)), math.log(10e6), n))
+            for T in m97._TSat_P(p * 1e-6) + cheb(0.0, 5.0, n // 4)[1:]]
+    compare("Baseline: stable vapour, superheat 0-5 K, p <= 10 MPa: region 2", a.exe, "2",
+            base, ref95)
+    base = [(p, T) for p in np.exp(cheb(math.log(1e4), math.log(psat(623.15)), n))
+            for T in m97._TSat_P(p * 1e-6) - cheb(0.0, 5.0, n // 4)[1:]]
+    compare("Baseline: stable liquid, subcooling 0-5 K: region 1", a.exe, "1", base, ref95)
     # Above 10 MPa only the basic equation is available.
     pts = [(p, T) for p in cheb(10e6, psat(623.15) * (1 - 1e-6), n // 2)
            for T in m97._TSat_P(p * 1e-6) - cheb(0.0, 15.0, n // 2)[1:]]
