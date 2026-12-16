@@ -52,6 +52,14 @@ Targets:
 - `kinsol_solver.hpp` — `NonlinearProblem`, `KinsolOptions` (`PtcOptions`,
   `BlockLuOptions`), `KinsolSolver`, `SolveResult`/`SolveStats`, `SolverError`,
   `CallbackStatus`, `constraint::`.
+- `scaling.hpp` — header-only solver scaling of PLAN.md D17 (ADR 0017), shared by every
+  slab (`stdg::dg::SlabSystem`, `stdg::precond::SlabScaling`, the L1-B system slab):
+  `unit_roundoff`, `rounding_bound(n)` ($\gamma_n$), `kinsol_default_fnormtol()`,
+  `kinsol_initial_guess_factor` (0.01), `d17_floor(T, n)` $=100\gamma_nT/u^{1/3}$,
+  `residual_group_max(r, group, B)`, and
+  `d17_scales(U, T, B, n_ops, u_scale, f_scale, ptc_mass)`:
+  $u_{scale}=1/U$, $f_{scale}=1/\max(B,100\gamma_nT/u^{1/3})$, PTC mass $T/U$.
+  See "Solver scaling (D17)" below.
 
 ## Usage
 
@@ -82,8 +90,8 @@ p.block_jacobian = [&](std::span<const real> u, std::span<const real> f, sv::Blo
 sv::KinsolOptions opt;
 opt.strategy = sv::Strategy::line_search;       // or ::newton, ::fixed_point
 opt.krylov = sv::KrylovMethod::spgmr;           // or ::spfgmr
-opt.fnorm_tol = 1e-10;                          // on ||f_scale * F||_inf
-opt.f_scale = ...; opt.u_scale = ...;           // make scaled F and u O(1)
+// KINSOL default tolerances (D16); the scaling defines what they mean (D17):
+p.scaling = [&](auto u0, auto u_scale, auto f_scale) { /* d17_scales(U, T, B, n, ...) */ };
 opt.ptc.mode = sv::PtcMode::fallback;           // pseudo-transient fallback, see below
 opt.constraints.assign(n, sv::constraint::none);
 // e.g. opt.constraints[i_alpha] = sv::constraint::positive;
@@ -101,13 +109,14 @@ if (!r.converged()) { /* reduce slab size, ... */ }
   | `SolveStatus` | Meaning |
   |---|---|
   | `converged` | `KIN_SUCCESS`/`KIN_INITIAL_GUESS_OK` with finite residual norm, or `KIN_STEP_LT_STPTOL` with $\|D_fF\|_2\le$ `fnorm_tol` |
-  | `stalled` | `KIN_STEP_LT_STPTOL` with the residual above the tolerance (step test fired first) |
+  | `converged_step` | `KIN_STEP_LT_STPTOL` with the residual above the tolerance after a full Newton step with a current Jacobian (the step is the error estimate; D17) |
+  | `stalled` | `KIN_STEP_LT_STPTOL` with the residual above the tolerance after a shortened step (backtrack, rejected evaluation, constraints, step cap) |
   | `nonfinite_residual` | NaN/Inf in the residual that KINSOL could not step around; `nonfinite_index` = first bad component |
   | `preconditioner_failed` | preconditioner setup failed (`KIN_LSETUP_FAIL`; `failed_block`/`failed_block_health` = first rejected element block) or $P^{-1}v$ was non-finite and a rebuild did not help |
   | `inadmissible_state` | the residual returned `inadmissible`/`recoverable` and KINSOL could not step around it |
   | `failed` | any other KINSOL failure (`KIN_MAXITER_REACHED`, `KIN_LINESEARCH_NONCONV`, …) |
 
-  `converged()` is `status == converged`; `flag` keeps the raw KINSOL flag,
+  `converged()` is true for `converged` and `converged_step`; `flag` keeps the raw KINSOL flag,
   `message` the status, flag name and diagnostics, `fnorm_tol` the effective
   tolerance (KINSOL's default $u_{round}^{1/3}$ if not set). Non-convergence is
   not an exception because the time-slab driver must react to it
@@ -116,8 +125,8 @@ if (!r.converged()) { /* reduce slab size, ... */ }
   `std::expected` was not used: Clang 18 with libstdc++ 13 (our CI pair) does
   not provide it.
   With SUNDIALS 7.9.0, `KINStop` tests the residual before the step, so a
-  `KIN_STEP_LT_STPTOL` return always has $\|D_fF\|_\infty>$ `fnorm_tol`; in
-  practice it is therefore always `stalled`.
+  `KIN_STEP_LT_STPTOL` return always has $\|D_fF\|_\infty>$ `fnorm_tol`; it is
+  `converged_step` or `stalled` depending on whether the last step was a full Newton step.
 - **Non-finite residuals.** KINSOL's norms drop NaN (a NaN residual at the
   initial guess would otherwise be reported as `KIN_INITIAL_GUESS_OK`, and an
   all-Inf residual did not terminate). The wrapper scans every residual after
@@ -239,6 +248,37 @@ reaches the root $-1.7693$ in 9 accepted steps.
   the next `solve()`. (KINSOL floors the maximum Newton step at 1: smaller
   positive values behave like 1.)
 
+### Solver scaling (D17)
+
+PLAN.md D17 (ADR 0017, assessment in issue #76): SI unknowns; two diagonal vectors at the
+solver boundary, recomputed every slab from the slab-start state $u_0$ (the canonical
+predictor) through the `scaling` hook:
+
+$$u_{scale}=1/U,\qquad f_{scale}=1/S,\quad S=\max\bigl(B,\;100\,\gamma_n T/u^{1/3}\bigr),\qquad T=|J(u_0)|\,U,$$
+
+with $U$ the magnitude of each unknown ($A\alpha_k\rho_k(1,c_k,c_k^2)$ for a fluid phase,
+`stdg::euler::magnitude`), $B$ the largest predictor residual $|F(u_0)|$ per component and field,
+$\gamma_n$ the rounding bound of one residual entry with the kernel's declared operation count
+$n$, and 100 the inverse of KINSOL's initial-guess factor 0.01. With the default tolerances a
+transient slab is solved to $u^{1/3}$ of its predictor residual, and a slab whose predictor
+residual is at round-off ($\le\gamma_nT$) is accepted at iteration 0 — and no other slab is.
+Wrapper support:
+
+- `NonlinearProblem::ptc_mass` (hook, called after `scaling`) and `PtcOptions::mass`: the PTC
+  mass matrix; D17 uses $\mathrm{diag}(T/U)$ instead of the default $u_{scale}/f_{scale}$, which
+  would inherit $B$.
+- `SolveStats::initial_guess_returns`: number of `KIN_INITIAL_GUESS_OK` returns (a slab that
+  did not move); gate LM-3 asserts it is 0 in a slow ramp.
+- `SolveStatus::converged_step` (`converged()` is true): `KIN_STEP_LT_STPTOL` with the residual
+  above `fnorm_tol` after a *full* Newton step with a current Jacobian/preconditioner (no
+  backtrack in the last line search, no rejected residual evaluation, no constraints, step not
+  capped by `max_newton_step`): the step is then the error estimate. Any shortened step is
+  still `stalled`.
+
+Tests: `test_solver_scaling` (formulas), `test_kinsol_d17` (counter, mass hook and option),
+`test_kinsol_robustness` (full step → `converged_step`, capped step → `stalled`), and the gates
+in `tests/verify/test_verify_lowmach.cpp` (docs/verification/L1.md LM-1, LM-3).
+
 ### Conditioning safeguards of the block LU
 
 `BlockJacobi::factorize(BlockLuOptions)` (used by the wrapper with
@@ -277,9 +317,11 @@ single size check per call.
 | `test_kinsol_basic` | 2×2 system with closed-form root; Broyden tridiagonal ($n=60$) with manufactured root: JFNK, block-Jacobi, exact $Jv$, SPFGMR; reuse/move; exceptions from residual, preconditioner setup, preconditioner solve and $Jv$ rethrown; singular block reported with its index; non-uniform `u_scale`/`f_scale` (variables 1.5e5 and 2e-3); unrecoverable status; input validation (incl. fixed point + constraints) |
 | `test_kinsol_bratu` | 1D Bratu, closed-form solution: Krylov iterations with/without block-Jacobi; observed FD order 2.000; near the fold ($\lambda=3.4$) with SPFGMR |
 | `test_kinsol_constraints` | $\ln|u|=\ln c$: unconstrained Newton converges to the spurious root $-c$, with `positive`/`nonnegative` constraints to $+c$, residual never evaluated at $u\le0$; infeasible guess rejected |
-| `test_kinsol_robustness` | NaN in one component at the root, all-NaN, all-±Inf: `nonfinite_residual` after one evaluation (time-bounded); Inf after a Newton overshoot: rejected and recovered by step halving; NaN in a fixed-point map; `KIN_STEP_LT_STPTOL` → `stalled`; $u_0=0$ with the default max step converges, with KINSOL's step cap (1) fails |
+| `test_kinsol_robustness` | NaN in one component at the root, all-NaN, all-±Inf: `nonfinite_residual` after one evaluation (time-bounded); Inf after a Newton overshoot: rejected and recovered by step halving; NaN in a fixed-point map; `KIN_STEP_LT_STPTOL` after a full Newton step → `converged_step`, after a capped step → `stalled`; $u_0=0$ with the default max step converges, with KINSOL's step cap (1) fails |
 | `test_kinsol_globalization` | inadmissible full step halved (2 flagged evaluations, root 1/2); 6 halvings needed: `KIN_REPTD_SYSFUNC_ERR` after exactly 5; inadmissible initial guess; hole inside the line search: `KIN_SYSFUNC_FAIL`; cubic $u^3-2u+2$: Newton and line search fail, PTC fallback/only converge to $-1.76929$; PTC with JFNK, exact $Jv$, block-Jacobi (whole and per-block hook, identical iteration counts), shift-aware user preconditioner; scaled PTC; PTC failure reported; no PTC after a failed first evaluation; exceptions; scaling hook and setters; conditioning statistics; $10^{-300}$ pivot rejected with block index and reason; overflowing $P^{-1}v$ reported; NaN in $P^{-1}v$ cured by a rebuild |
 | `test_kinsol_anderson` | Contractive fixed-point map: plain FP 2525 iterations, Anderson(3/5/10) 466/253/56; solution agrees with Newton within the a-posteriori contraction bound |
+| `test_kinsol_d17` | `initial_guess_returns` counts `KIN_INITIAL_GUESS_OK`; PTC mass hook called once per solve with `PtcOptions::mass` preset, mass changes the PTC flow, invalid masses rejected |
+| `test_solver_scaling` | D17 helper (`scaling.hpp`): $\gamma_n$, floor, group maxima, scale vectors entry by entry |
 
 Bratu, $n=200$, $\lambda=1$, GMRES without restart, line search, preconditioner
 rebuilt every Newton step, $\|F\|_{scaled}\le10^{-10}$:

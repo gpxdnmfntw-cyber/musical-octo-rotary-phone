@@ -154,6 +154,15 @@ KinsolSolver kin(ctx, sys.problem({Preconditioner::line, /*exact_jv=*/true}), op
   the Krylov solver (or to a later Schur/bordering step, T1 Rem. 5.5).
 - Block sizes may differ between components (different $N$, number of variables $m$, or a
   heat structure's radial degree); `solver::BlockJacobi` supports that.
+- **Solver scaling (PLAN.md D17).** A component that overrides `magnitude(u0, self, U)` (and
+  `residual_fields`, `operation_count`) is scaled by `SlabSystem` itself at every solve:
+  $u_{scale}=1/U$, $f_{scale}=1/\max(B,100\gamma_nT/u^{1/3})$ with $B$ the largest
+  $|F(u_0)|$ per residual field of the component, $T=|J|U$ from its line Jacobian (or its
+  element blocks), and the PTC mass $T/U$ (`NonlinearProblem::ptc_mass`); helper
+  `stdg/solver/scaling.hpp`. $u_0$, the initial guess, must be the canonical predictor.
+  Couplings to other components are not in $T$. Components without `magnitude` keep their own
+  `scaling()`; `ScalarSlab` keeps the L0 rule of §2 (unchanged). Cross-checked against
+  `stdg::precond::SlabScaling` in `tests/verify/test_verify_lowmach.cpp`.
 - `test_dg_solver.multi_component_system` solves an advection pipe ($N=3$) and a Burgers pipe
   ($N=2$) in one KINSOL vector and reproduces the separate solves to $10^{-13}$.
 
