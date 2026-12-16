@@ -1,0 +1,135 @@
+#pragma once
+// One KINSOL system per space-time slab, assembled from several components. Owner: WP L0-D.
+//
+// A slab of the full plant model (PLAN.md D2, D8, D9) contains several kinds of unknowns
+// that are solved monolithically: space-time DG coefficients of every pipe, of every
+// radial heat structure, point-kinetics coefficients, junction states. Each of them is a
+// SlabComponent that owns a contiguous range of the global unknown vector (element-blocked
+// inside the range, D11) and contributes
+//   * its residual rows, computed from a read-only view of the WHOLE vector (SlabState),
+//     so that coupling terms (wall heat flux, reactivity feedback, junction states) can
+//     read other components' unknowns;
+//   * a partition of its unknowns into preconditioner blocks and the diagonal blocks
+//     dF_own/du_own (element-block Jacobi; off-component coupling is left to the Krylov
+//     solver);
+//   * optionally the directional derivative F'(u) v of its rows (exact J v);
+//   * optionally its "line" Jacobian: for a 1D component (pipe) the exact diagonal block
+//     dF_own/du_own is (cyclic) block tridiagonal in the element index (T1 Prop. 5.2), and
+//     its direct solve is the line preconditioner of T1 Rem. 5.5 / contract C10.
+// SlabSystem concatenates the components and produces one solver::NonlinearProblem.
+// See docs/dg.md for the design rationale.
+
+#include <span>
+#include <vector>
+
+#include "stdg/core.hpp"
+#include "stdg/dg/block_tridiagonal.hpp"
+#include "stdg/solver/block_jacobi.hpp"
+#include "stdg/solver/kinsol_solver.hpp"
+
+namespace stdg::dg {
+
+/// Read-only view of a global slab vector, split by component.
+class SlabState {
+public:
+  SlabState(std::span<const real> all, std::span<const index_t> offsets) noexcept
+      : all_(all), off_(offsets) {}
+  /// Unknowns of component c.
+  [[nodiscard]] std::span<const real> of(index_t c) const {
+    const auto i = static_cast<std::size_t>(c);
+    return all_.subspan(static_cast<std::size_t>(off_[i]),
+                        static_cast<std::size_t>(off_[i + 1] - off_[i]));
+  }
+  [[nodiscard]] std::span<const real> all() const noexcept { return all_; }
+
+private:
+  std::span<const real> all_;
+  std::span<const index_t> off_;
+};
+
+/// A part of the slab system owning a contiguous range of unknowns.
+class SlabComponent {
+public:
+  SlabComponent() = default;
+  SlabComponent(const SlabComponent&) = default;
+  SlabComponent& operator=(const SlabComponent&) = default;
+  SlabComponent(SlabComponent&&) = default;
+  SlabComponent& operator=(SlabComponent&&) = default;
+  virtual ~SlabComponent() = default;
+
+  /// Number of unknowns owned.
+  [[nodiscard]] virtual index_t size() const = 0;
+  /// Partition of the own unknowns into contiguous preconditioner blocks (sum == size()).
+  [[nodiscard]] virtual std::vector<index_t> block_sizes() const = 0;
+  /// r <- own residual rows at the state u (u spans all components; `self` is this
+  /// component's index in u).
+  virtual void residual(const SlabState& u, index_t self, std::span<real> r) const = 0;
+  /// Fill the own diagonal blocks P.block(first_block + k), k = 0..block_sizes().size()-1
+  /// (blocks are zero on entry).
+  virtual void block_jacobian(const SlabState& u, index_t self, solver::BlockJacobi& P,
+                              index_t first_block) const = 0;
+  /// Line structure of the own diagonal Jacobian block, if the component provides it.
+  struct LineShape {
+    bool available = false;
+    bool periodic = false;
+  };
+  [[nodiscard]] virtual LineShape line_shape() const { return {}; }
+  /// Fill T (sized block_sizes().size() rows of the common block size; zero on entry) with
+  /// the own diagonal Jacobian block. Called only if line_shape().available.
+  virtual void line_jacobian(const SlabState& /*u*/, index_t /*self*/,
+                             BlockTridiagonal& /*T*/) const {}
+  /// Scaling of the own unknowns and residual rows for KINSOL (PLAN.md D16), computed from
+  /// the initial guess u0 at the start of every solve. Spans are the own slices, preset
+  /// to 1. KINSOL stops when ||f_scale F||_inf <= uround^(1/3) (default fnormtol) or
+  /// ||u_scale du|| <= uround^(2/3) (default scsteptol); the component chooses the scales
+  /// so that these defaults mean "converged" for its discretization (see ScalarSlab).
+  virtual void scaling(const SlabState& /*u0*/, index_t /*self*/, std::span<real> /*u_scale*/,
+                       std::span<real> /*f_scale*/) const {}
+  /// Optional: jv <- own rows of F'(u) v. Return false if not provided.
+  virtual bool jacobian_times_vector(const SlabState& /*u*/, const SlabState& /*v*/,
+                                     index_t /*self*/, std::span<real> /*jv*/) const {
+    return false;
+  }
+};
+
+/// Concatenation of components into one nonlinear system.
+class SlabSystem {
+public:
+  /// Register a component (non-owning; it must outlive the system and every problem made
+  /// from it). Returns its index; unknowns are laid out in registration order.
+  index_t add(SlabComponent& c);
+
+  [[nodiscard]] index_t size() const noexcept { return off_.back(); }
+  [[nodiscard]] index_t num_components() const noexcept {
+    return static_cast<index_t>(comp_.size());
+  }
+  /// Offset of component c in the global vector.
+  [[nodiscard]] index_t offset(index_t c) const { return off_.at(static_cast<std::size_t>(c)); }
+  [[nodiscard]] std::span<real> slice(std::span<real> all, index_t c) const;
+  [[nodiscard]] std::span<const real> slice(std::span<const real> all, index_t c) const;
+
+  /// Whole residual F(u).
+  void residual(std::span<const real> u, std::span<real> f) const;
+
+  enum class Preconditioner {
+    none,
+    block_jacobi,  ///< exact element blocks (solver::BlockJacobi via KINSOL block_jacobian)
+    line,          ///< exact (cyclic) block-tridiagonal solve per component (line_jacobian)
+  };
+  struct ProblemOptions {
+    Preconditioner preconditioner = Preconditioner::block_jacobi;
+    /// Exact J v from the components (default; else KINSOL's difference quotient). The exact
+    /// tangent is linearized at the current iterate with fixed branches (T1 C10); a
+    /// difference quotient differentiates max(), |.|, Godunov cases across their kinks.
+    bool exact_jv = true;
+  };
+  /// Nonlinear problem for KINSOL. Captures `this` (the system must outlive the solver).
+  [[nodiscard]] solver::NonlinearProblem problem(ProblemOptions opt) const;
+
+private:
+  std::vector<SlabComponent*> comp_;
+  mutable std::vector<BlockTridiagonal> lines_;  // line preconditioner storage
+  std::vector<index_t> off_{0};
+};
+
+}  // namespace stdg::dg
