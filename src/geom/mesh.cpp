@@ -1,5 +1,6 @@
 // Mapping of the centerline onto the 1D mesh (WP L0-B, issue #3).
 
+#include <algorithm>
 #include <cmath>
 
 #include "stdg/geom/centerline.hpp"
@@ -7,11 +8,18 @@
 
 namespace stdg::geom {
 
-std::vector<real> aligned_breakpoints(const Centerline& cl, real h_max) {
+std::vector<real> aligned_breakpoints(const Centerline& cl, real h_max, Align align) {
   expects(h_max > 0.0, "h_max must be positive");
   std::vector<real> span_edges;
   span_edges.push_back(0.0);
-  for (real c : cl.corner_arclengths()) span_edges.push_back(c);
+  if (align == Align::corners) {
+    for (real c : cl.corner_arclengths()) span_edges.push_back(c);
+  } else if (align == Align::forced) {
+    for (real c : cl.forced_break_arclengths()) span_edges.push_back(c);
+  } else {
+    const auto& pe = cl.patch_arclengths();
+    for (std::size_t k = 1; k + 1 < pe.size(); ++k) span_edges.push_back(pe[k]);
+  }
   span_edges.push_back(cl.length());
   std::vector<real> b;
   b.push_back(0.0);
@@ -28,6 +36,16 @@ MeshGeometry map_to_mesh(const Centerline& cl, std::span<const real> breaks, int
                          const Vec3& gravity) {
   expects(degree >= 1, "element degree must be >= 1");
   expects(breaks.size() >= 2, "need at least one element");
+  expects(std::abs(breaks.front()) <= 1e-12 * cl.length() &&
+              std::abs(breaks.back() - cl.length()) <= 1e-9 * cl.length(),
+          "breaks must span [0, length]");
+  for (real c : cl.corner_arclengths()) {  // an element straddling a corner is not allowed
+    const bool found = std::any_of(breaks.begin(), breaks.end(), [&](real b) {
+      return std::abs(b - c) <= 1e-9 * cl.length();
+    });
+    expects(found, "element breaks must contain every corner of the centerline");
+  }
+  const real gn = norm(gravity);
   MeshGeometry m;
   m.num_elements = breaks.size() - 1;
   m.nodes = static_cast<std::size_t>(degree) + 1;
@@ -53,7 +71,7 @@ MeshGeometry map_to_mesh(const Centerline& cl, std::span<const real> breaks, int
       m.x[k] = q.x;
       m.t[k] = q.t;
       m.kappa[k] = q.kappa;
-      m.elevation[k] = q.elevation();
+      m.elevation[k] = gn > 0.0 ? q.elevation(gravity) : q.elevation();
       m.g_dot_t[k] = q.dot_t(gravity);
     }
   }

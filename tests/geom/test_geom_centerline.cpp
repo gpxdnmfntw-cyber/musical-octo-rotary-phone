@@ -21,7 +21,7 @@ Reference line(const Vec3& p0, const Vec3& dir, real L) {
 
 STDG_TEST(straight_pipe_is_exact) {
   const Reference ref = line({1.0, -2.0, 0.5}, {1.0, 2.0, 2.0}, 7.3);
-  const auto pts = sample_points(ref, positions(ref.length, 9, 0.8));
+  const auto pts = sample_points(ref, positions(ref.length, 23, 0.8));
   const Centerline cl = Centerline::fit(pts);
   STDG_CHECK(cl.num_patches() == 1);
   STDG_CHECK(cl.report().max_degree_used == 1);

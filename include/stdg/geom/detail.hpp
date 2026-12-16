@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <span>
@@ -191,6 +192,9 @@ private:
 struct ConstrainedLS {
   std::vector<std::vector<real>> c;
   real min_diag_ratio = 1.0;  ///< conditioning indicator of the two QR factorizations
+  /// Rank deficiency detected (min_diag_ratio below 1e3 eps): the solution is not computed
+  /// (c is all zeros) so that no division by a vanishing R_ii occurs.
+  bool singular = false;
 };
 
 [[nodiscard]] inline ConstrainedLS constrained_lsq(const Dense& A, const Dense& C,
@@ -210,6 +214,10 @@ struct ConstrainedLS {
       for (std::size_t j = 0; j < n; ++j) Ct(j, i) = C(i, j);
     cqr.emplace(std::move(Ct));
     out.min_diag_ratio = std::min(out.min_diag_ratio, cqr->diag_ratio());
+    if (out.min_diag_ratio < 1e3 * std::numeric_limits<real>::epsilon()) {
+      out.singular = true;
+      return out;
+    }
     for (std::size_t j = 0; j < n; ++j) {
       Qcols[j][j] = 1.0;
       cqr->apply_q(Qcols[j]);
@@ -243,6 +251,10 @@ struct ConstrainedLS {
       }
     aqr.emplace(std::move(AZ));
     out.min_diag_ratio = std::min(out.min_diag_ratio, aqr->diag_ratio());
+    if (out.min_diag_ratio < 1e3 * std::numeric_limits<real>::epsilon()) {
+      out.singular = true;
+      return out;
+    }
   }
   for (std::size_t r = 0; r < nrhs; ++r) {
     out.c[r] = cp[r];
