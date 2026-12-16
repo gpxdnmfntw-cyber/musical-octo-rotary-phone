@@ -10,6 +10,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  chebyshev-only:
+    name: Chebyshev-only conformance
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check representation rule (PLAN.md D15)
+        run: python3 tools/ci/check_chebyshev_only.py
   build-test:
     name: ${{ matrix.compiler }}
     runs-on: ubuntu-24.04
