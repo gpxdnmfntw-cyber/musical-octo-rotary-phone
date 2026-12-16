@@ -338,6 +338,64 @@ def sg_state(model, alphas, rhos, us, ps, A=1):
 
 # ---------------------------------------------------------------- numerics (numpy, primitive w = (alpha, rho, u, p, A))
 
+def gas_R(M):
+    return [(sp.nsimplify(SG_PARAMS[M.sgnames[k]][0]) - 1) * sp.nsimplify(SG_PARAMS[M.sgnames[k]][2])
+            for k in range(M.n)]
+
+
+def dalton_G(M, form="pair", b="T"):
+    """W-space matrix G of the Dalton forces (contribution G(W) d_s W on the left of q_t + ... = 0).
+
+    form 'pair' (Prop. 3.6): for every gas pair (j, i), force f_ji = -Tbar_ji N (x_i d_s x_j - x_j d_s x_i) on j,
+        -f_ji on i, work at V_ji = b u_j + (1 - b) u_i in both, Tbar_ji = ((1 - b)/T_j + b/T_i)^-1, N = sum_G m_k R_k.
+        b = 'T': b = T_i/(T_j + T_i) (Tbar = (T_j + T_i)/2); b = 'half'; or a number (1: work at u_j).
+    form 'liquid' (negative control): F_j = T_j m_j d_s sigma_j on gas j (work at u_I), reaction -sum F_j on the liquid.
+    """
+    n, NN = M.n, M.N
+    R = gas_R(M)
+    Nm = sum(M.m[j] * R[j] for j in range(1, n))
+    x = [None] + [M.m[j] * R[j] / Nm for j in range(1, n)]
+    Wv = sp.Matrix(M.W)
+    grad = lambda ex: M.A * sp.Matrix([ex]).jacobian(Wv)
+    G = sp.zeros(NN, NN)
+    if form == "liquid":
+        Ftot = sp.zeros(1, NN)
+        for j in range(1, n):
+            Fj = M.T[j] * M.m[j] * grad(-R[j] * sp.log(x[j]))
+            Ftot += Fj
+            G[M.iU(j, 1), :] = -Fj
+            G[M.iU(j, 2), :] = -M.uI * Fj
+        G[M.iU(0, 1), :] = Ftot
+        G[M.iU(0, 2), :] = M.uI * Ftot
+        return G
+    if form == "carrier":
+        # single-gas-carrier variant (negative control for n >= 4): F_i = T_i m_i d_s sigma_i = -T_i N d_s x_i on
+        # every gas i != b, reaction on gas b, work at u_b (entropy-neutral, but singular when gas b is trace)
+        c = int(b)
+        for i in range(1, n):
+            if i == c:
+                continue
+            Fi = -M.T[i] * Nm * grad(x[i])
+            G[M.iU(i, 1), :] += -Fi
+            G[M.iU(c, 1), :] += Fi
+            G[M.iU(i, 2), :] += -M.u[c] * Fi
+            G[M.iU(c, 2), :] += M.u[c] * Fi
+        return G
+    gx = [None] + [grad(x[j]) for j in range(1, n)]
+    for j in range(1, n):
+        for i in range(j + 1, n):
+            Tj, Ti = M.T[j], M.T[i]
+            bb = Ti / (Tj + Ti) if b == "T" else (sp.Rational(1, 2) if b == "half" else sp.nsimplify(b))
+            Tbar = 1 / ((1 - bb) / Tj + bb / Ti)
+            V = bb * M.u[j] + (1 - bb) * M.u[i]
+            f = -Tbar * Nm * (x[i] * gx[j] - x[j] * gx[i])
+            G[M.iU(j, 1), :] += -f
+            G[M.iU(i, 1), :] += f
+            G[M.iU(j, 2), :] += -V * f
+            G[M.iU(i, 2), :] += V * f
+    return G
+
+
 class PrimNumpy:
     """float64 evaluation in the primitive variables of Sec. 9.9, w = [alpha_2..n | (rho_k,u_k,p_k)_k | A].
 
@@ -373,6 +431,7 @@ class PrimNumpy:
         Qw = q.jacobian(wv)
         fw = f.jacobian(wv)
         G = sp.zeros(self.N, self.N)
+        self.has_G = extra_G is not None
         if extra_G is not None:
             # extra_G is a W-space matrix (rows in q-equations, columns d/ds W); convert columns to w
             Wv = sp.Matrix(model.W)
@@ -410,6 +469,9 @@ class PrimNumpy:
         np = self.np
         Qw = self.Qw(w)
         return np.linalg.solve(Qw, self.arr(self._fw, w) + self.B(w) @ Qw + self.arr(self._G, w))
+
+    def G(self, w):
+        return self.arr(self._G, w)
 
     def uI(self, w):
         return float(self._uI(*w))

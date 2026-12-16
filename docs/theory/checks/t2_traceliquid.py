@@ -8,7 +8,7 @@ import sys
 import numpy as np
 import sympy as sp
 import mpmath as mp
-from t2_model import NPhaseBN, Numeric, PrimNumpy, Report, SG_PARAMS, nullspace, sg_state
+from t2_model import NPhaseBN, Numeric, PrimNumpy, Report, SG_PARAMS, nullspace, sg_state, dalton_G
 from t2_fv import Scheme, Relax, GL3
 
 rep = Report("t2_traceliquid")
@@ -141,7 +141,7 @@ for clo, expect_ld in (("C2", True), ("Cblend", False)):
                                                            f" (C2 value is at the 50-digit noise level)")
 
 # ---------------------------------------------------------------- 7. cost of C2 in the path integral (#29)
-print("== 7. C2 path integral: Gauss-Legendre points needed (C1: exact with 2-3 points)")
+print("== 7. C2 path integral: Gauss-Legendre points needed (a measurement of cost; the T2 discretisation uses closed forms / CGL, D15)")
 P1x = PrimNumpy(NPhaseBN(3, "C1", "sg"))
 
 
@@ -192,10 +192,10 @@ def front_state(a1, p=1e6, Ts=500.0, Tn=300.0, u=1.0):
     return P.state([1 - a1 - a3, a3], [900.0, P.rho_from_pT(1, p, Ts), P.rho_from_pT(2, p, Tn)], [u, u, u], [p, p, p])
 
 
-def zero_order_spectrum(a1, lock, g=1 / 0.15):
-    w = front_state(a1)
+def zero_order_spectrum(a1, lock, g=1 / 0.15, base=True, p=1e6):
+    w = front_state(a1, p=p)
     wsx = np.zeros(12); wsx[0] = g; wsx[1] = -g
-    R = Relax(M3.sgnames, kP, kU, lock)
+    R = Relax(M3.sgnames, kP if base else {}, kU if base else {}, lock)
 
     def G(wv):
         return -P.Jw(wv) @ wsx + np.linalg.solve(P.Qw(wv), R.source(wv))
@@ -225,10 +225,43 @@ for a1 in (1e-6, 1e-7, 1e-8):
               f"alpha_1={a1:.0e}: with the lock the mode is non-oscillatory and damped")
 sl = math.log(ims[-1] / ims[0]) / math.log(1e-8 / 1e-6)
 rep.check(abs(sl + 0.5) < 1e-2, f"without the lock omega_tl ~ alpha_1^(-1/2) (slope {sl:.4f}): not bounded by any CFL")
-worst = max(np.max(np.abs(zero_order_spectrum(a1, LOCK)[0].imag)) for a1 in (3e-1, 1e-1, 3e-2, 1e-2, 3e-3, 1e-3, 3e-4))
+# F3: scan of the trace-liquid branch with the lock alone (base relaxation off), and with base relaxation
 om_star = zero_order_spectrum(LOCK[0], None)[1]
-print(f"  with the lock, max|Im| over alpha_1 in [3e-4, 0.3] = {worst:.3e}; omega_tl(alpha_star) = {om_star:.3e}")
-rep.check(worst < 3 * om_star, "with the lock the largest trace-liquid frequency is O(omega_tl(alpha_star)), independent of alpha_min")
+print(f"  omega_tl(alpha_star) = {om_star:.3e} s^-1, tau_star * omega_tl(alpha_star) = {LOCK[1] * om_star:.2f}")
+scan = []
+for a1 in np.logspace(math.log10(3e-4), math.log10(0.5), 40):
+    ev, om = zero_order_spectrum(a1, LOCK, base=False)
+    i = np.argmax(np.abs(ev.imag))
+    scan.append((a1, abs(ev[i].imag), -ev[i].real / abs(ev[i]), om))
+mx = max(x[1] for x in scan)
+print(f"  lock only: max|Im| over alpha_1 in [3e-4, 0.5] = {mx:.3e} = {mx / om_star:.2f} omega_tl(alpha_star)")
+rep.check(0.9 < mx / om_star < 1.1, "lock only: largest trace-liquid frequency ~ omega_tl(alpha_star) (reviewer: 0.97 at "
+                                     "tau_star omega_tl = 0.5)")
+rep.check(all(x[1] < 1e-6 * om_star for x in scan if x[0] <= 0.2 * LOCK[0]),
+          "lock only: the mode is non-oscillatory for alpha_1 <= 0.2 alpha_star")
+z2 = [x for x in scan if x[0] >= 2 * LOCK[0]]
+print(f"  lock only: damping ratio at alpha_1 = {z2[0][0]:.3f}: {z2[0][2]:.3f}; for alpha_1 >= 5 alpha_star max "
+      f"{max(x[2] for x in scan if x[0] >= 5 * LOCK[0]):.1e}; frequency/omega_tl(alpha_1) there "
+      f"{min(x[1] / x[3] for x in scan if x[0] >= 5 * LOCK[0]):.3f}")
+rep.check(z2[0][2] < 0.1 and max(x[2] for x in scan if x[0] >= 5 * LOCK[0]) < 1e-2,
+          "lock only: for alpha_1 >= 2 alpha_star the lock adds almost no damping (zeta < 0.1; < 1e-2 beyond 5 alpha_star)")
+worst_b, zeta_b = 0.0, 1.0
+for a1 in np.logspace(math.log10(3e-4), math.log10(0.5), 25):
+    ev, om = zero_order_spectrum(a1, LOCK)
+    for lam in ev:
+        if abs(lam.imag) > 1e-6 * om_star:
+            worst_b = max(worst_b, abs(lam.imag)); zeta_b = min(zeta_b, -lam.real / abs(lam))
+print(f"  with base liquid-gas relaxation: max|Im| = {worst_b:.3e} (earlier quoted 1.1e4), smallest damping ratio of any"
+      f" oscillatory mode = {zeta_b:.3f}")
+rep.check(zeta_b > 0.9, "with the base liquid-gas drag the trace-liquid mode is overdamped; the remaining complex pair"
+                        " (the earlier 1.1e4 s^-1) is a relaxation mode with damping ratio > 0.9")
+oms = [zero_order_spectrum(LOCK[0], None, p=pp)[1] for pp in (1e6, 7e6, 15e6)]
+print("  omega_tl(alpha_star) at 1 / 7 / 15 MPa (steam 500 K, N2 300 K, rho_1 = 900): "
+      + " / ".join(f"{o:.2e}" for o in oms) + " s^-1")
+rep.check(oms[0] < oms[1] < oms[2], "omega_tl(alpha_star) grows with pressure: tau_star from (M4) at the highest pressure")
+R = Relax(M3.sgnames, {}, {}, LOCK, alpha_min=1e-8)
+rep.check(all(R.omega(a) > 0 for a in (-1e-3, -1e-8, 0.0, 1e-12)) and abs(R.omega(1e-3) / ((1e-2 / 1e-3) * math.exp(-0.1)) - 1) < 1e-9,
+          "smooth floor (Def. 2.9): omega > 0 for alpha_1 <= 0 (no anti-relaxation), unchanged for alpha_1 >> alpha_min")
 
 # ---------------------------------------------------------------- 9. lock normalisation and what it keeps
 print("== 9. lock: pressure/velocity differences relax at omega(alpha_1)/tau_star; temperatures are kept")
@@ -259,12 +292,12 @@ S = Scheme(P, np.array([1, 1, 900, 1, 1e6, 5, 1, 1e6, 10, 1, 1e6, 1.0]))
 Ncell, dx, x0 = 16, 0.05, 0.4
 
 
-def slug(seed):
+def slug(seed, atr=1e-6):
     Wl = []
     for i in range(Ncell):
         x = (i + 0.5) * dx
         h = 0.5 * (1 + math.tanh((x - x0) / (1.5 * dx)))
-        a1, atr = 1e-6, 1e-6
+        a1 = 1e-6
         a3 = atr + (1 - a1 - 2 * atr) * h
         p = 1e6
         p3 = p + seed * (0.05 < h < 0.95)
@@ -299,5 +332,49 @@ print(f"  lock, 1 Pa seed, 30 steps: admissible {ok}; max liquid slip {slip:.2e}
       f" bulk T steam/N2 = {Tsep[0]:.1f}/{Tsep[1]:.1f} K")
 rep.check(ok and slip < 1e-3 and dpg < 1.0 and Tsep[0] - Tsep[1] > 150,
           "with the lock the slug front stays admissible, the liquid stays slaved, and the gases keep their own T")
+
+# ---------------------------------------------------------------- 11. the same slug with Dalton forces (M5)
+print("== 11. N2 slug (300 K) in steam (500 K), alpha_1 = 1e-6, residual gas 1e-2, Dalton forces on, lock + Maxwell-Stefan drag")
+ATR, CFL = 1e-2, 0.4
+D_MS = 4e-6       # steam-N2 binary diffusivity at ~1 MPa, 400-500 K (order of magnitude); rule (M1)-U: D <= eps c / g
+
+
+def run_dalton(P, nsteps):
+    Sd = Scheme(P, S.scale)
+    Rr = Relax(M3.sgnames, kP, kU, LOCK, ms=D_MS)
+    Wl = slug(0.0, ATR)
+    for st in range(nsteps):
+        dt = CFL * dx / Sd.max_speed(Wl)
+        Wl = [Rr.implicit(P, w, dt)[0] for w in Wl]
+        Wl = Sd.step(Wl, dt, dx, "absJ")
+        if any(not np.all(np.isfinite(w)) or w[4] + pinf1 <= 0 or min(w[0], w[1], 1 - w[0] - w[1]) <= 0 for w in Wl):
+            return st, Wl, False
+    Wl = [Rr.implicit(P, w, dt)[0] for w in Wl]       # end on the relaxation sub-step
+    return nsteps, Wl, True
+
+
+res = {}
+for name, form in (("pairwise", "pair"), ("liquid reaction (control)", "liquid")):
+    Pd = PrimNumpy(M3, extra_G=dalton_G(M3, form, "T"))
+    try:
+        st, Wn, ok = run_dalton(Pd, 20)
+    except RuntimeError:
+        st, Wn, ok = -1, None, False
+    if ok:
+        ug = [(w[0] * w[5] * w[6] + w[1] * w[8] * w[9]) / (w[0] * w[5] + w[1] * w[8]) for w in Wn]
+        sl1 = max(abs(w[3] - u) for w, u in zip(Wn, ug))
+        sgg = max(abs(w[6] - w[9]) for w in Wn)
+        cmin = min(min(Pd.c(1, w), Pd.c(2, w)) for w in Wn)
+        res[name] = (True, sl1, sgg / cmin)
+        print(f"  {name}: 20 steps admissible; max liquid slip {sl1:.2e} m/s; max gas-gas slip/c_g,min {sgg / cmin:.1e}")
+    else:
+        res[name] = (False, None, None)
+        print(f"  {name}: inadmissible or relaxation failure at step {st}")
+rep.check(res["pairwise"][0] and res["pairwise"][1] < 5.0 and res["pairwise"][2] < 0.1,
+          "pairwise Dalton + lock + Maxwell-Stefan drag: admissible, liquid slip bounded (< 1% c_g; splitting error of "
+          "the drag), gas-gas slip < 0.1 c_g,min")
+ctl = res["liquid reaction (control)"]
+rep.check((not ctl[0]) or ctl[1] > 1e2 * max(res["pairwise"][1], 1e-6),
+          "control: the liquid reaction of the old form drives the trace liquid away from the gas")
 
 rep.finish()
