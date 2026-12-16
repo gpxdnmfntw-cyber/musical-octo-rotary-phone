@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "surrogate_b_test_tables.hpp"
+#include "stdg/eos/surrogate_b/euler_adapter.hpp"
 #include "test_util.hpp"
 
 using namespace sbt;
@@ -89,6 +90,29 @@ STDG_TEST(solver_failure_modes) {
   const auto flat = [](real T) { return sb::root_sample{true, T * T * T, 0.0}; };
   const sb::root_result c = sb::solve_increasing(flat, 1.0, flat(1.0), -2.0, 1.0);
   STDG_CHECK(c.found && std::abs(c.T) < 1e-100);
+}
+
+STDG_TEST(solver_returns_roots_on_non_monotone_functions) {
+  // Review B1/B3 of PR #83: a Newton step that does not decrease |r| (an overshoot far from
+  // the root, or a step across a region where r decreases) must not end the solve. r has a
+  // local maximum at -1/sqrt(3) and a minimum at 1/sqrt(3); for every start and level the
+  // result is a root to round-off, whichever of the roots is reached.
+  for (const real level : {-0.5, -0.3, 0.0, 0.2, 0.38, 0.6}) {
+    const auto f = [&](real T) { return sb::root_sample{true, T * T * T - T - level, 3 * T * T - 1}; };
+    for (real T0 = -3.0; T0 <= 3.0; T0 += 0.0371) {
+      const sb::root_sample s0 = f(T0);
+      const sb::root_result r = sb::solve_increasing(f, T0, s0);
+      if (!r.found) continue;  // e.g. a start on the decreasing part without a bracket
+      STDG_CHECK(std::abs(r.r) <= 64 * eps);
+      STDG_CHECK(std::abs(f(r.T).r) <= 64 * eps);
+    }
+  }
+  // An increasing function far from its root: overshoots on both sides end in the root.
+  const auto at = [](real T) { return sb::root_sample{true, std::atan(T - 0.3), 1 / (1 + (T - 0.3) * (T - 0.3))}; };
+  for (const real T0 : {-1.5, 1.39, 2.0}) {
+    const sb::root_result r = sb::solve_increasing(at, T0, at(T0));
+    STDG_CHECK(!r.found || ulps(r.T, 0.3) <= 4);
+  }
 }
 
 STDG_TEST(cold_start_is_stateless_and_exact) {
@@ -191,12 +215,130 @@ STDG_TEST(batched_evaluation) {
   eos.eval(rho, e, a);
   T = {555.0, 585.0, 601.0, 640.0};
   eos.eval(rho, e, T, b);
+  const std::vector<real> T_before = T;
   for (std::size_t k = 0; k < 3; ++k) {
     STDG_CHECK(a[k].st == sb::status::in_table && b[k].st == sb::status::in_table);
     STDG_CHECK_CLOSE(a[k].T, 560.0 + 20.0 * static_cast<real>(k), 1e-9);
-    STDG_CHECK(T[k] == b[k].T);
+    STDG_CHECK_CLOSE(b[k].T, a[k].T, 1e-9);
   }
-  STDG_CHECK(a[3].st == sb::status::invalid && b[3].st == sb::status::invalid && T[3] == 640.0);
+  STDG_CHECK(a[3].st == sb::status::invalid && b[3].st == sb::status::invalid);
+  // The start values are input only: committing accepted temperatures is the caller's step.
+  STDG_CHECK(T == T_before);
+}
+
+namespace {
+
+/// Liquid test table with a fold in its temperature band: the low patch is fitted on
+/// 300-385 K, so the band 385-395 K lies in its u-extension (states there are `extended`),
+/// and a constant B is added to the high patch. In the band the blend then carries
+/// -T W''(T) B in c_v, which is negative where W'' > 0 for B large enough: e_B(rho, .) has
+/// a local maximum and minimum, and e_B = e three solutions for e between them.
+const sb::phase_table& fold_table() {
+  static const sb::phase_table t = [] {
+    sb::phase_table x;
+    x.patches = {liquid_patch(300, 385, 13), liquid_patch(380, 480, 13)};
+    x.patches[1].c[0] += 300.0;  // J/kg, c_00 multiplies T_0(X) T_0(u) = 1
+    x.blend = sb::blend_coordinate::temperature;
+    x.bands = {{385, 395}};
+    x.tol = t3_tolerances();
+    return x;
+  }();
+  return t;
+}
+
+}  // namespace
+
+STDG_TEST(non_unique_temperature_is_invalid_from_every_start) {
+  // Review B3 of PR #83 on a table built for it. For densities across the band, e_B(rho, .)
+  // is scanned densely on the band; at energies with more than one solution the evaluation
+  // is invalid with the stability indicator whatever the start, elsewhere every start gives
+  // the one solution.
+  const sb::phase_table& t = fold_table();
+  const sb::helmholtz_eos eos(t);
+  const sb::band bd = t.bands[0];
+  long multi = 0, single = 0, wrong = 0, folded_states = 0;
+  real worst = 0;
+  const real q_lo = std::log(if97::evaluate_pT(if97::Equation::region1, 18e6, 390.0).value().props.rho);
+  const real q_hi = std::log(if97::evaluate_pT(if97::Equation::region1, 5e6, 390.0).value().props.rho);
+  for (int i = 0; i <= 8; ++i) {
+    const real rho = std::exp(q_lo + (q_hi - q_lo) * i / 8.0);
+    std::vector<real> Ts, es;
+    for (real T = bd.lo; T <= bd.hi; T += 0.0005) {
+      const sb::root_sample x = eos.energy_sample(rho, T, 0.0);
+      if (!x.valid) continue;
+      Ts.push_back(T);
+      es.push_back(x.r);
+      if (x.dr <= 0) ++folded_states;
+    }
+    STDG_CHECK(Ts.size() > 2);
+    std::vector<real> extrema;
+    for (std::size_t k = 1; k + 1 < es.size(); ++k)
+      if ((es[k] - es[k - 1]) * (es[k + 1] - es[k]) < 0) extrema.push_back(es[k]);
+    for (int j = 1; j < 300; ++j) {
+      const real e = es.front() + (es.back() - es.front()) * j / 300.0;
+      bool near = false;
+      for (const real x : extrema) near = near || std::abs(e - x) <= 1e-9 * std::abs(x);
+      if (near) continue;
+      int roots = 0;
+      real T_root = 0;
+      for (std::size_t k = 1; k < es.size(); ++k)
+        if ((es[k - 1] - e) * (es[k] - e) <= 0 && es[k] != e) {
+          ++roots;
+          T_root = Ts[k];
+        }
+      const sb::state<real> cold = eos.eval(rho, e);
+      (roots >= 2 ? multi : single) += 1;
+      const bool ok = roots >= 2 ? (cold.st == sb::status::invalid && cold.stability_lost)
+                                 : (cold.st == sb::status::extended && std::abs(cold.T - T_root) <= 1e-3);
+      wrong += !ok;
+      for (const real T0 : {bd.lo - 3, bd.lo + 2, 390.0, bd.hi - 2, bd.hi + 3}) {
+        const sb::state<real> warm = eos.eval(rho, e, T0);
+        wrong += warm.st != cold.st;
+        if (warm.st != sb::status::invalid && cold.st != sb::status::invalid)
+          worst = std::max(worst, ulps(cold.T, warm.T));
+      }
+    }
+  }
+  std::printf("  %ld band states with c_v <= 0; %ld energies with several solutions, %ld with one; %ld wrong; "
+              "warm T within %.0f spacings of the stateless one\n",
+              folded_states, multi, single, wrong, worst);
+  STDG_CHECK(folded_states > 0 && multi > 0 && single > 0);
+  STDG_CHECK(wrong == 0);
+  STDG_CHECK(worst <= 1e4);
+}
+
+STDG_TEST(non_concave_natural_state_is_reported_not_invalid) {
+  // ADR 0019: c_v <= 0 at a state that is not invalid is the reported stability indicator.
+  const sb::phase_table& t = fold_table();
+  const sb::helmholtz_eos eos(t);
+  const real rho = if97::evaluate_pT(if97::Equation::region1, 10e6, 390.0).value().props.rho;
+  long reported = 0;
+  for (real T = 385.0; T <= 395.0; T += 0.01) {
+    const sb::natural_state<real> n = eos.natural(rho, T);
+    if (n.st == sb::status::invalid) continue;
+    STDG_CHECK(n.st == sb::status::extended && n.c2 > 0);
+    STDG_CHECK(n.stability_lost == !(n.cv > 0 && n.p_rho > 0));
+    reported += n.stability_lost;
+  }
+  STDG_CHECK(reported > 0);
+}
+
+STDG_TEST(warm_adapter_commits_only_accepted_states) {
+  // Review B3 of PR #83: F(u) of the warm adapter must not depend on the trials evaluated
+  // before. Two trial sequences between the same commits give bitwise the same pressure.
+  const sb::phase_table& t = fold_table();
+  const sb::helmholtz_eos eos(t);
+  const real rho = if97::evaluate_pT(if97::Equation::region1, 10e6, 390.0).value().props.rho;
+  const real e0 = eos.natural(rho, 383.0).e, e1 = eos.natural(rho, 400.0).e;
+  sb::euler_eos_warm a(eos), b(eos);
+  STDG_CHECK(a.commit(rho, e0) && b.commit(rho, e0));
+  (void)a.pressure(rho, e1);
+  for (real e = e0; e < e1; e += (e1 - e0) / 7) (void)b.pressure(rho, e);
+  const real ea = e0 + 0.37 * (e1 - e0);
+  STDG_CHECK(a.pressure(rho, ea).p == b.pressure(rho, ea).p);
+  STDG_CHECK(a.committed_temperature() == b.committed_temperature());
+  // The committed temperature is that of the committed state.
+  STDG_CHECK(std::abs(a.committed_temperature() - 383.0) <= 1e-6);
 }
 
 int main() { return stdg::test::run_all(); }

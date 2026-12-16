@@ -167,7 +167,7 @@ sb::phase_table smallest(Make&& make, if97::Equation eq) {
 // --------------------------------------------------------------------------- liquid
 // Region 1, two patches in temperature (300-400 K, 380-480 K) blended over 385-395 K; the
 // band in ln(rho) lies between the isobars 3 MPa and 20 MPa.
-inline sb::patch liquid_patch(real T_lo, real T_hi, std::size_t n) {
+inline sb::patch liquid_patch(real T_lo, real T_hi, std::size_t n, real p_lo = 3e6, real p_hi = 20e6) {
   sb::patch P;
   P.dens = sb::density_coordinate::log_rho;
   P.shear = sb::shear_axis::in_density;
@@ -176,8 +176,8 @@ inline sb::patch liquid_patch(real T_lo, real T_hi, std::size_t n) {
   const auto q = [&](real p, real u) {
     return std::log(if97::evaluate_pT(if97::Equation::region1, p, P.u0 + P.hu * u).value().props.rho);
   };
-  P.a = fit1(9, [&](real u) { return (q(20e6, u) + q(3e6, u)) / 2; });
-  P.w = fit1(9, [&](real u) { return (q(20e6, u) - q(3e6, u)) / 2; });
+  P.a = fit1(9, [&](real u) { return (q(p_hi, u) + q(p_lo, u)) / 2; });
+  P.w = fit1(9, [&](real u) { return (q(p_hi, u) - q(p_lo, u)) / 2; });
   P.carried = 0;
   P.dmax_x = 1;
   P.dmax_u = 0.25;
@@ -194,6 +194,19 @@ inline sb::phase_table liquid_table(std::size_t n) {
   return t;
 }
 inline sb::phase_table liquid_table() { return smallest([](std::size_t n) { return liquid_table(n); }, if97::Equation::region1); }
+
+// Region 1 near the density maximum of liquid water (277 K at 0.1 MPa): one patch on
+// 273.16-320 K between the isobars 0.05 MPa and 10 MPa.
+inline sb::phase_table cold_liquid_table(std::size_t n) {
+  sb::phase_table t;
+  t.patches = {liquid_patch(273.16, 320, n, 0.05e6, 10e6)};
+  t.blend = sb::blend_coordinate::temperature;
+  t.tol = t3_tolerances();
+  return t;
+}
+inline sb::phase_table cold_liquid_table() {
+  return smallest([](std::size_t n) { return cold_liquid_table(n); }, if97::Equation::region1);
+}
 
 // --------------------------------------------------------------------------- vapour
 // Region 2 (eq. 15), 0.5-10 kg/m^3 in ln(rho); the temperature band runs from a line above

@@ -4,7 +4,8 @@
 //
 // Complex step: for an analytic function, Im F(x + i h) / h = F'(x) + O(h^2); with
 // h = 1e-30 x the result has no subtraction error (W. Squire, G. Trapp, "Using complex
-// variables to estimate derivatives of real functions", SIAM Review 40 (1998) 110-112).
+// variables to estimate derivatives of real functions", SIAM Review 40(1) (1998) 110-112,
+// doi:10.1137/S003614459631241X; record checked on Crossref).
 // The tables are piecewise analytic, and the kernels branch on real parts only.
 //
 // Comparisons use the tolerance sqrt(epsilon) relative to the largest magnitude of the
@@ -13,6 +14,7 @@
 
 #include <cmath>
 #include <complex>
+#include <type_traits>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -322,11 +324,19 @@ static_assert(stdg::euler::Eos<sb::euler_eos>);
 static_assert(stdg::euler::Eos<sb::euler_eos_warm>);
 static_assert(sb::euler_eos::warm_start_bytes_per_point == 0);
 static_assert(sb::euler_eos_warm::warm_start_bytes_per_point == sizeof(real));
+static_assert(std::same_as<sb::status, stdg::euler::eos_status>);  // one status type (ADR 0019)
+// Lifetime: an adapter or an EOS cannot be built from a temporary, and has no null default.
+static_assert(!std::is_constructible_v<sb::euler_eos, sb::helmholtz_eos&&>);
+static_assert(!std::is_constructible_v<sb::euler_eos_warm, sb::helmholtz_eos&&>);
+static_assert(!std::is_default_constructible_v<sb::euler_eos>);
+static_assert(!std::is_default_constructible_v<sb::euler_eos_warm>);
+static_assert(!std::is_constructible_v<sb::helmholtz_eos, sb::phase_table&&>);
+static_assert(std::is_constructible_v<sb::helmholtz_eos, const sb::phase_table&>);
 
 STDG_TEST(euler_concept_adapters) {
   for (const named_table& nt : tables()) {
     const sb::helmholtz_eos eos(nt.t);
-    const sb::euler_eos cold{&eos};
+    const sb::euler_eos cold(eos);
     tally tl;
     for (const sample& x : states(nt.t, 606, 60)) {
       const sb::natural_state<real> n = eos.natural(x.rho, x.T);
@@ -335,11 +345,10 @@ STDG_TEST(euler_concept_adapters) {
       STDG_CHECK(static_cast<int>(P.status) == static_cast<int>(s.st));
       // The kernels' own algebra on the concept's partials reproduces c^2 of the potential.
       const auto th = stdg::euler::thermo<real>(cold, x.rho, n.e);
-      if (n.p > 0) {  // the kernels treat p <= 0 as invalid
-        STDG_CHECK(static_cast<int>(th.status) == static_cast<int>(s.st));
-        tl.add("thermo c2", th.c2, s.c2);
-        tl.add("thermo p", th.p, s.p);
-      }
+      // ADR 0019: p <= 0 is admissible; the kernels' status is the EOS status (one type).
+      STDG_CHECK(th.status == s.st);
+      tl.add("thermo c2", th.c2, s.c2);
+      tl.add("thermo p", th.p, s.p);
       // Exact derivatives through the kernels' dual numbers.
       using dual = stdg::euler::dual<2>;
       const sb::state<dual> sd = eos.eval(dual::variable(x.rho, 0), dual::variable(n.e, 1));
@@ -347,13 +356,19 @@ STDG_TEST(euler_concept_adapters) {
       tl.add("dual p_e", sd.p.d[1], s.p_e);
       tl.add("dual c2_rho", sd.c2.d[0], s.c2_rho);
       tl.add("dual c2_e", sd.c2.d[1], s.c2_e);
-      // Warm adapter (one per point): the first call starts stateless, later calls from
-      // the stored temperature.
-      const sb::euler_eos_warm warm{&eos};
+      // Warm adapter (one per point): before the first commit it starts stateless; only
+      // commit() changes the start value, evaluations do not.
+      sb::euler_eos_warm warm(eos);
       const stdg::euler::eos_point W1 = warm.pressure(x.rho, n.e);
-      STDG_CHECK(W1.p == P.p && warm.T_last == s.T);
+      STDG_CHECK(W1.p == P.p && std::isnan(warm.committed_temperature()));
+      (void)warm.pressure(x.rho, n.e * (1 + 1e-3));  // a trial: leaves nothing behind
+      STDG_CHECK(std::isnan(warm.committed_temperature()));
+      STDG_CHECK(warm.commit(x.rho, n.e) && warm.committed_temperature() == s.T);
       const stdg::euler::eos_point W2 = warm.pressure(x.rho, n.e * (1 + 1e-6));
       tl.add("warm vs cold p", W2.p, cold.pressure(x.rho, n.e * (1 + 1e-6)).p);
+      // Same u, different trials evaluated in between: bitwise the same F(u).
+      (void)warm.pressure(x.rho, n.e * (1 - 1e-2));
+      STDG_CHECK(warm.pressure(x.rho, n.e * (1 + 1e-6)).p == W2.p);
       tl.add("temperature()", cold.temperature(x.rho, n.e), s.T);
     }
     tl.check(nt.name);

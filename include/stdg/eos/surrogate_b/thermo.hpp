@@ -31,6 +31,10 @@ struct natural_state {
   S p_rhorho{}, p_rhoT{}, p_TT{};
   S e_rhorho{}, e_rhoT{}, e_TT{};
   S c2_rho{}, c2_T{};
+  /// ADR 0019 reported indicator: loss of thermodynamic stability, c_v <= 0 or
+  /// (dp/drho)_T <= 0 (a non-concave f in T, or the region-3 loop). It does not change the
+  /// status: a non-concave in_table or extended state is returned with its geometric status.
+  bool stability_lost = false;
 };
 
 /// State in the solver variables (rho, e). Partial derivatives are in (rho, e):
@@ -45,6 +49,11 @@ struct state {
   S p_rhorho{}, p_rhoe{}, p_ee{};
   S e_defect{};           ///< e_B(rho, T) - e at the returned T (round-off of the inner solve)
   int inner_evaluations = 0;  ///< potential evaluations spent on finding T (0 for option (ii))
+  /// ADR 0019 reported indicator: (dp/drho)_T <= 0 at the solution, or (with status invalid)
+  /// T(rho, e) is not unique because e_B(rho, .) is not increasing (c_v <= 0, a non-concave
+  /// f) between the solutions. c_v > 0 at the solution is required for any non-invalid
+  /// state: without it there is no local inverse T(rho, e) (T3 R4.4(3)).
+  bool stability_lost = false;
 };
 
 namespace detail {
@@ -90,15 +99,18 @@ template <class S>
   return t;
 }
 
-/// Exact sign conditions of T3 D10.4 plus c_v > 0 (existence of T(rho, e), T3 R4.4(3)).
+/// Hard conditions of T3 D10.4 / ADR 0019 Sect. 1 at a state of the potential: T > 0,
+/// c^2 > 0, finite. c_v = 0 gives a non-finite c^2 and fails here.
 [[nodiscard]] inline bool admissible(real T, real cv, real c2) noexcept {
-  return T > 0 && cv > 0 && c2 > 0 && std::isfinite(T) && std::isfinite(cv) && std::isfinite(c2);
+  return T > 0 && c2 > 0 && std::isfinite(T) && std::isfinite(cv) && std::isfinite(c2);
 }
 
 }  // namespace detail
 
 /// Natural-variable state from the order-3 jet of f at (rho, T); `geometric` is the status
-/// returned by the table evaluation.
+/// returned by the table evaluation. Invalid only by the hard conditions (T > 0, c^2 > 0,
+/// finite values); c_v <= 0 and (dp/drho)_T <= 0 are reported in `stability_lost`
+/// (ADR 0019: loss of stability is an indicator, not a status).
 template <class S>
 [[nodiscard]] natural_state<S> make_natural_state(status geometric, const jet<S, 3>& F, const S& rho,
                                                   const S& T) noexcept {
@@ -132,6 +144,7 @@ template <class S>
       n.e_TT = t.E.d(0, 2);
       n.c2_rho = t.C2.d(1, 0);
       n.c2_T = t.C2.d(0, 1);
+      n.stability_lost = !(value_of(n.cv) > 0) || !(value_of(n.p_rho) > 0);
       return n;
     }
   }
@@ -141,7 +154,8 @@ template <class S>
 }
 
 /// (rho, e) state from the order-3 jet of f at (rho, T), T being the solution of
-/// e_B(rho, T) = e; `e` is the requested energy.
+/// e_B(rho, T) = e; `e` is the requested energy. Invalid also for c_v <= 0: the derivatives
+/// in (rho, e) divide by c_v and T(rho, e) has no local inverse there.
 template <class S>
 [[nodiscard]] state<S> make_state(status geometric, const jet<S, 3>& F, const S& rho, const S& T,
                                   const S& e) noexcept {
@@ -153,7 +167,8 @@ template <class S>
   if (geometric != status::invalid) {
     const detail::thermo_jets<S> t = detail::make_thermo_jets(F, rho, T);
     if (detail::admissible(value_of(T), value_of(t.CV.value()), value_of(t.C2.value())) &&
-        std::isfinite(value_of(t.P.value())) && std::isfinite(value_of(t.E.value()))) {
+        value_of(t.CV.value()) > 0 && std::isfinite(value_of(t.P.value())) &&
+        std::isfinite(value_of(t.E.value()))) {
       const J iCV = reciprocal(t.CV);  // order 1
       const J shear = t.Er * iCV;      // e_rho / c_v, order 1
       const auto De = [&](const J& X) { return X.dy() * iCV; };
@@ -184,6 +199,7 @@ template <class S>
       n.p_rhoe = De(Prho).value();
       n.p_ee = De(Pe).value();
       n.e_defect = t.E.value() - e;
+      n.stability_lost = !(value_of(t.P.d(1, 0)) > 0);
       return n;
     }
   }

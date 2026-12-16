@@ -13,14 +13,17 @@
 //        clamped point. The declared lengths dX, du limit the extension in both.
 //   * 4: bands, blend coordinate and weight W are taken over; the value in a band is
 //        psi_{i+1} + (1 - W)(psi_i - psi_{i+1}) = psi_i + W (psi_{i+1} - psi_i).
-//   * 7: the tolerances of the table (T3 Sect. 7 rows named by `meta tolerances`) and the
-//        accuracy record of each patch (`errors`) are kept for the callers and the tests.
+//   * 7: the tolerances of the table are read from the header line `meta tolerances` (the
+//        T3 Sect. 7 rows, parse_tolerances below) and the accuracy record of each patch
+//        (`errors`) is kept; both serve the callers and the tests.
 // The conformance vectors of the file (`check`) are reproduced by eval_table; see
 // tests/surrogate_b/test_surrogate_b_table_file.cpp.
 //
 // This header needs the reader and is therefore separate from surrogate_b.hpp.
 
+#include <cmath>
 #include <cstddef>
+#include <cstdlib>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -43,6 +46,60 @@ struct converted_phase {
   phase_table table;
   std::vector<patch_record> records;  ///< one per patch, in chain order
 };
+
+/// The T3 Sect. 7 rows of the header line `meta tolerances`, e.g.
+///   "T3 section 7: |dT| <= 1 mK; |dp| <= 1e-6 rho c2; |dc2|/c2 <= 1e-4; |dcv|/cv <= 1e-4; ..."
+/// Rows are separated by ';'; the four rows used here must be present, |dT| in K or mK and
+/// |dp| relative to rho c2. Other rows (|dg|, the grad-c2 row) are not used by the
+/// evaluator. Throws contract_violation if a row is missing or malformed.
+[[nodiscard]] inline tolerances parse_tolerances(std::string_view text) {
+  tolerances tol;
+  bool have_T = false, have_p = false, have_c2 = false, have_cv = false;
+  const auto trim = [](std::string_view v) {
+    while (!v.empty() && v.front() == ' ') v.remove_prefix(1);
+    while (!v.empty() && v.back() == ' ') v.remove_suffix(1);
+    return v;
+  };
+  // Number after `key` at the start of `row`; `rest` receives the text after the number.
+  const auto number = [](std::string_view row, std::string_view key, real& x, std::string_view& rest) {
+    if (row.substr(0, key.size()) != key) return false;
+    const std::string tail(row.substr(key.size()));
+    char* end = nullptr;
+    x = std::strtod(tail.c_str(), &end);
+    expects(end != tail.c_str() && std::isfinite(x) && x > 0, "surrogate_b: malformed tolerance row");
+    rest = row.substr(key.size() + static_cast<std::size_t>(end - tail.c_str()));
+    while (!rest.empty() && rest.front() == ' ') rest.remove_prefix(1);
+    return true;
+  };
+  const std::size_t colon = text.find(':');
+  std::string_view rows = colon == std::string_view::npos ? text : text.substr(colon + 1);
+  while (!rows.empty()) {
+    const std::size_t semi = rows.find(';');
+    const std::string_view row = trim(rows.substr(0, semi));
+    rows = semi == std::string_view::npos ? std::string_view{} : rows.substr(semi + 1);
+    real x = 0;
+    std::string_view rest;
+    if (number(row, "|dT| <=", x, rest)) {
+      expects(rest == "K" || rest == "mK", "surrogate_b: |dT| tolerance unit");
+      tol.T_abs = rest == "mK" ? x * real{1e-3} : x;
+      have_T = true;
+    } else if (number(row, "|dp| <=", x, rest)) {
+      expects(rest == "rho c2", "surrogate_b: |dp| tolerance must be relative to rho c2");
+      tol.p_rel_rc2 = x;
+      have_p = true;
+    } else if (number(row, "|dc2|/c2 <=", x, rest)) {
+      expects(rest.empty(), "surrogate_b: malformed |dc2|/c2 tolerance");
+      tol.c2_rel = x;
+      have_c2 = true;
+    } else if (number(row, "|dcv|/cv <=", x, rest)) {
+      expects(rest.empty(), "surrogate_b: malformed |dcv|/cv tolerance");
+      tol.cv_rel = x;
+      have_cv = true;
+    }
+  }
+  expects(have_T && have_p && have_c2 && have_cv, "surrogate_b: meta tolerances lacks a T3 Sect. 7 row");
+  return tol;
+}
 
 /// Runtime patch of a stored patch. R is the gas constant of the table.
 [[nodiscard]] inline patch from_table(const table::patch& src, real R) {
@@ -87,8 +144,10 @@ struct converted_phase {
     rec.measured = {get("T"), get("p_rel"), get("c2_rel"), get("cv_rel")};
     out.records.push_back(rec);
   }
-  // T3 Sect. 7 (decision D-1), the rows the file names in `meta tolerances`.
-  q.tol = {1e-3, 1e-6, 1e-4, 1e-4};
+  // T3 Sect. 7 (decision D-1): the rows the file states in `meta tolerances`.
+  const auto it = t.meta.find("tolerances");
+  expects(it != t.meta.end(), "surrogate_b: table without meta tolerances");
+  q.tol = parse_tolerances(it->second);
   validate(q);
   return out;
 }

@@ -8,19 +8,27 @@
 #include <type_traits>
 
 #include "stdg/core.hpp"
+#include "stdg/euler/eos.hpp"
 
 namespace stdg::eos::surrogate_b {
 
-/// Outcome of an evaluation (T3 D10.4). Ordered: a combined evaluation takes the worse.
-///   in_table  all reference coordinates of every active patch lie in [-1, 1];
-///   extended  at least one coordinate lies in a declared extension interval;
-///   invalid   a coordinate lies beyond a declared interval, or T <= 0, c_v <= 0, c^2 <= 0,
-///             a non-finite result, or no solution of e_B(rho, T) = e on the declared set.
-/// The conditions are table geometry and exact sign conditions; there is no margin or
-/// threshold (PLAN.md D16). All numerical outputs of an invalid evaluation are NaN.
-enum class status : unsigned char { in_table = 0, extended = 1, invalid = 2 };
-
-[[nodiscard]] constexpr status worse(status a, status b) noexcept { return a < b ? b : a; }
+/// Outcome of an evaluation (T3 D10.4; ADR 0019 Sect. 2). One status type is shared by
+/// stdg::eos and stdg::euler (ADR 0019): this is stdg::euler::eos_status, with the integer
+/// values of the table format (0, 1, 2) and "worst of" the maximum (stdg::euler::worst).
+///   in_table  all reference coordinates of every active patch lie in [-1, 1]; admissible;
+///   extended  at least one coordinate lies in a declared extension interval; admissible
+///             and reported;
+///   invalid   inadmissible: a coordinate lies beyond a declared interval, or T <= 0,
+///             c^2 <= 0, a non-finite result, or (inverse functions only) no unique solution
+///             on the declared set, or c_v <= 0 at the solution of e_B(rho, T) = e (no local
+///             inverse T(rho, e), T3 R4.4(3)).
+/// The sign of p is not a condition (ADR 0019 Sect. 1): p <= 0 is admissible wherever the
+/// EOS is valid. Loss of thermodynamic stability (c_v <= 0 or (dp/drho)_T <= 0) at a state
+/// that is not invalid is the reported indicator of ADR 0019, not a status (field
+/// `stability_lost` of natural_state and state, thermo.hpp). The conditions are table
+/// geometry and exact sign conditions; there is no margin or threshold (PLAN.md D16). All
+/// numerical outputs of an invalid evaluation are NaN.
+using status = euler::eos_status;
 
 namespace detail {
 template <class S>

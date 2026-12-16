@@ -70,38 +70,35 @@ STDG_TEST(evaluation_cost_option_i_vs_ii) {
     const real k3 = time_ns(S, [&](const point& x) { return eos.natural(x.rho, x.T).p; }, sink);
     std::printf("    kernel: e_B and c_v (order 2) %.0f ns; option (ii) natural state with all derivatives %.0f ns\n", k2, k3);
 
-    for (const sb::stagnation_rule rule : {sb::stagnation_rule::enclosed, sb::stagnation_rule::plain}) {
-      const sb::helmholtz_eos solver(nt.t, rule);
-      std::printf("    stagnation rule: %s\n", rule == sb::stagnation_rule::enclosed ? "enclosed (default)" : "plain");
-      const auto run = [&](const char* label, real dT, bool cold) {
-        std::array<long, 12> hist{};
-        std::array<long, 5> stops{};
-        long evals = 0;
-        real defect = 0;
-        for (const point& x : S) {
-          const sb::temperature_result r =
-              cold ? solver.temperature(x.rho, x.e) : solver.temperature(x.rho, x.e, x.T + dT);
-          evals += r.evaluations;
-          ++hist[static_cast<std::size_t>(std::min(r.evaluations, 11))];
-          ++stops[static_cast<std::size_t>(r.stop)];
-          defect = std::max(defect, std::abs(solver.energy_sample(x.rho, r.T, x.e).r) / std::abs(x.e));
-        }
-        const real ns = time_ns(S, [&](const point& x) {
-          return cold ? solver.eval(x.rho, x.e).p : solver.eval(x.rho, x.e, x.T + dT).p;
-        }, sink);
-        std::printf("      (i) %-24s %5.0f ns = %.2f x (ii); inner evaluations mean %.2f, histogram 1..11+:", label,
-                    ns, ns / k3, static_cast<real>(evals) / static_cast<real>(S.size()));
-        for (std::size_t i = 1; i < hist.size(); ++i) std::printf(" %ld", hist[i]);
-        std::printf("; stops r=0/step/stagnation/collapse: %ld/%ld/%ld/%ld; max |e_B - e|/|e| %.1e\n", stops[1],
-                    stops[2], stops[3], stops[4], defect);
-      };
-      run("stateless", 0, true);
-      run("warm, start error ~1e-7 K", 0, false);
-      run("warm, start error 1 mK", 1e-3, false);
-      run("warm, start error 0.1 K", 0.1, false);
-      run("warm, start error 1 K", 1.0, false);
-      run("warm, start error 5 K", 5.0, false);
-    }
+    const sb::helmholtz_eos& solver = eos;
+    const auto run = [&](const char* label, real dT, bool cold) {
+      std::array<long, 12> hist{};
+      std::array<long, 4> stops{};
+      long evals = 0;
+      real defect = 0;
+      for (const point& x : S) {
+        const sb::temperature_result r =
+            cold ? solver.temperature(x.rho, x.e) : solver.temperature(x.rho, x.e, x.T + dT);
+        evals += r.evaluations;
+        ++hist[static_cast<std::size_t>(std::min(r.evaluations, 11))];
+        ++stops[static_cast<std::size_t>(r.stop)];
+        defect = std::max(defect, std::abs(solver.energy_sample(x.rho, r.T, x.e).r) / std::abs(x.e));
+      }
+      const real ns = time_ns(S, [&](const point& x) {
+        return cold ? solver.eval(x.rho, x.e).p : solver.eval(x.rho, x.e, x.T + dT).p;
+      }, sink);
+      std::printf("    (i) %-24s %5.0f ns = %.2f x (ii); inner evaluations mean %.2f, histogram 1..11+:", label,
+                  ns, ns / k3, static_cast<real>(evals) / static_cast<real>(S.size()));
+      for (std::size_t i = 1; i < hist.size(); ++i) std::printf(" %ld", hist[i]);
+      std::printf("; stops r=0/step/collapse: %ld/%ld/%ld; max |e_B - e|/|e| %.1e\n", stops[1], stops[2],
+                  stops[3], defect);
+    };
+    run("stateless", 0, true);
+    run("warm, start error ~1e-7 K", 0, false);
+    run("warm, start error 1 mK", 1e-3, false);
+    run("warm, start error 0.1 K", 0.1, false);
+    run("warm, start error 1 K", 1.0, false);
+    run("warm, start error 5 K", 5.0, false);
   }
   STDG_CHECK(std::isfinite(sink));
 }

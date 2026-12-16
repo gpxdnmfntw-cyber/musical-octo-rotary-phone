@@ -187,7 +187,7 @@ template <class S, int K>
   if (P.a.size() > nu) nu = P.a.size();
   if (P.w.size() > nu) nu = P.w.size();
   std::array<S, 4 * max_terms> bu;
-  cheb::basis_jets(uc, nu, 3, bu.data());
+  cheb::detail::basis_jets_kernel(uc, nu, 3, bu.data());
 
   std::array<S, 4> ga, gw;
   detail::curve_series(P.a, bu.data(), nu, du, ext_u, ga);
@@ -204,7 +204,7 @@ template <class S, int K>
   // k + l <= K is needed; in the extension all k, l <= 3 enter (T3 D10.1).
   const std::size_t nd = ext ? 4 : static_cast<std::size_t>(K) + 1;
   std::array<S, 4 * max_terms> bx;
-  cheb::basis_jets(xc, P.nx, nd - 1, bx.data());
+  cheb::detail::basis_jets_kernel(xc, P.nx, nd - 1, bx.data());
   std::array<std::array<S, 4>, 4> M{};
   std::array<S, 4 * max_terms> tmp;
   const real* c = P.c.data();
@@ -268,7 +268,7 @@ template <class S, int K>
   const J jz = in_T ? J::variable_y(T) : log(J::variable_x(rho));
   const J jt = scaled(shifted(scaled(jz, real{2}), -(b.lo + b.hi)), real{1} / (b.hi - b.lo));
   std::array<S, 4 * 8> bw;
-  cheb::basis_jets(jt.value(), 8, 3, bw.data());
+  cheb::detail::basis_jets_kernel(jt.value(), 8, 3, bw.data());
   std::array<S, 4> gw;
   for (std::size_t k = 0; k < 4; ++k) {
     S s(real{0});
@@ -277,7 +277,7 @@ template <class S, int K>
   }
   const J W = compose1(gw.data(), jt);
   f = f0 + W * (f1 - f0);
-  return worse(s0, s1);
+  return euler::worst(s0, s1);
 }
 
 }  // namespace stdg::eos::surrogate_b

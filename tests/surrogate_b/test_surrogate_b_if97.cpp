@@ -3,6 +3,8 @@
 // WP L2-C (issue #54).
 
 #include <cmath>
+#include <utility>
+#include <vector>
 #include <cstdio>
 
 #include "surrogate_b_test_tables.hpp"
@@ -174,6 +176,34 @@ STDG_TEST(internal_energy_inverse) {
       STDG_CHECK(pp.st != sb::status::invalid);
       STDG_CHECK_CLOSE(pp.p, n.p, 1e-9 * rho * n.c2);
     }
+  }
+}
+
+STDG_TEST(pressure_inverse_near_the_density_maximum) {
+  // Review B2 of PR #83: near the density maximum (dp/dT)_rho changes sign and p_B(rho, .)
+  // = p has two in_table solutions. The inverse is then invalid (internal_energy NaN) and
+  // lists both; one is the IF97 temperature. Away from it the inverse is unique.
+  const sb::phase_table t = cold_liquid_table();
+  const sb::helmholtz_eos eos(t);
+  for (const auto& [p, T] : std::vector<std::pair<real, real>>{
+           {0.1e6, 273.5}, {0.1e6, 275.0}, {0.1e6, 276.0}, {1e6, 273.5}, {5e6, 273.5}, {5e6, 275.0}}) {
+    const real rho = if97::evaluate_pT(if97::Equation::region1, p, T).value().props.rho;
+    const sb::pressure_inverse inv = eos.inverse_pressure(rho, p);
+    std::printf("  p %.1f MPa, T %.1f K: %d solutions", p / 1e6, T, inv.roots);
+    for (std::size_t k = 0; k < inv.listed; ++k) std::printf(" %.4f K (%d)", inv.solutions[k], static_cast<int>(inv.statuses[k]));
+    std::printf("\n");
+    STDG_CHECK(inv.st == sb::status::invalid && std::isnan(inv.e) && std::isnan(eos.internal_energy(rho, p)));
+    STDG_CHECK(inv.roots == 2 && inv.listed == 2);
+    STDG_CHECK(inv.statuses[0] == sb::status::in_table && inv.statuses[1] == sb::status::in_table);
+    STDG_CHECK(std::abs(inv.solutions[0] - T) <= t.tol.T_abs);  // the lower one
+    STDG_CHECK(inv.solutions[1] > 277.0);
+  }
+  for (const auto& [p, T] : std::vector<std::pair<real, real>>{{0.1e6, 300.0}, {5e6, 310.0}, {9e6, 285.0}}) {
+    const real rho = if97::evaluate_pT(if97::Equation::region1, p, T).value().props.rho;
+    const sb::pressure_inverse inv = eos.inverse_pressure(rho, p);
+    STDG_CHECK(inv.st == sb::status::in_table);
+    STDG_CHECK(std::abs(inv.T - T) <= t.tol.T_abs);
+    STDG_CHECK_CLOSE(eos.pressure(rho, inv.e).p, p, 1e-9 * p);
   }
 }
 
