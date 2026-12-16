@@ -1,0 +1,62 @@
+stdg-net 1
+# Rectangular natural/forced circulation loop (3 m x 2 m, vertical plane x-z) with a pump
+# placeholder in the bottom leg and a surge line into a pressurizer volume at the top left.
+# Flow direction: up the left leg, along the top, down the right leg, back along the bottom.
+
+gravity 0 0 -9.80665
+
+pipe LEFT
+  point 0 0 0
+  point 0 0 2
+  area const 0.0314
+  roughness 4.5e-5
+  degree 4
+  h_max 0.5
+endpipe
+
+pipe TOP
+  point 0 0 2
+  point 3 0 2
+  area const 0.0314
+  roughness 4.5e-5
+  degree 4
+  h_max 0.75
+endpipe
+
+pipe RIGHT
+  point 3 0 2
+  point 3 0 0
+  area const 0.0314
+  roughness 4.5e-5
+  degree 4
+  h_max 0.5
+endpipe
+
+pipe BOTTOM
+  point 3 0 0
+  point 0 0 0
+  area const 0.0314
+  roughness 4.5e-5
+  degree 4
+  h_max 0.75
+endpipe
+
+# surge line from the top-left corner up into the pressurizer
+pipe SURGE
+  point 0 0 2
+  point 0 0 3
+  area linear 0.0314 0.0079
+  dh 0.1
+  degree 3
+  elements 2
+endpipe
+
+# corners as junctions with form losses (elbows, K = 0.3 each way)
+junction TL LEFT:end k=0.3 TOP:start k=0.3 SURGE:start
+junction TR TOP:end k=0.3 RIGHT:start k=0.3
+junction BR RIGHT:end k=0.3 BOTTOM:start k=0.3
+
+# the pump: suction at BOTTOM:end, discharge into LEFT:start; dp = 0 placeholder (L7)
+pump P1 BOTTOM:end LEFT:start dp=ramp(0,10,0,2.0e5)
+
+volume PZR SURGE:end V=1.5 z=3.5
