@@ -30,6 +30,7 @@
 #include <cstddef>
 #include <functional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "stdg/cheb/cheb.hpp"
@@ -209,6 +210,17 @@ public:
     const auto U = u.of(self);
     for (index_t e = 0; e < elements(); ++e) element_jacobian(U, e, P.block(first_block + e));
   }
+  [[nodiscard]] LineShape line_shape() const override {
+    return {elements() >= 3, true};
+  }
+  void line_jacobian(const SlabState& u, index_t self, BlockTridiagonal& T) const override {
+    const auto U = u.of(self);
+    for (index_t e = 0; e < elements(); ++e) {
+      element_jacobian(U, e, T.diag(e));
+      element_coupling(U, e, -1, T.lower(e));
+      element_coupling(U, e, +1, T.upper(e));
+    }
+  }
   bool jacobian_times_vector(const SlabState& u, const SlabState& v, index_t self,
                              std::span<real> jv) const override {
     tangent(u.of(self), v.of(self), jv);
@@ -288,6 +300,35 @@ public:
     }
   }
 
+  /// Exact coupling block dR_e/dU_{e+side} (side = -1: left neighbour, +1: right), row-major
+  /// nb x nb. It acts only through the neighbour's face trace (rank <= N+1, T1 Prop. 5.2).
+  void element_coupling(std::span<const real> U, index_t e, int side, std::span<real> block) const {
+    expects(block.size() == nb * nb, "ScalarSlab::element_coupling: block size");
+    expects(side == -1 || side == 1, "ScalarSlab::element_coupling: side = +-1");
+    const std::size_t ne = static_cast<std::size_t>(elements());
+    const auto i = static_cast<std::size_t>(e);
+    const real nu = dt_ / mesh_.dx();
+    FaceLin fl;
+    if (side > 0)
+      linearize_face(xi_trace<N>(elem(U, i), +1), xi_trace<N>(elem(U, (i + 1) % ne), -1), fl);
+    else
+      linearize_face(xi_trace<N>(elem(U, (i + ne - 1) % ne), +1), xi_trace<N>(elem(U, i), -1), fl);
+    const series<N> zero{};
+    element_coeffs<N> E{};
+    for (std::size_t c = 0; c < nb; ++c) {
+      E.fill(0);
+      E[c] = 1;
+      series<N> dDm{}, dDp{};
+      if (side > 0)
+        face_tangent(fl, zero, xi_trace<N>(E, -1), dDm, dDp);  // neighbour is the right state
+      else
+        face_tangent(fl, xi_trace<N>(E, +1), zero, dDm, dDp);  // neighbour is the left state
+      for (std::size_t b = 0; b < n1; ++b)
+        for (std::size_t a = 0; a < n1; ++a)
+          block[(b * n1 + a) * nb + c] = nu * (side > 0 ? lp_[a] * dDm[b] : lm_[a] * dDp[b]);
+    }
+  }
+
   // ---------------------------------------------------------------- diagnostics
   /// int u^n dx over the domain (exact).
   [[nodiscard]] real mass() const noexcept {
@@ -301,6 +342,35 @@ public:
     real s = 0;
     for (index_t e = 0; e < elements(); ++e) s += element_integral<N>(R.subspan(off(e), nb));
     return 0.5 * mesh_.dx() * s;
+  }
+
+  /// int_{-1}^{1} Phi_j dtau of the numerical flux at face j (right face of element j),
+  /// evaluated from the left, P f(u_L) + D^-, and from the right, P f(u_R) - D^+, where P is
+  /// the representation of the volume flux traces (T1 hypothesis (H): both must agree).
+  [[nodiscard]] std::pair<real, real> face_flux_integrals(std::span<const real> U,
+                                                          index_t j) const {
+    const std::size_t ne = static_cast<std::size_t>(elements());
+    const auto jj = static_cast<std::size_t>(j);
+    const auto uL = xi_trace<N>(elem(U, jj), +1);
+    const auto uR = xi_trace<N>(elem(U, (jj + 1) % ne), -1);
+    series<N> Dm{}, Dp{};
+    face_residual(uL, uR, Dm, Dp);
+    std::array<real, g1> fL{}, fR{};
+    face_grid(uL, fL);
+    face_grid(uR, fR);
+    for (std::size_t k = 0; k < g1; ++k) {
+      fL[k] = law_.flux(fL[k]);
+      fR[k] = law_.flux(fR[k]);
+    }
+    const auto PfL = project_face(fL);
+    const auto PfR = project_face(fR);
+    constexpr auto w = cheb::integral_weights<n1>();
+    real left = 0, right = 0;
+    for (std::size_t b = 0; b < n1; ++b) {
+      left += w[b] * (PfL[b] + Dm[b]);
+      right += w[b] * (PfR[b] - Dp[b]);
+    }
+    return {left, right};
   }
 
   /// L^2 error of u^n against exact(x), Clenshaw-Curtis on Q+1 = 49 CGL points per element.
@@ -483,15 +553,9 @@ private:
   // Series of (1/2)(g_R - g_L) from tau-grid values (projected or interpolated).
   void half_difference(const std::array<real, g1>& gL, const std::array<real, g1>& gR,
                        series<N>& out) const noexcept {
-    if (projection()) {
-      std::array<real, g1> d{};
-      for (std::size_t k = 0; k < g1; ++k) d[k] = 0.5 * (gR[k] - gL[k]);
-      out = cheb::matvec(At_, d);
-    } else {
-      std::array<real, n1> d{};
-      for (std::size_t k = 0; k < n1; ++k) d[k] = 0.5 * (gR[k] - gL[k]);
-      out = cheb::matvec(cheb::values_to_coeffs_matrix<N>(), d);
-    }
+    std::array<real, g1> d{};
+    for (std::size_t k = 0; k < g1; ++k) d[k] = 0.5 * (gR[k] - gL[k]);
+    out = project_face(d);
   }
   // tau-grid values of the trace series t on the flux grid (G-grid or N-grid).
   void face_grid(const series<N>& t, std::array<real, g1>& out) const noexcept {

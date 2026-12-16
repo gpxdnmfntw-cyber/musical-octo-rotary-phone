@@ -47,7 +47,7 @@ solver::NonlinearProblem SlabSystem::problem(ProblemOptions opt) const {
     residual(u, f);
     return solver::CallbackStatus::ok;
   };
-  if (opt.block_jacobi) {
+  if (opt.preconditioner == Preconditioner::block_jacobi) {
     for (const SlabComponent* c : comp_) {
       const auto bs = c->block_sizes();
       p.block_sizes.insert(p.block_sizes.end(), bs.begin(), bs.end());
@@ -60,6 +60,36 @@ solver::NonlinearProblem SlabSystem::problem(ProblemOptions opt) const {
         comp_[c]->block_jacobian(s, static_cast<index_t>(c), P, first);
         first += static_cast<index_t>(comp_[c]->block_sizes().size());
       }
+      return solver::CallbackStatus::ok;
+    };
+  }
+  if (opt.preconditioner == Preconditioner::line) {
+    for (const SlabComponent* c : comp_) {
+      expects(c->line_shape().available,
+              "SlabSystem: line preconditioner requested but a component has no line Jacobian");
+      const auto bs = c->block_sizes();
+      for (const index_t b : bs) expects(b == bs.front(), "SlabSystem: line needs equal blocks");
+    }
+    p.prec_setup = [this](std::span<const real> u, std::span<const real> /*f*/) {
+      const SlabState s(u, off_);
+      if (lines_.size() != comp_.size()) {
+        lines_.clear();
+        for (const SlabComponent* c : comp_) {
+          const auto bs = c->block_sizes();
+          lines_.emplace_back(static_cast<index_t>(bs.size()), bs.front(), c->line_shape().periodic);
+        }
+      }
+      for (std::size_t c = 0; c < comp_.size(); ++c) {
+        lines_[c].set_zero();
+        comp_[c]->line_jacobian(s, static_cast<index_t>(c), lines_[c]);
+        if (!lines_[c].factorize()) return solver::CallbackStatus::unrecoverable;
+      }
+      return solver::CallbackStatus::ok;
+    };
+    p.prec_solve = [this](std::span<const real> /*u*/, std::span<const real> /*f*/,
+                          std::span<real> v) {
+      for (std::size_t c = 0; c < comp_.size(); ++c)
+        lines_[c].solve_in_place(slice(v, static_cast<index_t>(c)));
       return solver::CallbackStatus::ok;
     };
   }

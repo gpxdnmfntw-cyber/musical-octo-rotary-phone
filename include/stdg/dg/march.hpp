@@ -15,7 +15,7 @@
 namespace stdg::dg {
 
 struct MarchOptions {
-  bool block_jacobi = true;   ///< element-block-Jacobi right preconditioner
+  SlabSystem::Preconditioner preconditioner = SlabSystem::Preconditioner::block_jacobi;
   bool exact_jv = false;      ///< exact J v (tangent kernel) instead of KINSOL's difference quotient
   real fnorm_tol = 1e-12;     ///< ||F||_inf stopping test (residual scaled by dt/2, O(u))
   int krylov_max_dim = 50;
@@ -68,7 +68,7 @@ MarchStats march(solver::Context& ctx, Slab& slab, index_t nsteps, real dt,
   ko.max_setup_calls = mo.max_setup_calls;
   ko.max_iterations = mo.max_iterations;
   ko.eta_constant = mo.eta;
-  solver::KinsolSolver kin(ctx, sys.problem({mo.block_jacobi, mo.exact_jv}), ko);
+  solver::KinsolSolver kin(ctx, sys.problem({mo.preconditioner, mo.exact_jv}), ko);
 
   const auto n = static_cast<std::size_t>(sys.size());
   std::vector<real> U(n), R(n);

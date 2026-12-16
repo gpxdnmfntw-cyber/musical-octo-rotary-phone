@@ -12,7 +12,10 @@
 //   * a partition of its unknowns into preconditioner blocks and the diagonal blocks
 //     dF_own/du_own (element-block Jacobi; off-component coupling is left to the Krylov
 //     solver);
-//   * optionally the directional derivative F'(u) v of its rows (exact J v).
+//   * optionally the directional derivative F'(u) v of its rows (exact J v);
+//   * optionally its "line" Jacobian: for a 1D component (pipe) the exact diagonal block
+//     dF_own/du_own is (cyclic) block tridiagonal in the element index (T1 Prop. 5.2), and
+//     its direct solve is the line preconditioner of T1 Rem. 5.5 / contract C10.
 // SlabSystem concatenates the components and produces one solver::NonlinearProblem.
 // See docs/dg.md for the design rationale.
 
@@ -20,6 +23,7 @@
 #include <vector>
 
 #include "stdg/core.hpp"
+#include "stdg/dg/block_tridiagonal.hpp"
 #include "stdg/solver/block_jacobi.hpp"
 #include "stdg/solver/kinsol_solver.hpp"
 
@@ -64,6 +68,16 @@ public:
   /// (blocks are zero on entry).
   virtual void block_jacobian(const SlabState& u, index_t self, solver::BlockJacobi& P,
                               index_t first_block) const = 0;
+  /// Line structure of the own diagonal Jacobian block, if the component provides it.
+  struct LineShape {
+    bool available = false;
+    bool periodic = false;
+  };
+  [[nodiscard]] virtual LineShape line_shape() const { return {}; }
+  /// Fill T (sized block_sizes().size() rows of the common block size; zero on entry) with
+  /// the own diagonal Jacobian block. Called only if line_shape().available.
+  virtual void line_jacobian(const SlabState& /*u*/, index_t /*self*/,
+                             BlockTridiagonal& /*T*/) const {}
   /// Optional: jv <- own rows of F'(u) v. Return false if not provided.
   virtual bool jacobian_times_vector(const SlabState& /*u*/, const SlabState& /*v*/,
                                      index_t /*self*/, std::span<real> /*jv*/) const {
@@ -90,8 +104,13 @@ public:
   /// Whole residual F(u).
   void residual(std::span<const real> u, std::span<real> f) const;
 
+  enum class Preconditioner {
+    none,
+    block_jacobi,  ///< exact element blocks (solver::BlockJacobi via KINSOL block_jacobian)
+    line,          ///< exact (cyclic) block-tridiagonal solve per component (line_jacobian)
+  };
   struct ProblemOptions {
-    bool block_jacobi = true;  ///< element-block-Jacobi preconditioner
+    Preconditioner preconditioner = Preconditioner::block_jacobi;
     bool exact_jv = false;     ///< exact J v from the components (else KINSOL difference quotient)
   };
   /// Nonlinear problem for KINSOL. Captures `this` (the system must outlive the solver).
@@ -99,6 +118,7 @@ public:
 
 private:
   std::vector<SlabComponent*> comp_;
+  mutable std::vector<BlockTridiagonal> lines_;  // line preconditioner storage
   std::vector<index_t> off_{0};
 };
 
