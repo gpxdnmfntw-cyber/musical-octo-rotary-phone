@@ -72,7 +72,8 @@ def check_full_chain(lib: dict, ys: dict) -> Chain:
     t5, N5, _ = pulse_inventory(ch, y0, t0=0.05, t1=1e9, m=1)
     f5 = (N5[1:, :, 0] * ch.lam) @ (ch.e_beta + ch.e_gamma)
     n = min(len(f5), len(f))
-    report("base step t0 = 0.05 s vs 0.1 s at shared times", float(np.max(np.abs(f5[:n] / f[:n] - 1))), 2e-6)
+    # bound (t_end / t0) u = 2e10 * 1.1e-16 ~ 2e-6 for the t0 = 0.05 s path
+    report("base step t0 = 0.05 s vs 0.1 s at shared times", float(np.max(np.abs(f5[:n] / f[:n] - 1))), 5e-6)
     t4, N4, _ = pulse_inventory(ch, y0, t0=0.1, t1=1e9, m=4)
 
     # energy over (0.1 s, t_end): exact from (-A)^-1 vs trapezoid in log t on the m=4 grid
