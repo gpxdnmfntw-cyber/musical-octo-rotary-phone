@@ -31,12 +31,18 @@ with $\tilde q=(q,A,\varphi)$ and $\partial_tA=\partial_t\varphi=0$. This is PLA
 
 Every state is converted to primitives **once**, with one EOS evaluation, by `to_primitive`. The flux, the non-conservative term and the fluctuation then reuse that primitive state.
 
-The status is `invalid`, and the values are unspecified, in any of these cases:
+The rule is PLAN.md D19 (ADR 0019). The status is `invalid`, and the values are unspecified, in exactly these cases:
 - $A\le0$;
 - vacuum or negative density ($A\rho\le0$);
-- the EOS reports `invalid` (ideal gas: $e\le0$; stiffened gas: $p+p_\infty\le0$);
-- $c^2\le0$ or $p\le0$;
+- the EOS reports `invalid` (ideal gas: $e\le0$; stiffened gas: $p+p_\infty\le0$; IF97 surrogate: outside the declared table set, $T\le0$ or $c^2\le0$);
+- $c^2\le0$;
 - any non-finite input or result.
+
+The sign of $p$ is not tested. Negative pressure is admissible wherever the EOS is valid: a stiffened gas with $-p_\infty<p\le0$, and the IF97 liquid under tension (its table is `in_table` down to $-4$ MPa, T3 D2.5). The sign of $e$ is not tested either; it is a condition of the ideal gas only.
+
+*Implementation status:* `to_primitive` still returns `invalid` for $p\le0$, as merged with #41. Removing that test is issue #65 item 2.
+
+`in_table` and `extended` are both admissible. `extended` states are counted and reported with the slab result; they do not reject a step.
 
 Each kernel returns the worst status it saw: `fluctuation_result::status`, `face_fluctuation_series::status`, and the return value of `element_kernel::volume_term` / `volume_tangent`. On `invalid` the outputs are zero and must not be used. The slab residual maps `invalid` to `CallbackStatus::inadmissible` (#40), which triggers step halving. A NaN or a silently finite garbage value never reaches the solver.
 
@@ -149,4 +155,5 @@ All of these are checked against fourth-order finite differences.
 4. **Low-Mach dissipation:** a discretization-derived cutoff or another all-speed scaling to replace the opt-in `roe_lm`. This is decided by the L1-V gate cases above.
 5. **$C^1$ blends** for `min(1, ·)` / `max(·, M_cut)` and the Rusanov speed, as for Harten, to remove the Jacobian jumps.
 6. **D16:** the Harten width $\delta=0.1\bar c$ is a hand-picked constant; to be derived or justified.
-7. **EOS interface for L2:** temperature/entropy outputs (needed for heat transfer and $(p,T)$/$(p,h)$ boundary data) and batched evaluation over spans. To be agreed on #51.
+7. **Sign of $p_e$ (D19, #65):** $\kappa=e-\rho p_\rho/p_e$ and $\varepsilon=\rho/p_e$ are singular where $p_e=0$. For water this is the density maximum, inside the IF97 liquid table ($(\partial p/\partial T)_\rho<0$ at 275 K, 0.1 MPa). The kernels report `invalid` only when the quotient is not finite.
+8. **EOS interface for L2:** temperature/entropy outputs (needed for heat transfer and $(p,T)$/$(p,h)$ boundary data) and batched evaluation over spans. To be agreed on #51.
