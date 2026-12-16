@@ -158,12 +158,21 @@ at the initial guess" (D17, gate LM-3). Newton and Krylov counts are reported on
 Notes:
 - The slab-end order needs $\Delta t\,|\lambda(L_h)|$ to be small, so the asserted pairs are acoustic CFL
   0.2→0.1 ($N=1$) and 0.4→0.2 ($N=2,3$).
-- **Accuracy floor at default tolerances.** D17 stops each slab at $u^{1/3}\approx6\cdot10^{-6}$ of
-  its predictor residual. In the variable-$A$ + gravity flow at $N=4$ this algebraic error is about
-  $10^{-7}$ in $L^2$. With $K=16\to32$ the order drops to 3.2 (errors $1.0\cdot10^{-6}$,
-  $1.1\cdot10^{-7}$). A diagnostic run with `fnorm_tol` $10^{-9}$ (not used in any test) gives
-  $7.3\cdot10^{-7}$, $2.4\cdot10^{-8}$, order 4.95. The asserted $N=4$ pair (K 4→8) is above that
-  floor. This is a property of D16 + D17 for high-order slabs, reported to the lead.
+- **Accuracy floor at default tolerances (D29, ADR 0029).** D17 stops each slab at
+  $u^{1/3}\approx6\cdot10^{-6}$ of its predictor residual (ADR 0017). In the variable-$A$ + gravity
+  flow at $N=4$ this algebraic error is about $10^{-7}$ in $L^2$. With $K=16\to32$ the order drops to
+  3.2 (errors $1.0\cdot10^{-6}$, $1.1\cdot10^{-7}$). D29 rules this acceptable under D16/D17: the
+  algebraic error of a slab is of the order of $u^{1/3}$ times the change of the solution over that
+  slab, and the steady state is certified at round-off level. The asserted $N=4$ pair (K 4→8) is above
+  the floor and stays a regression test at the default solve level.
+- **Diagnostic, not part of the test suite.** A run with `fnorm_tol` $10^{-9}$ gives
+  $7.3\cdot10^{-7}$, $2.4\cdot10^{-8}$, order 4.95. Per D29 it is a diagnostic only: no test changes a
+  tolerance to recover an order.
+- **Open gate item (D29): $N=4$, $K=16\to32$ at the `roundoff` solve level, expected order 5.** Gate
+  evidence for a design order is computed at the `roundoff` level of `march()` (repeat the solve, with
+  the D17 scaling recomputed, until KINSOL returns `KIN_INITIAL_GUESS_OK`), with the two-sided verdict
+  of D24 §8. That level belongs to `stdg::solver` / `march()` as a follow-up to #99 and is not in this
+  PR, so the item is open.
 - `march()` reports $|\Delta m-$`residual_mass`$|$ as its mass defect. With open ends this includes the
   end mass flux; the open-end tests check the full balance with `end_flux_integrals`.
 
