@@ -6,7 +6,7 @@
 #include <cmath>
 
 #include "geom_test_util.hpp"
-#include "stdg/geom/detail.hpp"
+#include "stdg/la/la.hpp"
 #include "test_util.hpp"
 
 using stdg::real;
@@ -246,7 +246,7 @@ STDG_TEST(elevation_follows_gravity_vector) {
 }
 
 STDG_TEST(rank_deficiency_is_detected) {
-  using namespace stdg::geom::detail;
+  using namespace stdg::la;
   // duplicated constraint rows: C has rank 1 < 2
   Dense A(6, 3), C(2, 3);
   for (std::size_t i = 0; i < 6; ++i)

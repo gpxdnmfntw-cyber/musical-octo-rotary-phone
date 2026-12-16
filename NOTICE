@@ -1,0 +1,15 @@
+Third-party data and attributions
+=================================
+
+data/decay_heat/ (derived data; see data/decay_heat/README.md and the header of each file)
+  Derived from the ENDF/B-VIII.0 evaluated nuclear data library (decay, neutron-induced fission product yield
+  and neutron sublibraries), produced by the Cross Section Evaluation Working Group (CSEWG) and distributed by the
+  National Nuclear Data Center, Brookhaven National Laboratory (https://www.nndc.bnl.gov/endf-b8.0/).
+  Citation: D.A. Brown et al., "ENDF/B-VIII.0: The 8th Major Release of the Nuclear Reaction Data Library with
+  CIELO-project Cross Sections, New Standards and Thermal Scattering Data", Nuclear Data Sheets 148 (2018) 1-142,
+  doi:10.1016/j.nds.2018.02.001.
+
+data/decay_heat/validation_report.txt (C/E statistics only; no measured values are reproduced)
+  Computed against fission decay-heat measurements from the IAEA Nuclear Data Section CoNDERC compilation
+  (https://www-nds.iaea.org/conderc/fission). Source: IAEA. The measurements are those of the original authors
+  listed in the report.

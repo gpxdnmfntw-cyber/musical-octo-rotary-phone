@@ -19,6 +19,7 @@
 #include <numbers>
 
 #include "stdg/cheb/matrix.hpp"
+#include "stdg/cheb/runtime.hpp"
 #include "stdg/core.hpp"
 
 namespace stdg::cheb {
@@ -35,11 +36,7 @@ std::array<real, N + 1> make_cgl_nodes() {
   // arguments symmetric about 0, so the computed nodes are exactly antisymmetric
   // (xi_{N-k} == -xi_k) and the midpoint (N even) is exactly 0.
   std::array<real, N + 1> x{};
-  const long double h = std::numbers::pi_v<long double> / (2.0L * static_cast<long double>(N));
-  for (std::size_t k = 0; k <= N; ++k) {
-    const long double m = static_cast<long double>(N) - 2.0L * static_cast<long double>(k);
-    x[k] = static_cast<real>(std::sin(m * h));
-  }
+  cheb::cgl_nodes(N, x);
   return x;
 }
 
@@ -107,6 +104,30 @@ template <std::size_t N>
   return F;
 }
 
+namespace detail {
+
+template <std::size_t N, std::size_t M>
+matrix<M + 1, N + 1> make_padded_values() {
+  matrix<M + 1, N + 1> V{};
+  for (std::size_t k = 0; k <= M; ++k)
+    for (std::size_t n = 0; n <= N; ++n) V(k, n) = cos_pi_frac<M>(n * k);  // T_n(x_k^M)
+  return V;
+}
+
+}  // namespace detail
+
+/// Padded evaluation matrix V(k, n) = T_n(x_k^M), x_k^M = cos(pi k/M), k = 0..M, n = 0..N
+/// ((M+1) x (N+1), M >= N): values at the M+1 CGL nodes of a degree-N series = V * c.
+/// For M = N this is coeffs_to_values_matrix<N>(). Evaluating a polynomial product of
+/// total degree <= M at these nodes and applying values_to_coeffs_matrix<M>() recovers it
+/// exactly (padding, PLAN.md D15).
+template <std::size_t N, std::size_t M>
+[[nodiscard]] const matrix<M + 1, N + 1>& padded_values_matrix() {
+  static_assert(N >= 1 && M >= N, "padded evaluation needs 1 <= N <= M");
+  static const matrix<M + 1, N + 1> V = detail::make_padded_values<N, M>();
+  return V;
+}
+
 /// Coefficients of the degree-N interpolant of the nodal values f(xi_k).
 template <std::size_t N>
 [[nodiscard]] coeffs<N> values_to_coeffs(const std::array<real, N + 1>& f) {
@@ -124,14 +145,7 @@ template <std::size_t N>
 template <std::size_t M>
 [[nodiscard]] constexpr real eval(const std::array<real, M>& c, real x) noexcept {
   static_assert(M >= 1);
-  real b1 = 0, b2 = 0;
-  const real two_x = 2 * x;
-  for (std::size_t n = M - 1; n >= 1; --n) {
-    const real b0 = c[n] + two_x * b1 - b2;
-    b2 = b1;
-    b1 = b0;
-  }
-  return c[0] + x * b1 - b2;
+  return detail::eval_kernel(c.data(), M, x);
 }
 
 /// Trace at xi = +1: sum_n c_n (T_n(1) = 1).

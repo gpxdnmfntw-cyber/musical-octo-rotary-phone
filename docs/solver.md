@@ -41,12 +41,17 @@ Targets:
   serial vector.
 - `dense_lu.hpp` — `lu_factor(a, n, piv)` / `lu_solve(lu, n, piv, b)`: in-place
   row-major LU with partial pivoting; returns LAPACK-style `info` (k+1 for a
-  zero/non-finite pivot at step k).
+  zero/non-finite pivot at step k). Conditioning diagnostics:
+  `lu_factor_checked` (`LuReport`: pivot extrema/ratio, $\|A\|_1$, finiteness of
+  all factors), `lu_solve_transpose`, `lu_rcond_estimate` (Hager/Higham
+  1-norm condition estimate).
 - `block_jacobi.hpp` — `BlockJacobi`: block-diagonal matrix with possibly
   different block sizes, one contiguous array of row-major dense blocks;
-  `block(e)`, `offset(e)`, `factorize()`, `solve_in_place(v)`.
-- `kinsol_solver.hpp` — `NonlinearProblem`, `KinsolOptions`, `KinsolSolver`,
-  `SolveResult`/`SolveStats`, `SolverError`, `CallbackStatus`, `constraint::`.
+  `block(e)`, `offset(e)`, `factorize(BlockLuOptions)`, `solve_in_place(v)`,
+  `solve_checked(v)`, per-block `reports()` (`BlockHealth`, pivot ratio, rcond).
+- `kinsol_solver.hpp` — `NonlinearProblem`, `KinsolOptions` (`PtcOptions`,
+  `BlockLuOptions`), `KinsolSolver`, `SolveResult`/`SolveStats`, `SolverError`,
+  `CallbackStatus`, `constraint::`.
 
 ## Usage
 
@@ -60,7 +65,7 @@ sv::NonlinearProblem p;
 p.size = n;                            // unknowns, element-block contiguous
 p.residual = [&](std::span<const real> u, std::span<real> f) {
   assemble_residual(u, f);             // F(u); spans view KINSOL's vectors (no copy)
-  return sv::CallbackStatus::ok;       // or ::recoverable (e.g. state not admissible)
+  return sv::CallbackStatus::ok;       // or ::inadmissible (state outside the model domain)
 };
 
 // Element-block-Jacobi: one block per element (size (N+1)^2 * nvar), or any
@@ -79,6 +84,7 @@ opt.strategy = sv::Strategy::line_search;       // or ::newton, ::fixed_point
 opt.krylov = sv::KrylovMethod::spgmr;           // or ::spfgmr
 opt.fnorm_tol = 1e-10;                          // on ||f_scale * F||_inf
 opt.f_scale = ...; opt.u_scale = ...;           // make scaled F and u O(1)
+opt.ptc.mode = sv::PtcMode::fallback;           // pseudo-transient fallback, see below
 opt.constraints.assign(n, sv::constraint::none);
 // e.g. opt.constraints[i_alpha] = sv::constraint::positive;
 
@@ -97,7 +103,8 @@ if (!r.converged()) { /* reduce slab size, ... */ }
   | `converged` | `KIN_SUCCESS`/`KIN_INITIAL_GUESS_OK` with finite residual norm, or `KIN_STEP_LT_STPTOL` with $\|D_fF\|_2\le$ `fnorm_tol` |
   | `stalled` | `KIN_STEP_LT_STPTOL` with the residual above the tolerance (step test fired first) |
   | `nonfinite_residual` | NaN/Inf in the residual that KINSOL could not step around; `nonfinite_index` = first bad component |
-  | `preconditioner_failed` | preconditioner setup failed (`KIN_LSETUP_FAIL`); `failed_block` = first singular element block |
+  | `preconditioner_failed` | preconditioner setup failed (`KIN_LSETUP_FAIL`; `failed_block`/`failed_block_health` = first rejected element block) or $P^{-1}v$ was non-finite and a rebuild did not help |
+  | `inadmissible_state` | the residual returned `inadmissible`/`recoverable` and KINSOL could not step around it |
   | `failed` | any other KINSOL failure (`KIN_MAXITER_REACHED`, `KIN_LINESEARCH_NONCONV`, …) |
 
   `converged()` is `status == converged`; `flag` keeps the raw KINSOL flag,
@@ -124,7 +131,8 @@ if (!r.converged()) { /* reduce slab size, ... */ }
   KINSOL unwinds normally, and `solve()` rethrows the original exception. The
   solver object stays usable.
 - **`CallbackStatus::recoverable`** from the residual makes KINSOL halve the
-  step and retry (up to 5 times). In the fixed-point strategy KINSOL 7.9.0
+  step and retry (up to 5 times, at the full Newton step only; see
+  "Inadmissible states"). In the fixed-point strategy KINSOL 7.9.0
   ignores positive returns, so the wrapper promotes `recoverable` to
   unrecoverable there. KINSOL (v7.9.0) does not retry a failed
   preconditioner setup: any non-`ok` status from `block_jacobian`/`prec_setup`,
@@ -152,15 +160,125 @@ if (!r.converged()) { /* reduce slab size, ... */ }
   (`linear_residual_evaluations`); `jac_times_vec_evaluations` counts all $Jv$
   products (finite-difference or user-supplied).
 
+### Inadmissible states (residual callback)
+
+A residual evaluated outside the model domain (negative $\alpha$ or $\rho$, an
+IF97/EOS surrogate asked for an argument outside its range) must not return
+garbage. The callback returns `CallbackStatus::inadmissible` (alias of
+`recoverable`; any non-finite entry is treated the same way) and leaves `f`
+unspecified. What KINSOL does with it, read from the pinned v7.9.0 sources
+(`src/kinsol/kinsol.c`) and pinned down by `test_kinsol_globalization`:
+
+| Where the evaluation fails | KINSOL 7.9.0 behaviour |
+|---|---|
+| initial guess (first evaluation of a solve) | `KIN_FIRST_SYSFUNC_ERR`; the wrapper makes it unrecoverable (`KIN_SYSFUNC_FAIL`) and reports `inadmissible_state`. The PTC fallback is not attempted (nothing to continue from). |
+| full Newton step $u+p$ (`KINFullNewton`, and the first trial of `KINLineSearch`) | the step is **halved** and the residual re-evaluated, at most `MAX_RECVR = 5` times ($p, p/2,\dots,p/32$); after 5 failures `KIN_REPTD_SYSFUNC_ERR` (`inadmissible_state`). `stats.inadmissible_residuals` counts every flagged evaluation. |
+| later line-search trial point ($\lambda<1$ after a feasible full step, or the $\lambda>1$ expansion loop) | **not recoverable**: any non-zero return gives `KIN_SYSFUNC_FAIL` (`kinsol.c`, `KINLineSearch`: "we attempt to correct recoverable system function failures only before the alpha-condition loop"). |
+| inside a finite-difference $Jv$ | the Krylov solve fails recoverably; KINSOL rebuilds the preconditioner once if it is not current, then stops with `KIN_LINSOLV_NO_RECOVERY`. |
+| fixed-point iteration | KINFP ignores positive returns; the wrapper promotes `recoverable` to unrecoverable. |
+
+Consequence for the slab residual: the inadmissible set may be reached by the
+*full* Newton step (it is then handled by step halving), but a set that cuts
+into the segment $[u,u+p]$ behind a feasible endpoint ends the solve. Protect
+against that with (i) `KinsolOptions::constraints` (KINSOL cuts the step to 90 %
+of the distance to the boundary *before* any evaluation), (ii) a residual that
+is defined (possibly extrapolated) on the whole segment, or (iii) the
+pseudo-transient fallback, whose shortened steps and step rejection restart from
+the last accepted state. An `inadmissible_state` status is the cue for the time
+loop to reduce the slab size.
+
+### Pseudo-transient continuation fallback
+
+`KinsolOptions::ptc` (`PtcOptions`) implements the second stage of the PLAN
+globalization (line search first, PTC as fallback). Modes: `off` (default),
+`fallback` (plain line-search/Newton solve first; if it does not converge, PTC
+restarts from the initial guess), `only`. Newton strategies only.
+
+PTC follows the flow $\mathrm{d}u/\mathrm{d}\tau=-D_u^{-1}D_fF(u)$ with
+backward-Euler steps solved by a few KINSOL line-search Newton iterations:
+
+$$F(u)+\frac{1}{\Delta\tau_k}M\,(u-u_k)=0,\qquad M=\mathrm{diag}(u_{scale,i}/f_{scale,i}),$$
+
+and switched evolution relaxation (Kelley & Keyes 1998),
+$\Delta\tau_{k+1}=\Delta\tau_k\,\|F(u_k)\|_2/\|F(u_{k+1})\|_2$, clamped to
+$[\texttt{min\_dt\_ratio},\texttt{max\_dt\_growth}]\Delta\tau_k$. $M$ is the mass
+matrix that makes the pseudo-time derivative consistent with the scaled variables
+and residual. A step is rejected (restart from $u_k$, $\Delta\tau\leftarrow
+\texttt{reject\_shrink}\,\Delta\tau$) if the inner solve fails or the true residual at the
+result is non-finite or inadmissible. Whenever the residual has dropped by
+`polish_reduction` since the last attempt, plain Newton (the configured
+strategy) is tried from the PTC iterate ("polish"); a failed polish restores the
+iterate. Convergence is the usual test $\|f_{scale}F\|_\infty\le$ `fnorm_tol`.
+The shift is added by the wrapper to the residual (so the finite-difference
+$Jv$ sees it), to a user `jac_times_vec`, and to the diagonal of the
+block-Jacobi blocks; a user preconditioner learns it through
+`prec_setup_shifted(u, f, shift)` (`shift` is empty outside PTC steps; a plain
+`prec_setup` simply ignores it). `SolveResult::used_ptc` and `stats.ptc_*`
+report what happened; all other counters are summed over every KINSOL call of
+the solve. PTC is skipped when the first residual evaluation failed or a
+callback returned `unrecoverable`. The test problem is $F=u^3-2u+2$ from
+$u_0=0$: plain Newton cycles $0\leftrightarrow1$ (`KIN_MAXITER_REACHED`), the line
+search stalls at the local minimum of $|F|$ (`KIN_LINSOLV_NO_RECOVERY`), PTC
+reaches the root $-1.7693$ in 9 accepted steps.
+
+### Preconditioner and scaling hooks
+
+- **User preconditioner**: `prec_setup`/`prec_setup_shifted` + `prec_solve`
+  (e.g. the block-tridiagonal line solve of L1), exclusive with the block hooks.
+  A NaN/Inf in $P^{-1}v$ is converted into a recoverable failure (see below).
+- **Per-block Jacobian fill**: `block_jacobian_element(e, u, f, B)` is called
+  for e = 0..m-1 on the zeroed row-major block; exclusive with
+  `block_jacobian`. (Serial; element-local assembly and coloring-based
+  finite-difference blocks can be built on it, threading is left to the client.)
+- **Scaling**: `NonlinearProblem::scaling(u0, u_scale, f_scale)` is called at
+  the start of every solve to recompute the scale vectors from the initial
+  guess; or use the setters below.
+- **Per-slab settings without re-creating the solver**: `set_fnorm_tol`,
+  `set_scaled_step_tol`, `set_max_newton_step`, `set_max_iterations`,
+  `set_u_scale`, `set_f_scale`, `set_ptc`, `set_block_lu`; they take effect at
+  the next `solve()`. (KINSOL floors the maximum Newton step at 1: smaller
+  positive values behave like 1.)
+
+### Conditioning safeguards of the block LU
+
+`BlockJacobi::factorize(BlockLuOptions)` (used by the wrapper with
+`KinsolOptions::block_lu`) rejects a block, with the first rejected index in
+`failed_block()`/`SolveResult::failed_block` and the reason in `BlockHealth`:
+
+| `BlockHealth` | Test |
+|---|---|
+| `singular` | exactly zero or non-finite pivot (`lu_factor` `info != 0`) |
+| `nonfinite` | NaN/Inf anywhere in the factors, e.g. in the strictly upper triangle, which no pivot test sees |
+| `ill_conditioned` | pivot ratio $\max|U_{ii}|/\min|U_{ii}|>$ `max_pivot_ratio` (opt-in; default $0$ = report only, PLAN.md D16), or, with `estimate_condition`, reciprocal 1-norm condition estimate $<$ `min_rcond` |
+
+With the default (report only), a pivot of $10^{-300}$ is accepted in setup and caught by the non-finite check on $P^{-1}v$ if the solve overflows. `reports()` gives
+pivot ratio and (optional) rcond per block; `stats.max_block_pivot_ratio` and
+`stats.min_block_rcond` the worst values over the setups of a solve. The rcond
+estimate (Hager 1984, Higham 1988; the LAPACK `xGECON` algorithm) costs a few
+$O(b^2)$ solves per block and is meant for diagnostics. The thresholds are
+placeholders chosen without real data: issue #28 asks to revisit them when the
+L1 element Jacobians exist.
+Additionally, every preconditioner solve is scanned for NaN/Inf (`solve_checked`
+for the block-Jacobi, the same check for a user `prec_solve`): a non-finite
+$P^{-1}v$ is returned to KINSOL as recoverable, which makes the Krylov solver
+fail with `SUNLS_PSOLVE_FAIL_REC`; `KINLinSolDrv` then rebuilds the
+preconditioner once if it was not built in this iteration (the user's
+`max_setup_calls > 1` case) and repeats the linear solve, otherwise the solve
+ends with `KIN_LINSOLV_NO_RECOVERY`, reported as `preconditioner_failed`
+(`stats.nonfinite_prec_solves`). The size checks in `lu_solve` are
+debug-only (`NDEBUG` removes them); `BlockJacobi::solve_in_place` keeps its
+single size check per call.
+
 ## Verification (tests/solver)
 
 | Test | What it shows |
 |---|---|
-| `test_dense_lu` | LU vs manufactured solutions, $n$ up to 250; pivoting required/bounded multipliers; singular detection; variable-size block-Jacobi $P^{-1}(Px)=x$ |
+| `test_dense_lu` | LU vs manufactured solutions, $n$ up to 250; pivoting required/bounded multipliers; singular detection; variable-size block-Jacobi $P^{-1}(Px)=x$; NaN in the upper triangle caught by `lu_factor_checked`; pivot ratio of a $10^{-300}$ pivot; transposed solve; rcond estimate vs exact inverse ($n\le60$, never below the exact value, within 10x) and $\kappa_1(H_8)=3.387\cdot10^{10}$; per-block health reports and rcond-based rejection |
 | `test_kinsol_basic` | 2×2 system with closed-form root; Broyden tridiagonal ($n=60$) with manufactured root: JFNK, block-Jacobi, exact $Jv$, SPFGMR; reuse/move; exceptions from residual, preconditioner setup, preconditioner solve and $Jv$ rethrown; singular block reported with its index; non-uniform `u_scale`/`f_scale` (variables 1.5e5 and 2e-3); unrecoverable status; input validation (incl. fixed point + constraints) |
 | `test_kinsol_bratu` | 1D Bratu, closed-form solution: Krylov iterations with/without block-Jacobi; observed FD order 2.000; near the fold ($\lambda=3.4$) with SPFGMR |
 | `test_kinsol_constraints` | $\ln|u|=\ln c$: unconstrained Newton converges to the spurious root $-c$, with `positive`/`nonnegative` constraints to $+c$, residual never evaluated at $u\le0$; infeasible guess rejected |
 | `test_kinsol_robustness` | NaN in one component at the root, all-NaN, all-±Inf: `nonfinite_residual` after one evaluation (time-bounded); Inf after a Newton overshoot: rejected and recovered by step halving; NaN in a fixed-point map; `KIN_STEP_LT_STPTOL` → `stalled`; $u_0=0$ with the default max step converges, with KINSOL's step cap (1) fails |
+| `test_kinsol_globalization` | inadmissible full step halved (2 flagged evaluations, root 1/2); 6 halvings needed: `KIN_REPTD_SYSFUNC_ERR` after exactly 5; inadmissible initial guess; hole inside the line search: `KIN_SYSFUNC_FAIL`; cubic $u^3-2u+2$: Newton and line search fail, PTC fallback/only converge to $-1.76929$; PTC with JFNK, exact $Jv$, block-Jacobi (whole and per-block hook, identical iteration counts), shift-aware user preconditioner; scaled PTC; PTC failure reported; no PTC after a failed first evaluation; exceptions; scaling hook and setters; conditioning statistics; $10^{-300}$ pivot rejected with block index and reason; overflowing $P^{-1}v$ reported; NaN in $P^{-1}v$ cured by a rebuild |
 | `test_kinsol_anderson` | Contractive fixed-point map: plain FP 2525 iterations, Anderson(3/5/10) 466/253/56; solution agrees with Newton within the a-posteriori contraction bound |
 
 Bratu, $n=200$, $\lambda=1$, GMRES without restart, line search, preconditioner
@@ -183,5 +301,12 @@ rebuilt every Newton step, $\|F\|_{scaled}\le10^{-10}$:
 - A.C. Hindmarsh, P.N. Brown, K.E. Grant, S.L. Lee, R. Serban, D.E. Shumaker,
   C.S. Woodward, SUNDIALS: Suite of nonlinear and differential/algebraic
   equation solvers, ACM Trans. Math. Softw. 31 (2005) 363–396.
+- C.T. Kelley, D.E. Keyes, Convergence analysis of pseudo-transient
+  continuation, SIAM J. Numer. Anal. 35 (1998) 508–523.
+- W.W. Hager, Condition estimates, SIAM J. Sci. Stat. Comput. 5 (1984)
+  311–316.
+- N.J. Higham, FORTRAN codes for estimating the one-norm of a real or complex
+  matrix, with applications to condition estimation, ACM Trans. Math. Softw. 14
+  (1988) 381–396.
 - G.H. Golub, C.F. Van Loan, Matrix Computations, 4th ed., Johns Hopkins
   University Press, 2013 (Sec. 3.4, partial pivoting).
