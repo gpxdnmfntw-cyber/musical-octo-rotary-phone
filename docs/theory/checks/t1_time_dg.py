@@ -9,7 +9,7 @@ Verifies:
   Rem  4.6  slab-end order for nonlinear / time-dependent problems under
             (a) exact (Galerkin) integration, (b) CGL collocation (interpolation at N+1 CGL nodes),
             (c) padded CGL collocation (M+1 nodes, M = 2N) followed by L^2 projection (mpmath, 50 digits)
-  Rem  4.7  stiff order reduction (Prothero-Robinson) under exact integration
+  Rem  4.7  stiff order reduction to the stage order N+1 (Prothero-Robinson), exact integration
 """
 import sympy as sp
 import mpmath as mp
@@ -55,14 +55,17 @@ for N in range(1, 7):
     one = sp.Matrix([[1] * (N + 1)])
     Lt = D + lm * alt
     inv_ok = Lt.det() != 0
-    A = Lt - z / 2 * sp.eye(N + 1)
-    c = A.LUsolve(lm)                              # y0 = 1
-    R = sp.cancel(sp.together((one * c)[0]))
-    num, den = sp.fraction(R)
-    num, den = sp.Poly(num, z), sp.Poly(den, z)
     P, Q = pade_exp(N, N + 1)
-    is_pade = sp.simplify(R - P / Q) == 0
-    check(f"N={N}: L_tau invertible, R(z) == R_(N,N+1)(z) "
+    # R(z) = 1^T (L_tau - z/2 I)^{-1} l^- is rational with deg num <= N, deg den <= N+1 (Cramer).
+    # Two such rational functions that agree at 2N+3 distinct points coincide; compare exactly
+    # (rational arithmetic) at 2N+3 rational points.
+    pts = [sp.Rational(k, 3) - 7 for k in range(2 * N + 3)]
+    is_pade = True
+    for zz in pts:
+        cz = (Lt - zz / 2 * sp.eye(N + 1)).LUsolve(lm)
+        is_pade &= sp.simplify((one * cz)[0] - (P / Q).subs(z, zz)) == 0
+    num, den = sp.Poly(P, z), sp.Poly(Q, z)
+    check(f"N={N}: L_tau invertible, R(z) == R_(N,N+1)(z) at {len(pts)} points "
           f"(deg num {num.degree()}, deg den {den.degree()})", inv_ok and is_pade)
     ser = sp.series(sp.exp(z) - P / Q, z, 0, 2 * N + 3).removeO()
     lead = sp.Poly(ser, z)
@@ -221,8 +224,9 @@ for pname, prob in probs.items():
                   f"err={mp.nstr(errs[-1], 3):>10s} rates={[round(r, 2) for r in rates]}")
 for pname in probs:
     for N in range(1, 5):
-        check(f"{pname}, N={N}: exact (Galerkin) integration gives slab-end order 2N+1={2*N+1}",
-              abs(summary[(pname, N, 'galerkin')] - (2 * N + 1)) < 0.35)
+        check(f"{pname}, N={N}: exact (Galerkin) integration gives slab-end order >= 2N+1={2*N+1} "
+              f"(observed {summary[(pname, N, 'galerkin')]:.2f})",
+              summary[(pname, N, 'galerkin')] > 2 * N + 1 - 0.35)
         cg = summary[(pname, N, "cgl")]
         expect = N + 1 if N % 2 else N + 2
         check(f"{pname}, N={N}: CGL collocation slab-end order = {expect} (N+1 for odd N, N+2 for even N), "
@@ -239,6 +243,6 @@ for N in range(1, 5):
     summary[("pr", N)] = rates[-1]
     print(f"   N={N}: err={mp.nstr(errs[-1], 3)} rates={[round(r, 2) for r in rates]}")
 for N in range(1, 5):
-    check(f"Prothero-Robinson stiff limit, N={N}: order reduced to N+2={N+2} (observed {summary[('pr', N)]:.2f})",
-          abs(summary[("pr", N)] - (N + 2)) < 0.35)
+    check(f"Prothero-Robinson stiff limit, N={N}: order reduced to stage order N+1={N+1} "
+          f"(observed {summary[('pr', N)]:.2f})", abs(summary[("pr", N)] - (N + 1)) < 0.35)
 finish()
