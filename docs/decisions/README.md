@@ -20,3 +20,4 @@ Format: Title, Status, Context, Decision, Alternatives considered, Consequences.
 | [0012](0012-cpp23-cmake-sundials-minimal-tests.md) | Language and build: C++23, CMake, SUNDIALS, own test harness | Accepted | PLAN.md D12 |
 | [0013](0013-autonomous-github-process.md) | Process: autonomous team on GitHub | Accepted | PLAN.md D13 |
 | [0014](0014-mathematics-track-theory-manual.md) | Mathematics track: theory manual alongside the code | Accepted | PLAN.md §3b |
+| [0018](0018-break-flow-critical-flow-junction.md) | Break flow: resolved open end and critical-flow junction | Accepted | PLAN.md D18 |
