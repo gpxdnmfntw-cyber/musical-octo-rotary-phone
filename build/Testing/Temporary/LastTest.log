@@ -1,0 +1,71 @@
+Start testing: Dec 16 20:14 UTC
+----------------------------------------------------------
+41/58 Testing: test_net
+41/58 Test: test_net
+Command: "/tmp/fix98/build/tests/net/test_net"
+Directory: /tmp/fix98/build/tests/net
+"test_net" start time: Dec 16 20:14 UTC
+Output:
+----------------------------------------------------------
+[ OK ] loop_with_pump_placeholder
+[ OK ] t_junction_with_valve
+[ OK ] pipe_into_volume_with_area_jump
+[ OK ] layout_bordered_structure
+[ OK ] condition_interface_and_time_series
+[ OK ] programmatic_spec_matches_text
+[ OK ] error_messages_have_line_numbers
+[ OK ] error_messages_from_validation
+[ OK ] element_allocation
+[ OK ] circular_bend_curvature_and_elevation
+[ OK ] apr1400_primary_sketch
+11 cases, 0 failed
+<end of output>
+Test time =   0.02 sec
+----------------------------------------------------------
+Test Passed.
+"test_net" end time: Dec 16 20:14 UTC
+"test_net" time elapsed: 00:00:00
+----------------------------------------------------------
+
+43/58 Testing: test_precond_network
+43/58 Test: test_precond_network
+Command: "/tmp/fix98/build/tests/precond/test_precond_network"
+Directory: /tmp/fix98/build/tests/precond
+"test_precond_network" start time: Dec 16 20:14 UTC
+Output:
+----------------------------------------------------------
+  tree: n = 692, Schur size 17 (node unknowns 17), backward error 8.65e-17, forward diff vs dense LU 9.64e-16
+[ OK ] tree_network_exact
+  loop: n = 580, Schur size 13 (node unknowns 13), backward error 1.01e-16, forward diff 1.09e-15
+[ OK ] loop_network_exact
+  periodic K = 2: Schur size 12, backward error 8.84e-17
+  periodic K = 3: Schur size 12, backward error 1.15e-16
+  periodic K = 10: Schur size 12, backward error 1.43e-16
+[ OK ] periodic_pipe_exact
+  tree + periodic pipe + 7 globals: Schur size 36, backward error 7.09e-17
+[ OK ] bordered_globals_exact
+  weak diagonal: growth 20.46, pivot ratio 44.9, Schur pivot ratio 11.3; backward error 2.91e-16 (no refinement), 1.41e-17 (1 step)
+[ OK ] shift_and_refinement
+  after Ruiz: row/col max-norms in [0.500, 1.985]
+  backward error of the unscaled system: 1.53e-22
+[ OK ] ruiz_scaling
+  K =  8: n =   1608, Schur 24, line flops 6.442e+06, Schur flops 2.541e+06
+  K = 16: n =   3144, Schur 24, line flops 1.322e+07, Schur flops 4.949e+06
+  K = 32: n =   6216, Schur 24, line flops 2.679e+07, Schur flops 9.764e+06
+  K = 64: n =  12360, Schur 24, line flops 5.392e+07, Schur flops 1.939e+07
+[ OK ] network_cost_linear_in_K
+7 cases, 0 failed
+<end of output>
+Test time =   0.14 sec
+----------------------------------------------------------
+Test Passed.
+"test_precond_network" end time: Dec 16 20:14 UTC
+"test_precond_network" time elapsed: 00:00:00
+----------------------------------------------------------
+
+End testing: Dec 16 20:14 UTC
+
+net =   0.02 sec*proc
+
+precond =   0.14 sec*proc
+

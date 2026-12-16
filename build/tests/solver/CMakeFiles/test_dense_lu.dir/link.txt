@@ -1,0 +1,1 @@
+/usr/bin/c++ -O3 -DNDEBUG CMakeFiles/test_dense_lu.dir/test_dense_lu.cpp.o -o test_dense_lu  ../../src/solver/libstdg_solver_dense.a 

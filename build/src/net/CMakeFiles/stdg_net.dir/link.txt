@@ -1,0 +1,2 @@
+/usr/bin/ar qc libstdg_net.a CMakeFiles/stdg_net.dir/timeseries.cpp.o CMakeFiles/stdg_net.dir/parse.cpp.o CMakeFiles/stdg_net.dir/build.cpp.o CMakeFiles/stdg_net.dir/layout.cpp.o
+/usr/bin/ranlib libstdg_net.a

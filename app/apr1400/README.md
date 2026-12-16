@@ -2,12 +2,13 @@
 
 Geometry and component data needed to build the stdg model of the APR1400 full-power steady state
 (WP-DATA, issue #79). Steady-state **target** values (power, temperatures, flows, pressures) are
-not repeated here; they are in `docs/validation/apr1400-steady-state.md`.
+not repeated here; they are in `app/apr1400/validation/steady-state.md`.
 
 | File | Content |
 |---|---|
 | `plant.kv` | Every value with unit, source (document, page, table or section) and note. Plain text `key = value \| unit \| source \| note`; the repository has no YAML, so a plain format was chosen |
-| `primary.net` | First `stdg-net 1` sketch of the primary loop (docs/net-format.md), parsed by `tests/net/test_net.cpp` (`apr1400_primary_sketch`) |
+| `primary.net` | `stdg-net 1` sketch 2 of the primary loop (docs/net-format.md) with the choices of ADR 0023 / PLAN.md D23; parsed and checked (vessel 164.48 m3, steam generator 86.81 m3, surge line 1.17 m3) by `tests/net/test_net.cpp` (`apr1400_primary_sketch`) |
+| `validation/steady-state.md` | Steady-state targets and acceptance metric (PR #97) |
 
 ## Rules used
 
@@ -51,17 +52,20 @@ chapters of Rev. 0 were not examined. The RAIs were not read beyond what the FSE
 | Pipe lengths, elevations, flow areas, volumes for hot, suction, discharge legs and surge line | found (D4 T4.4-8), elevations relative to the RV nozzle centreline |
 | Loop volumes (RV, SG, RCP, pressurizer, piping, total 453.4 m3) | found (D5 T5.1.1-3, T5.1.1-1), sum checked |
 | Plan-view layout, horizontal run of each pipe, surge nozzle position on the hot leg | not public (drawings only, D5 Fig. 5.1.3-1, -2) |
-| Elbow counts and radii | found (D4 T4.4-6); elbow, nozzle and pipe loss coefficients: not public |
-| Pipe wall roughness | not public |
+| Elbow counts and radii | found (D4 T4.4-6); all four 30 in elbows of a pump are assigned to its suction leg (ADR 0023); elbow, nozzle and pipe loss coefficients: not public |
+| Pipe wall roughness | not public; 0.05 mm is ASSUMED in `primary.net` and `plant.kv` (ADR 0023 U2) |
 | RV downcomer, lower plenum, core, upper plenum, upper head: length, elevations, flow area, volume | found (D4 T4.4-8) |
 | RV inside diameter, height, nozzle IDs and counts | found (D1 T1.3-1, D5 S5.3.3.1) |
-| RV volume not in T4.4-8 regions (about 65 m3 of 164.48) | not public as an itemised split |
+| RV volume not in T4.4-8 regions (65.28 m3 of 164.48) | not public as an itemised split; spread over the three elevation gaps by ADR 0023 (`vessel.internal_volume_not_itemised`) |
+| RV outlet nozzle (+0.57 / -0.57 m, 1.22 m, 0.89 m2) and DVI nozzle (2.21 / 1.99 m, 0.53 m, 0.04 m2) elevations | found (D4 T4.4-8) |
+| RCP heat input to RCS, 24.6 MWt | found (D4 T4.4-9, p. 4.4-41) |
+| RCP suction nozzle elevation | not public (`suction_leg.low_run_centreline_elevation` -2.66 m is the low run centreline of the leg, derived) |
 | Core bypass paths and fractions | found (D4 T4.4-3: 3.0 % design maximum, 2.4 % best estimate, four paths); path areas and K: not public |
 | RV pressure losses by region | found (D4 T4.4-4); K values: not public |
 | Assemblies, rods per assembly, active length, pitch, rod OD, clad thickness, pellet OD, gap, materials | found (D4 T4.1-1, T4.2-1) |
 | Guide thimble count, material, flow area, hydraulic diameter, grids | counts, material, flow area, hydraulic diameter found; thimble diameters and grid K: not public |
 | Peaking factors (Fr 1.55, Fq nuclear 2.28, total 2.35, engineering 1.03, Fq limit 2.43, 1.26 axial peak) | found as design factors (D4 T4.4-1, T4.1-3) |
-| Radial and axial relative power maps | not public as tables (figures only: D4 Fig. 4.4-1..4.4-3, 4.3-4..4.3-27) |
+| Radial and axial relative power maps | not public as tables (figures only: D4 Fig. 4.4-1..4.4-3, 4.3-4..4.3-27). The text layer of Fig. 4.4-1 (p. 4.4-43) has 69 pairs of assembly-average / maximum rod radial factors (0.61 to 1.22 and 0.95 to 1.31) without their grid positions; the text of Fig. 4.4-2 has no numbers. ADR 0023 does not use them (average channel) |
 | SG tube count, OD, wall, material, area, length, pitch | found (D5 T5.4.2-1, S5.4.2) |
 | SG plugging margin | found, 10 % of surface (D5 p.5.4-14); count of plugged tubes at start: not applicable (no plugging in a new design) |
 | SG primary volume, plenums, nozzles | found |
@@ -79,27 +83,29 @@ chapters of Rev. 0 were not examined. The RAIs were not read beyond what the FSE
 
 1. **Plan layout and nozzle positions.** Only lengths and elevations are tabulated, so each pipe is laid
    out straight in the x-z plane. The surge nozzle position on the Loop 2 hot leg is taken at mid-length
-   (assumed). Elbows (35 deg hot leg, 90 deg and others in the cold side) are counted but not placed.
+   (assumed). Elbows (35 deg hot leg, the 30 in elbows of the suction legs) are counted but not placed.
 2. **Loss coefficients.** No K values for the RCS or vessel, only the best-estimate vessel pressure
    drops (D4 T4.4-4, 4.11e5 Pa total) and the process data of D5 T5.1.1-2. K values must be fitted
    to the DCD pressure profile or to the DCD flow; `primary.net` carries none.
 3. **RCP characteristics.** Rated point only. Head versus flow and the homologous/four-quadrant curves
-   are not published; the sketch uses a constant pressure rise derived from the rated head and the
-   DCD density, 8.0136e5 Pa, which is 6 % above the pressure rise implied by the process data
-   (7.55e5 Pa). Which of the two matches the steady state must be chosen in the steady-state work.
-4. **Vessel internals.** Region volumes and areas are given (D4 T4.4-8) but they cover only about 99 m3 of
-   the 164.48 m3 cold volume, and the bypass path areas and K values are not public. The sketch uses a
-   single vessel volume; the 3.0 % (2.4 % best estimate) bypass has to be imposed as a flow split.
+   are not published; ADR 0023 uses a homologous model through the rated point (WP-PUMP, PR #114) and reports the
+   pressure rise. The net format cannot express it yet: `primary.net` keeps a constant pressure rise,
+   8.0136e5 Pa (rated head, DCD density), as a clearly marked placeholder. It is 6 % above the pressure
+   rise implied by the process data (7.55e5 Pa).
+4. **Vessel internals.** Region volumes and areas are given (D4 T4.4-8) but they cover only 99.2 m3 of
+   the 164.48 m3 cold volume, and the bypass path areas and K values are not public. The sketch has
+   downcomer, lower plenum, core, outlet plenum and an upper-head stub, the 65.28 m3 not itemised spread
+   over the three elevation gaps, and one unheated bypass channel (area 0.18 m2 assumed) for the 3.0 %.
 5. **Steam generator secondary side.** No secondary volume, level geometry, downcomer or riser sizes, or
    recirculation ratio. Only total inventory (98,895 kg per SG), heat transfer area, overall
    coefficients (evaporator 7541, economizer 3345 W/m2K) and steam and feed flows are given. A
    heat-transfer-coefficient or UA-based secondary model is required.
-6. **U-tube shape.** One equivalent tube is used: DCD length 20.7 m and 11.54 m apex, shaped as a
-   rectangular U (legs 9.49 m, top 1.72 m, derived). Tube length spread and tube support geometry
+6. **U-tube shape.** One equivalent tube is used: DCD length 20.7 m and 11.54 m apex, shaped as two straight
+   legs of 7.98 m and a semicircle of radius 1.507 m (ADR 0023; 20.694 m, derived). Tube length spread and tube support geometry
    are not public.
 7. **Core power map and axial shape.** Only design peaking factors, not an expected distribution.
 8. **Pressurizer.** Wall mass, spray valve and heater group split are not public.
 9. **Dataset inconsistencies in the DCD** (all recorded in `plant.kv`): the core flow area is 5.825 m2
-   in D4 T4.1-1 and 5.65 m2 in T4.4-8; the SG steam nozzle ID is 0.7112 m in T5.4.2-1 and 0.72662 m in
+   in D4 T4.1-1 and T4.4-1 (APR1400) and 5.65 m2 in T4.4-8, which is the System 80+ value of T4.4-1 (5.825 is used); the SG steam nozzle ID is 0.7112 m in T5.4.2-1 and 0.72662 m in
    S5.4.13.2 and D10; the SG liquid mass is 98,895 kg in T5.4.2-1 against 89,721 kg in a Chapter 15
    radiological case; RV cladding minimum thickness is printed as 0.318 m (taken as 0.318 cm).

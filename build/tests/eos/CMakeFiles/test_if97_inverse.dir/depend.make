@@ -1,0 +1,2 @@
+# Empty dependencies file for test_if97_inverse.
+# This may be replaced when dependencies are built.

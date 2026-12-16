@@ -1,0 +1,2 @@
+/usr/bin/ar qc libsundials_sundomeigestpower.a CMakeFiles/sundials_sundomeigestpower_obj_static.dir/sundomeigest_power.c.o
+/usr/bin/ranlib libsundials_sundomeigestpower.a

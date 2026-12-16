@@ -1,0 +1,2 @@
+/usr/bin/ar qc libstdg_solver.a CMakeFiles/stdg_solver.dir/context.cpp.o CMakeFiles/stdg_solver.dir/vector.cpp.o CMakeFiles/stdg_solver.dir/kinsol_solver.cpp.o
+/usr/bin/ranlib libstdg_solver.a

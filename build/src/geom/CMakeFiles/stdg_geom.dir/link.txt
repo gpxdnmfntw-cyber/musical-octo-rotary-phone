@@ -1,0 +1,2 @@
+/usr/bin/ar qc libstdg_geom.a CMakeFiles/stdg_geom.dir/centerline.cpp.o CMakeFiles/stdg_geom.dir/mesh.cpp.o
+/usr/bin/ranlib libstdg_geom.a

@@ -1,0 +1,2 @@
+/usr/bin/ar qc libstdg_precond.a CMakeFiles/stdg_precond.dir/low_rank.cpp.o CMakeFiles/stdg_precond.dir/block_line.cpp.o CMakeFiles/stdg_precond.dir/network.cpp.o CMakeFiles/stdg_precond.dir/reuse.cpp.o
+/usr/bin/ranlib libstdg_precond.a

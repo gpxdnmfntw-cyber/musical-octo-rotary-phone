@@ -1,0 +1,1 @@
+/usr/bin/c++ -O3 -DNDEBUG CMakeFiles/if97_eval.dir/__/__/tools/if97/if97_eval.cpp.o -o if97_eval  libstdg_if97.a 
