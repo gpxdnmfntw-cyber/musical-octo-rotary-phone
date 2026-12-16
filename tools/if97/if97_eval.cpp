@@ -7,6 +7,8 @@
 // Usage:
 //   if97_eval EQ INPUT --x A B N --y A B N [--grid lobatto|gauss|uniform] [--logx] [--logy]
 //   if97_eval EQ INPUT --stdin          (reads "x y" pairs, one per line)
+//   if97_eval sat --stdin               (reads T: p_s, dp_s/dT, saturated liquid/vapour)
+//   if97_eval tsat --stdin              (reads p: T_s)
 //   EQ    : 1 | 2 | 2m | 3 | 5 | auto   (auto: stable region from (p,T); INPUT must be pT)
 //   INPUT : pT | rhoT | rhoe            (x = p [Pa] or rho [kg/m^3]; y = T [K] or e [J/kg])
 // Output columns (SI units): see `header` below. status is "ok" or the error name;
@@ -38,7 +40,8 @@ constexpr int n_values = 32;
   std::fputs(
       "usage: if97_eval EQ INPUT (--x A B N --y A B N [--grid lobatto|gauss|uniform]\n"
       "                 [--logx] [--logy] | --stdin)\n"
-      "  EQ = 1|2|2m|3|5|auto, INPUT = pT|rhoT|rhoe\n",
+      "  EQ = 1|2|2m|3|5|auto, INPUT = pT|rhoT|rhoe\n"
+      "       if97_eval sat|tsat --stdin\n",
       stderr);
   std::exit(2);
 }
@@ -92,7 +95,34 @@ void print_point(double x, double y, const Expected<State, Error>& st) {
 
 }  // namespace
 
+/// "sat": reads T values, prints p_s(T), dp_s/dT and the saturated states.
+/// "tsat": reads p values, prints T_s(p).
+int saturation_mode(bool by_pressure) {
+  double x = 0.0;
+  if (by_pressure) {
+    std::puts("p,Tsat");
+    while (std::scanf("%lf", &x) == 1) std::printf("%.17g,%.17g\n", x, Tsat(x));
+    return 0;
+  }
+  std::puts("T,psat,dpsat_dT,status,rho_l,rho_v,u_l,u_v,s_l,s_v,h_l,h_v");
+  while (std::scanf("%lf", &x) == 1) {
+    std::printf("%.17g,%.17g,%.17g,", x, psat(x), dpsat_dT(x));
+    const auto s = saturation_T(x);
+    if (!s) {
+      std::printf("%s,nan,nan,nan,nan,nan,nan,nan,nan\n",
+                  std::string(to_string(s.error())).c_str());
+      continue;
+    }
+    const Properties &l = s->liquid.props, &v = s->vapour.props;
+    std::printf("ok,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g\n", l.rho, v.rho, l.u, v.u,
+                l.s, v.s, l.h, v.h);
+  }
+  return 0;
+}
+
 int main(int argc, char** argv) {
+  if (argc >= 2 && std::string_view(argv[1]) == "sat") return saturation_mode(false);
+  if (argc >= 2 && std::string_view(argv[1]) == "tsat") return saturation_mode(true);
   if (argc < 4) usage();
   const std::string_view eqs = argv[1], input = argv[2];
   bool automatic = false;

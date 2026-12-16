@@ -56,15 +56,29 @@ enum class Equation : unsigned char {
   region2_meta = 6  ///< Gibbs g(p,T), metastable-vapour supplementary equation (Eq. 18)
 };
 
-/// How the state relates to the documented range of the equation that produced it.
-/// Ordered by decreasing trustworthiness.
+/// How the state relates to the range of the equation that produced it. Ordered by
+/// decreasing trustworthiness. Pressure comparisons with boundaries allow 1e-11 relative
+/// plus 1e-5 Pa (round-off of inverse iterations).
+///   region1      stable: 273.15 <= T <= 623.15 K, p_s(T) <= p <= 100 MPa.
+///                metastable: 273.15 <= T <= 623.15 K, p < p_s(T), and either
+///                x_eq(p,h) <= 0.05 (p >= 611.213 Pa) or (T <= 400 K, p >= -20 MPa).
+///   region2      stable: IF97 region 2. metastable: metastable-vapour domain below.
+///   region2_meta metastable: p <= 10 MPa, p > p_s(T), x_eq(p,h) >= 0.95 (IF97 Sec. 6.2).
+///                Never `stable` (it is not an equation for stable states).
+///   region3      stable: 623.15 <= T <= 863.15 K, p_B23(T) <= p <= 100 MPa, on the
+///                stable side of p_s(T) (liquid side if rho > rhoc); metastable: same
+///                range, other side of p_s(T).
+///   region5      stable: 1073.15 <= T <= 2273.15 K, 0 < p <= 50 MPa.
+/// x_eq(p,h) = (h - h'(p)) / (h''(p) - h'(p)) is the equilibrium quality at the same
+/// (p,h), with h', h'' from regions 1 and 2 at T_s(p). The accuracy of metastable
+/// states (vs IAPWS-95) degrades with the distance from saturation; see PR #25.
 enum class Validity : unsigned char {
   stable,        ///< inside the stable range of validity of this equation (IF97)
-  metastable,    ///< in the documented metastable extension of this equation
-  extrapolated,  ///< outside the documented range, but thermodynamically stable
-                 ///< (c_v > 0, (dp/drho)_T > 0, w^2 > 0); use with care
-  unstable       ///< c_v <= 0, (dp/drho)_T <= 0 or w^2 <= 0: beyond a spinodal or
-                 ///< otherwise unphysical; values returned for diagnostics only
+  metastable,    ///< metastable state inside the metastable domain listed above
+  extrapolated,  ///< outside these ranges, but thermodynamically stable according to
+                 ///< this equation (c_v > 0, (dp/drho)_T > 0, w^2 > 0); use with care
+  unstable       ///< c_v <= 0, (dp/drho)_T <= 0 or w^2 <= 0: beyond a spinodal of this
+                 ///< equation or otherwise unphysical; values for diagnostics only
 };
 
 /// Hard failures; no property values are returned.

@@ -17,8 +17,10 @@
 //   the logarithmic unknown ln p), or an exact zero of the residual, or bracket width
 //   below the same tolerance. At most 200 steps.
 // The returned derivatives are those of the equation at the converged (p,T) or
-// (rho,T); the residual |v(p,T) rho - 1| is then at round-off level (tests check
-// <= 1e-14).
+// (rho,T); the residual |v(p,T) rho - 1| is then at the evaluation-noise level of the
+// basic equation (measured: <= 1.2e-13 for region 1 near 623 K, where its high-order
+// terms cancel; ~1e-16 for the gas-type regions). Plain double summation is kept: this
+// noise is orders of magnitude below any surrogate fitting tolerance.
 
 #include <algorithm>
 #include <cmath>
@@ -32,13 +34,17 @@ namespace stdg::eos::if97 {
 namespace {
 
 constexpr double eps = std::numeric_limits<double>::epsilon();
-/// Relative tolerance for comparisons with the saturation line and region
-/// boundaries in the validity classification (states computed by an inverse
-/// iteration land on the line only up to round-off).
+/// Tolerance for pressure comparisons with the saturation line and region boundaries
+/// in the validity classification: states computed by an inverse iteration land on a
+/// line only up to round-off, which for a liquid is K eps ~ 1e-6 Pa (K = rho dp/drho
+/// <= ~3e9 Pa), i.e. up to 1e-9 relative at low pressure.
 constexpr double boundary_rtol = 1.0e-11;
+constexpr double boundary_atol = 1.0e-5;  // Pa
+/// Lower end of Eq. (31), p_s(273.15 K) [Pa].
+constexpr double p_triple_sat = 611.213;
 
-bool le(double a, double b) { return a <= b + boundary_rtol * std::abs(b); }
-bool lt(double a, double b) { return a < b - boundary_rtol * std::abs(b); }
+bool le(double a, double b) { return a <= b + boundary_rtol * std::abs(b) + boundary_atol; }
+bool lt(double a, double b) { return a < b - boundary_rtol * std::abs(b) - boundary_atol; }
 
 bool all_finite(const Partials& P) {
   for (int i = 0; i <= 3; ++i)
@@ -58,8 +64,9 @@ struct Root {
   int iterations = 0;
 };
 
-/// Safeguarded Newton on [a, b] with F(a) F(b) <= 0. Step tolerance 4 eps |x|, or
-/// 4 eps if x is a logarithmic variable (relative precision of exp(x)).
+/// Safeguarded Newton on [a, b] with F(a) F(b) <= 0. Step tolerance 4 eps |x|; for a
+/// logarithmic variable x = ln(p/p_ref), 4 eps max(|x|, 1) (relative precision of p;
+/// p_ref is the initial guess, so |x| is small and the bound is ~4 eps).
 template <class Fn>
 Expected<Root, Error> refine(Fn&& fn, double a, double b, double Fa, double Fb,
                              bool log_variable = false) {
@@ -84,6 +91,7 @@ Expected<Root, Error> refine(Fn&& fn, double a, double b, double Fa, double Fb,
     const bool newton_ok = e.dF != 0.0 && std::isfinite(xn) && xn > lo && xn < hi &&
                            std::abs(2.0 * e.F) <= std::abs(dxold * e.dF);
     dxold = dx;
+    const double xold = x;
     if (newton_ok) {
       dx = x - xn;
       x = xn;
@@ -92,8 +100,9 @@ Expected<Root, Error> refine(Fn&& fn, double a, double b, double Fa, double Fb,
       x = xl + dx;
     }
     const double tol =
-        4.0 * eps * (log_variable ? 1.0 : std::max(std::abs(x), std::numeric_limits<double>::min()));
-    if (std::abs(dx) <= tol || (hi - lo) <= tol) return Root{x, it};
+        4.0 * eps *
+        std::max(std::abs(x), log_variable ? 1.0 : std::numeric_limits<double>::min());
+    if (std::abs(dx) <= tol || (hi - lo) <= tol || x == xold) return Root{x, it};
   }
   return unexpected(Error::no_convergence);
 }
@@ -140,12 +149,24 @@ double equilibrium_quality(double p, double h) {
   return (h - h1) / (h2 - h1);
 }
 
-/// Metastable-vapour domain of IF97 Sec. 6.2: p <= 10 MPa, between the saturated-vapour
-/// line and the 5 % equilibrium-moisture line.
+/// Metastable-vapour domain of the supplementary equation (IF97 Sec. 6.2): p <= 10 MPa,
+/// between the saturated-vapour line and the 5 % equilibrium-moisture line.
 bool in_metastable_vapour_domain(const Properties& pr) {
   if (!(pr.T >= T_min && pr.T <= T_13 && pr.p > 0.0 && pr.p <= p_meta_max)) return false;
   if (le(pr.p, psat(pr.T))) return false;  // stable side (or on the line)
   return equilibrium_quality(pr.p, pr.h) >= 0.95;
+}
+
+/// Metastable-liquid domain used for region 1 (no IAPWS definition exists; chosen as the
+/// mirror image of the vapour domain and checked against IAPWS-95, see PR #25):
+/// below the saturation pressure and above the 5 % equilibrium-vapour line,
+/// x_eq(p,h) <= 0.05, for p >= p_s(273.16 K); and liquid at low or negative pressure
+/// (-20 MPa <= p < 611.213 Pa) for T <= 400 K.
+bool in_metastable_liquid_domain(const Properties& pr) {
+  if (!(pr.T >= T_min && pr.T <= T_13)) return false;
+  if (!lt(pr.p, psat(pr.T))) return false;
+  if (pr.p >= p_triple_sat) return equilibrium_quality(pr.p, pr.h) <= 0.05;
+  return pr.T <= 400.0 && pr.p >= -20.0e6;
 }
 
 bool stable_region2(double p, double T) {
@@ -216,16 +237,29 @@ Expected<Root, Error> region3_rho(double p, double T, Branch branch) {
   }
   if (!found) return unexpected(Error::no_solution);
   auto r = refine(pres, best_a, best_b, best_Fa, best_Fb);
-  if (r) r->iterations += N;
+  if (!r) return r;
+  r->iterations += N;
+  // Below Tc the branches are separated by the critical density: if the requested branch
+  // has no root (e.g. beyond its spinodal pressure), the root found belongs to the other.
+  if (T < Tc && ((branch == Branch::liquid) != (r->x > rhoc)))
+    return unexpected(Error::no_solution);
   return r;
 }
 
-/// Gibbs regions: p(rho,T) from v(p,T) = 1/rho. Unknown z = p (region 1) or ln p.
+/// Gibbs regions: p(rho,T) from v(p,T) = 1/rho. Unknown z = p (region 1) or
+/// ln(p/p0) with p0 the initial guess (gas-type regions).
 /// Residual F = 1 - rho v(p,T) is increasing in z on a stable branch (g_pp < 0).
 Expected<std::pair<GibbsState, int>, Error> gibbs_p_from_rho(Equation eq, double rho,
                                                                   double T, double p_guess) {
   const bool logp = eq != Equation::region1;
-  auto to_p = [&](double z) { return logp ? std::exp(z) : z; };
+  double p0 = p_guess;
+  if (!(p0 > 0.0)) {
+    if (eq == Equation::region1)
+      p0 = (T >= T_min && T <= T_13) ? std::max(psat(T), 1.0e5) : 10.0e6;
+    else
+      p0 = rho * R * T;
+  }
+  auto to_p = [&](double z) { return logp ? p0 * std::exp(z) : z; };
   auto fn = [&](double z) {
     const double p = to_p(z);
     const GibbsState gs = gibbs(eq, p, T);
@@ -236,19 +270,21 @@ Expected<std::pair<GibbsState, int>, Error> gibbs_p_from_rho(Equation eq, double
     return e;
   };
   auto stable = [](const Eval& e) { return e.dF > 0.0; };
-  double p0 = p_guess;
-  if (!(p0 > 0.0)) {
-    if (eq == Equation::region1)
-      p0 = (T >= T_min && T <= T_13) ? std::max(psat(T), 1.0e5) : 10.0e6;
-    else
-      p0 = rho * R * T;
+  if (logp && p_guess <= 0.0) {
+    // The ideal-gas guess can lie beyond the vapour spinodal of the equation at high
+    // density; lower it until it is on the (low-pressure) stable branch.
+    for (int k = 0; k < 60; ++k) {
+      const Eval e = fn(0.0);
+      if (e.ok && stable(e)) break;
+      p0 *= 0.5;
+    }
   }
-  const double z0 = logp ? std::log(p0) : p0;
+  const double z0 = logp ? 0.0 : p0;
   const double step = logp ? 0.25 : 1.0e6;
   // Search interval: region 1 down to -1 GPa (liquid under tension) and up to 10 GPa;
   // gas-type regions between 1e-6 Pa and 10 GPa.
-  const double zmin = logp ? std::log(1.0e-6) : -1.0e9;
-  const double zmax = logp ? std::log(1.0e10) : 1.0e10;
+  const double zmin = logp ? std::log(1.0e-6 / p0) : -1.0e9;
+  const double zmax = logp ? std::log(1.0e10 / p0) : 1.0e10;
   auto br = bracket_from(fn, stable, z0, step, zmin, zmax);
   if (!br) return unexpected(br.error());
   auto root = refine(fn, br->a, br->b, br->Fa, br->Fb, logp);
@@ -263,9 +299,8 @@ Validity classify(Equation eq, const Properties& pr) {
   const double p = pr.p, T = pr.T;
   switch (eq) {
     case Equation::region1: {
-      if (T >= T_min && T <= T_13 && le(p, p_max)) {
-        return lt(p, psat(T)) ? Validity::metastable : Validity::stable;
-      }
+      if (T >= T_min && T <= T_13 && le(p, p_max) && !lt(p, psat(T))) return Validity::stable;
+      if (in_metastable_liquid_domain(pr)) return Validity::metastable;
       return Validity::extrapolated;
     }
     case Equation::region2: {
