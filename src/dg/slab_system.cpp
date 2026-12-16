@@ -2,7 +2,10 @@
 
 #include "stdg/dg/slab_system.hpp"
 
+#include <cmath>
 #include <numeric>
+
+#include "stdg/solver/scaling.hpp"
 
 namespace stdg::dg {
 
@@ -39,12 +42,69 @@ void SlabSystem::residual(std::span<const real> u, std::span<real> f) const {
   }
 }
 
+bool SlabSystem::d17_scaling(const SlabState& u0, std::span<const real> f0, index_t c,
+                             std::span<real> us, std::span<real> fs, std::span<real> mass) const {
+  const SlabComponent& comp = *comp_[static_cast<std::size_t>(c)];
+  const auto n = static_cast<std::size_t>(comp.size());
+  std::vector<real> U(n, 0.0);
+  if (!comp.magnitude(u0, c, U)) return false;
+  const long nops = comp.operation_count();
+  expects(nops > 0, "SlabSystem: a component with magnitude() needs operation_count() > 0");
+  // T = |J| U from the own diagonal Jacobian block.
+  std::vector<real> T(n, 0.0);
+  const auto bs = comp.block_sizes();
+  if (comp.line_shape().available) {
+    const auto K = static_cast<index_t>(bs.size());
+    const index_t b = bs.front();
+    BlockTridiagonal L(K, b, comp.line_shape().periodic);
+    L.set_zero();
+    comp.line_jacobian(u0, c, L);
+    const auto bb = static_cast<std::size_t>(b);
+    for (index_t e = 0; e < K; ++e) {
+      const auto o = static_cast<std::size_t>(e) * bb;
+      auto add = [&](std::span<real> B, index_t col_elem) {
+        if (col_elem < 0 || col_elem >= K) return;
+        const auto oc = static_cast<std::size_t>(col_elem) * bb;
+        for (std::size_t r = 0; r < bb; ++r)
+          for (std::size_t k = 0; k < bb; ++k) T[o + r] += std::abs(B[r * bb + k]) * U[oc + k];
+      };
+      const bool per = comp.line_shape().periodic;
+      add(L.diag(e), e);
+      add(L.lower(e), e > 0 ? e - 1 : (per ? K - 1 : -1));
+      add(L.upper(e), e + 1 < K ? e + 1 : (per ? 0 : -1));
+    }
+  } else {
+    solver::BlockJacobi P(bs);
+    P.set_zero();
+    comp.block_jacobian(u0, c, P, 0);
+    for (index_t e = 0; e < P.num_blocks(); ++e) {
+      const auto b = static_cast<std::size_t>(P.block_size(e));
+      const auto o = static_cast<std::size_t>(P.offset(e));
+      const auto B = P.block(e);
+      for (std::size_t r = 0; r < b; ++r)
+        for (std::size_t k = 0; k < b; ++k) T[o + r] += std::abs(B[r * b + k]) * U[o + k];
+    }
+  }
+  // B: predictor residual, max per residual field of this component.
+  std::vector<index_t> field(n, 0);
+  comp.residual_fields(field);
+  std::vector<real> B(n, 0.0);
+  solver::residual_group_max(slice(f0, c), field, B);
+  for (const real x : B) expects(std::isfinite(x), "SlabSystem: D17 needs a finite predictor residual");
+  solver::d17_scales(U, T, B, nops, us, fs, mass);
+  return true;
+}
+
 solver::NonlinearProblem SlabSystem::problem(ProblemOptions opt) const {
   expects(!comp_.empty(), "SlabSystem::problem: no components");
   solver::NonlinearProblem p;
   p.size = size();
   p.residual = [this](std::span<const real> u, std::span<real> f) {
-    residual(u, f);
+    try {
+      residual(u, f);
+    } catch (const InadmissibleState&) {
+      return solver::CallbackStatus::inadmissible;
+    }
     return solver::CallbackStatus::ok;
   };
   if (opt.preconditioner == Preconditioner::block_jacobi) {
@@ -56,9 +116,13 @@ solver::NonlinearProblem SlabSystem::problem(ProblemOptions opt) const {
                               solver::BlockJacobi& P) {
       const SlabState s(u, off_);
       index_t first = 0;
-      for (std::size_t c = 0; c < comp_.size(); ++c) {
-        comp_[c]->block_jacobian(s, static_cast<index_t>(c), P, first);
-        first += static_cast<index_t>(comp_[c]->block_sizes().size());
+      try {
+        for (std::size_t c = 0; c < comp_.size(); ++c) {
+          comp_[c]->block_jacobian(s, static_cast<index_t>(c), P, first);
+          first += static_cast<index_t>(comp_[c]->block_sizes().size());
+        }
+      } catch (const InadmissibleState&) {
+        return solver::CallbackStatus::inadmissible;
       }
       return solver::CallbackStatus::ok;
     };
@@ -81,7 +145,11 @@ solver::NonlinearProblem SlabSystem::problem(ProblemOptions opt) const {
       }
       for (std::size_t c = 0; c < comp_.size(); ++c) {
         lines_[c].set_zero();
-        comp_[c]->line_jacobian(s, static_cast<index_t>(c), lines_[c]);
+        try {
+          comp_[c]->line_jacobian(s, static_cast<index_t>(c), lines_[c]);
+        } catch (const InadmissibleState&) {
+          return solver::CallbackStatus::inadmissible;
+        }
         if (!lines_[c].factorize()) return solver::CallbackStatus::unrecoverable;
       }
       return solver::CallbackStatus::ok;
@@ -95,10 +163,32 @@ solver::NonlinearProblem SlabSystem::problem(ProblemOptions opt) const {
   }
   p.scaling = [this](std::span<const real> u0, std::span<real> us, std::span<real> fs) {
     const SlabState s(u0, off_);
+    ptc_mass_.assign(u0.size(), 0.0);
+    std::vector<real> f0;  // predictor residual, evaluated once if a component uses D17
     for (std::size_t c = 0; c < comp_.size(); ++c) {
       const auto ci = static_cast<index_t>(c);
-      comp_[c]->scaling(s, ci, slice(us, ci), slice(fs, ci));
+      bool done = false;
+      if (f0.empty()) {
+        std::vector<real> U(static_cast<std::size_t>(comp_[c]->size()));
+        if (comp_[c]->magnitude(s, ci, U)) {
+          f0.resize(u0.size());
+          residual(u0, f0);
+        }
+      }
+      if (!f0.empty()) done = d17_scaling(s, f0, ci, slice(us, ci), slice(fs, ci), slice(std::span<real>(ptc_mass_), ci));
+      if (!done) {
+        comp_[c]->scaling(s, ci, slice(us, ci), slice(fs, ci));
+        auto m = slice(std::span<real>(ptc_mass_), ci);
+        const auto uc = slice(us, ci);
+        const auto fc = slice(fs, ci);
+        for (std::size_t i = 0; i < m.size(); ++i) m[i] = uc[i] / fc[i];
+      }
     }
+  };
+  // PTC mass (used only when PTC runs): D17 diag(T/U), else u_scale/f_scale. Called by the
+  // wrapper right after p.scaling with the same initial guess.
+  p.ptc_mass = [this](std::span<const real> /*u0*/, std::span<real> mass) {
+    if (ptc_mass_.size() == mass.size()) std::copy(ptc_mass_.begin(), ptc_mass_.end(), mass.begin());
   };
   if (opt.exact_jv) {
     p.jac_times_vec = [this](std::span<const real> u, std::span<const real> v,
@@ -107,7 +197,13 @@ solver::NonlinearProblem SlabSystem::problem(ProblemOptions opt) const {
       const SlabState sv(v, off_);
       for (std::size_t c = 0; c < comp_.size(); ++c) {
         const auto ci = static_cast<index_t>(c);
-        if (!comp_[c]->jacobian_times_vector(su, sv, ci, slice(jv, ci))) {
+        bool provided = false;
+        try {
+          provided = comp_[c]->jacobian_times_vector(su, sv, ci, slice(jv, ci));
+        } catch (const InadmissibleState&) {
+          return solver::CallbackStatus::inadmissible;
+        }
+        if (!provided) {
           throw contract_violation("SlabSystem: exact_jv requested but a component has no J v");
         }
       }

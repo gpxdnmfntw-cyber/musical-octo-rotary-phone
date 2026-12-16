@@ -18,7 +18,7 @@ Per layer (layer definitions and gates: PLAN.md §3). "Merged" means merged into
 | L4 n-phase BN | Kernels merged | n-phase Baer–Nunziato kernels (`stdg::bn`, `docs/bn.md`): per-phase EOS concept, closure C1, Dalton forces, path-conservative fluctuations with closed-form path integrals, relaxation sources with trace-liquid lock, exact Jacobians; written as a `SystemLaw` for the L1-B slab. No slab driver, boundary conditions or closure correlations yet |
 | L5 and later | Not started | No code |
 
-Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and critical flow) and T7 (analytic Jacobians and Chebyshev-structured preconditioners) are under review in open pull requests. Decision D17 (solver scaling) is adopted (PLAN.md §1, ADR 0017); its implementation is in progress. Decision D19 (admissibility, `in_table`/`extended`/`invalid` semantics, $\alpha_{\min}$) is adopted (ADR 0019).
+Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and critical flow) and T7 (analytic Jacobians and Chebyshev-structured preconditioners) are under review in open pull requests. Decision D17 (solver scaling) is adopted (PLAN.md §1, ADR 0017) and implemented in `stdg::solver` (`scaling.hpp`, PTC mass, initial-guess counter), `stdg::euler` (`magnitude`), `stdg::precond` (`SlabScaling`) and `stdg::dg` (`SlabSystem`); the L1-B system slab adopts it after #67. The convergence rule of D24 (ADR 0024: `KIN_STEP_LT_STPTOL` is converged only if KINSOL's residual test holds at the returned iterate, otherwise `step_tolerance` or `stalled`) is implemented in the KINSOL wrapper. Decision D19 (admissibility, `in_table`/`extended`/`invalid` semantics, $\alpha_{\min}$) is adopted (ADR 0019).
 
 First application goal: the APR1400 full-power steady state within 1 % of the DCD, as defined in `app/apr1400/validation/steady-state.md`; the path to it is in `docs/roadmap-dcd-steady.md`. No plant model exists yet. Design decisions are taken and recorded by the decision authority (PLAN.md D20–D23, ADRs 0020–0023).
 
@@ -30,12 +30,12 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `include/stdg/cheb/` | Chebyshev algebra: basis, calculus, products, projection, tensors, Legendre-test lifting, typed `coeffs`/`nodal` API, runtime-degree kernels |
 | `include/stdg/la/` | Small dense linear algebra |
 | `include/stdg/geom/` | Pipe centerline curves from 3D point sets (arc length, tangent, curvature) |
-| `include/stdg/dg/` | Implicit space-time DG for scalar laws, slab system, block-tridiagonal solve, time marching |
-| `include/stdg/solver/` | KINSOL wrapper, vector adapter, block-Jacobi and dense-LU preconditioning |
+| `include/stdg/dg/` | Implicit space-time DG for scalar laws and for systems with non-conservative products (quasi-1D Euler on pipes, open-end boundary conditions), slab system, block-tridiagonal solve, time marching |
+| `include/stdg/solver/` | KINSOL wrapper, vector adapter, block-Jacobi and dense-LU preconditioning, D17 scaling helper (`scaling.hpp`) |
 | `include/stdg/euler/` | Quasi-1D single-phase Euler kernels: state, EOS concept, fluctuations, element residual, dual numbers |
 | `include/stdg/bn/` | n-phase Baer–Nunziato kernels: state, per-phase EOS concept, fluctuations, relaxation sources, law, element residual, monitors, surrogate adapter |
 | `include/stdg/net/` | Pipe network input format, topology, components, boundary conditions, time series |
-| `include/stdg/precond/` | Network preconditioner: block-line LU with low-rank couplings, junction Schur complement, reuse |
+| `include/stdg/precond/` | Network preconditioner: block-line LU with low-rank couplings, junction Schur complement, reuse, D17 per-slab scaling (`slab_scaling.hpp`) |
 | `include/stdg/eos/if97/` | Reference IAPWS-IF97 and thermodynamic potentials (under `include/stdg/eos/`) |
 | `include/stdg/eos/surrogate_a/` | Candidate (A) Chebyshev EOS surrogate `s(rho,e)`, tables, jets, Euler adapter |
 | `include/stdg/verify/` | Exact and manufactured reference solutions and gate helpers for L1 |
@@ -115,6 +115,7 @@ Some scripts import further packages (for example `iapws` in the T3 checks); ins
 - [docs/roadmap-dcd-steady.md](docs/roadmap-dcd-steady.md): roadmap to the APR1400 DCD steady state (gates M1 and M2, work packages, dependencies); decisions D21 and D22.
 - [app/apr1400/validation/steady-state.md](app/apr1400/validation/steady-state.md): DCD full-power steady-state target values with sources, the acceptance metric, and the assumptions for unpublished data (D23).
 - [docs/dg.md](docs/dg.md): implicit space-time DG slab for scalar conservation laws (L0-D).
+- [docs/dg-systems.md](docs/dg-systems.md): space-time DG slab for systems with non-conservative products; quasi-1D Euler on pipes with open ends (L1-B).
 - [docs/solver.md](docs/solver.md): KINSOL backend and Newton–Krylov wrapper (L0-C).
 - [docs/euler.md](docs/euler.md): quasi-1D Euler kernels (L1-A).
 - [docs/bn.md](docs/bn.md): n-phase Baer–Nunziato kernels (WP-BN), with the decisions requested.
