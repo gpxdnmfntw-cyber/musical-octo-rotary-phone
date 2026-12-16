@@ -35,9 +35,12 @@ template <std::size_t M>
   return d;
 }
 
+namespace detail {
+
 /// Matrix of derivative on P_N (column n = coefficients of T_n').
 template <std::size_t N>
 [[nodiscard]] constexpr matrix<N + 1, N + 1> make_derivative_matrix() noexcept {
+  static_assert(N >= 1, "Chebyshev degree must be >= 1");
   matrix<N + 1, N + 1> D{};
   for (std::size_t n = 0; n <= N; ++n) {
     coeffs<N> e{};
@@ -48,12 +51,22 @@ template <std::size_t N>
   return D;
 }
 
+}  // namespace detail
+
+/// Deprecated: builder moved to detail; use derivative_matrix<N>() (static table).
 template <std::size_t N>
-inline constexpr matrix<N + 1, N + 1> derivative_matrix_v = make_derivative_matrix<N>();
+[[deprecated("use stdg::cheb::derivative_matrix<N>()")]] [[nodiscard]] constexpr matrix<N + 1, N + 1>
+make_derivative_matrix() noexcept {
+  return detail::make_derivative_matrix<N>();
+}
+
+template <std::size_t N>
+inline constexpr matrix<N + 1, N + 1> derivative_matrix_v = detail::make_derivative_matrix<N>();
 
 /// Derivative matrix on P_N (strictly upper triangular).
 template <std::size_t N>
 [[nodiscard]] constexpr const matrix<N + 1, N + 1>& derivative_matrix() noexcept {
+  static_assert(N >= 1, "Chebyshev degree must be >= 1");
   return derivative_matrix_v<N>;
 }
 

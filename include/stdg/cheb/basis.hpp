@@ -48,6 +48,7 @@ std::array<real, N + 1> make_cgl_nodes() {
 /// CGL nodes xi_k = cos(pi k/N), k = 0..N (descending, xi_0 = 1, xi_N = -1).
 template <std::size_t N>
 [[nodiscard]] const std::array<real, N + 1>& cgl_nodes() {
+  static_assert(N >= 1, "Chebyshev degree must be >= 1");
   static const std::array<real, N + 1> x = detail::make_cgl_nodes<N>();
   return x;
 }
@@ -93,6 +94,7 @@ matrix<N + 1, N + 1> make_values_to_coeffs() {
 /// Matrix V with V(k,n) = T_n(xi_k): nodal values = V * coefficients.
 template <std::size_t N>
 [[nodiscard]] const matrix<N + 1, N + 1>& coeffs_to_values_matrix() {
+  static_assert(N >= 1, "Chebyshev degree must be >= 1");
   static const matrix<N + 1, N + 1> V = detail::make_coeffs_to_values<N>();
   return V;
 }
@@ -100,6 +102,7 @@ template <std::size_t N>
 /// Inverse of coeffs_to_values_matrix (DCT-I): coefficients of the CGL interpolant.
 template <std::size_t N>
 [[nodiscard]] const matrix<N + 1, N + 1>& values_to_coeffs_matrix() {
+  static_assert(N >= 1, "Chebyshev degree must be >= 1");
   static const matrix<N + 1, N + 1> F = detail::make_values_to_coeffs<N>();
   return F;
 }
@@ -147,12 +150,68 @@ template <std::size_t M>
   return s;
 }
 
-/// Row vector e with e . c = trace at +1 (sign = +1) or -1 (sign = -1).
+/// End point of [-1, 1] selected by trace_functional.
+enum class endpoint : int { minus = -1, plus = 1 };
+
+/// Row vector e with e . c = trace at xi = +1 (endpoint::plus) or xi = -1 (endpoint::minus).
 template <std::size_t N>
-[[nodiscard]] constexpr coeffs<N> trace_functional(int sign) noexcept {
+[[nodiscard]] constexpr coeffs<N> trace_functional(endpoint side) noexcept {
+  static_assert(N >= 1, "Chebyshev degree must be >= 1");
   coeffs<N> e{};
-  for (std::size_t n = 0; n <= N; ++n) e[n] = (sign < 0 && n % 2 == 1) ? -1.0 : 1.0;
+  for (std::size_t n = 0; n <= N; ++n) e[n] = (side == endpoint::minus && n % 2 == 1) ? -1.0 : 1.0;
   return e;
+}
+
+/// Row vector e with e . c = trace at +1 (sign = +1) or -1 (sign = -1).
+/// Throws contract_violation for any other sign (in a constant expression: does not
+/// compile). Prefer the endpoint overload.
+template <std::size_t N>
+[[nodiscard]] constexpr coeffs<N> trace_functional(int sign) {
+  if (sign != 1 && sign != -1)
+    throw contract_violation("cheb::trace_functional: sign must be +1 or -1");
+  return trace_functional<N>(sign < 0 ? endpoint::minus : endpoint::plus);
+}
+
+/// Basis values [T_0(x), ..., T_N(x)] by the three-term recurrence
+/// T_{n+1} = 2x T_n - T_{n-1}, for any real x. With this vector b, b . c = sum_n c_n T_n(x),
+/// i.e. point evaluation as a linear functional (exact at x = +-1, where T_n = (+-1)^n).
+template <std::size_t N>
+[[nodiscard]] constexpr coeffs<N> basis_values(real x) noexcept {
+  static_assert(N >= 1, "Chebyshev degree must be >= 1");
+  coeffs<N> t{};
+  t[0] = 1;
+  t[1] = x;
+  for (std::size_t n = 1; n < N; ++n) t[n + 1] = 2 * x * t[n] - t[n - 1];
+  return t;
+}
+
+/// Derivative values [T_0'(x), ..., T_N'(x)] by the differentiated recurrence
+/// T_{n+1}' = 2 T_n + 2x T_n' - T_{n-1}', for any real x (exact at x = +-1, where
+/// T_n'(+-1) = (+-1)^{n+1} n^2).
+template <std::size_t N>
+[[nodiscard]] constexpr coeffs<N> basis_derivative_values(real x) noexcept {
+  static_assert(N >= 1, "Chebyshev degree must be >= 1");
+  const coeffs<N> t = basis_values<N>(x);
+  coeffs<N> d{};
+  d[0] = 0;
+  d[1] = 1;
+  for (std::size_t n = 1; n < N; ++n) d[n + 1] = 2 * t[n] + 2 * x * d[n] - d[n - 1];
+  return d;
+}
+
+/// basis_values as a 1 x (N+1) matrix. Applied along an axis of a coefficient tensor
+/// (tensor.hpp) it evaluates that coordinate at x, e.g. for a 2D patch c with extents
+/// (N+1, M+1): apply_axis<1>(basis_row<M>(y), apply_axis<0>(basis_row<N>(x), c))[0]
+/// = sum_ij c_ij T_i(x) T_j(y).
+template <std::size_t N>
+[[nodiscard]] constexpr matrix<1, N + 1> basis_row(real x) noexcept {
+  return matrix<1, N + 1>{basis_values<N>(x)};
+}
+
+/// basis_derivative_values as a 1 x (N+1) matrix (d/dxi of the point evaluation).
+template <std::size_t N>
+[[nodiscard]] constexpr matrix<1, N + 1> basis_derivative_row(real x) noexcept {
+  return matrix<1, N + 1>{basis_derivative_values<N>(x)};
 }
 
 }  // namespace stdg::cheb

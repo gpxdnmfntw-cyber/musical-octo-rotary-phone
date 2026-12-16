@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <new>
 #include <random>
+#include <span>
 
 #include "cheb_test_util.hpp"
 #include "stdg/cheb/cheb.hpp"
@@ -41,6 +42,10 @@ STDG_TEST(kernels_do_not_allocate) {
   (void)values_to_coeffs_matrix<N>();
   (void)coeffs_to_values_matrix<N>();
 
+  tensor<N + 1, N + 1, N + 1> t3{c3};
+  tensor<N + 1, N + 1, N + 1> o3{};
+  std::array<double, (N + 2) * (N + 1) * (N + 1)> o3x{};
+
   const std::size_t before = g_allocations;
   double sink = 0;
   for (int rep = 0; rep < 10; ++rep) {
@@ -54,6 +59,15 @@ STDG_TEST(kernels_do_not_allocate) {
     sink += apply_axis<0, N + 1, N + 1, N + 1>(derivative_matrix<N>(), c3)[0];
     sink += apply_axis<1, N + 1, N + 1, N + 1>(derivative_matrix<N>(), c3)[1];
     sink += apply_axis<2, N + 1, N + 1, N + 1>(mul_xi_matrix<N>(), c3)[2];
+    sink += apply_axis<1>(time_dg_inverse<N>(), t3)[3];
+    apply_axis_into<2>(derivative_matrix<N>(), t3, o3);
+    apply_axis_into<0, N + 1, N + 1, N + 1>(mul_xi_matrix<N>(), std::span<const double, c3.size()>(c3),
+                                            std::span<double, o3x.size()>(o3x));
+    apply_axis_inplace<1>(time_dg_operator<N>(), t3);
+    apply_axis_inplace<0, N + 1, N + 1, N + 1>(chebyshev_to_legendre<N>(), std::span<double, c3.size()>(o3.data));
+    sink += o3[4] + o3x[5] + t3[6];
+    sink += basis_values<N>(0.3)[N] + basis_derivative_values<N>(-0.7)[N] + basis_row<N>(0.1)(0, 2);
+    sink += l2_project<N>(product(a, b))[N];
   }
   const std::size_t after = g_allocations;
   STDG_CHECK(after == before);
