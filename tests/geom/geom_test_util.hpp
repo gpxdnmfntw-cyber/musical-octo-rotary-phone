@@ -157,4 +157,31 @@ inline std::vector<Vec3> add_noise(std::vector<Vec3> p, real sigma, unsigned see
   return p;
 }
 
+
+/// Distance from x to the reference curve: coarse scan, then golden-section refinement.
+inline real distance_to(const Reference& r, const Vec3& x, std::size_t nscan = 4000) {
+  auto d = [&](real s) {
+    const Vec3 p = r.x(s);
+    return norm({p[0] - x[0], p[1] - x[1], p[2] - x[2]});
+  };
+  const real ds = r.length / static_cast<real>(nscan);
+  std::size_t kbest = 0;
+  real best = 1e300;
+  for (std::size_t k = 0; k <= nscan; ++k) {
+    const real v = d(ds * static_cast<real>(k));
+    if (v < best) {
+      best = v;
+      kbest = k;
+    }
+  }
+  real a = std::max(0.0, ds * (static_cast<real>(kbest) - 1.0));
+  real b = std::min(r.length, ds * (static_cast<real>(kbest) + 1.0));
+  const real phi = 0.5 * (std::sqrt(5.0) - 1.0);
+  for (int it = 0; it < 60; ++it) {
+    const real c = b - phi * (b - a), e = a + phi * (b - a);
+    if (d(c) < d(e)) b = e; else a = c;
+  }
+  return std::min(best, d(0.5 * (a + b)));
+}
+
 }  // namespace stdg::geom::testing

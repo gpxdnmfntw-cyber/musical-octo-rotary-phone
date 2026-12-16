@@ -276,9 +276,11 @@ Centerline CenterlineBuilder::build(std::span<const Vec3> points, const FitOptio
     if (k0 >= 0.0 && k1 >= 0.0) k = 0.5 * (k0 + k1);
     else if (k0 >= 0.0) k = k0;
     else if (k1 >= 0.0) k = k1;
-    const real x = 0.5 * k * chord[i];
+    // kc/2 is capped at 0.35 (correction <= 2%): for noisy points the Menger curvature is
+    // dominated by noise (~ noise/h^2) and must not distort the parameter.
+    const real x = std::min(0.5 * k * chord[i], 0.35);
     real arc = chord[i];
-    if (x > 0.0) arc = x < 0.9 ? chord[i] * std::asin(x) / x : chord[i] * 1.0 * std::asin(std::min(x, 1.0)) / x;
+    if (x > 0.0) arc = chord[i] * std::asin(x) / x;
     sig[i] = sig[i - 1] + arc;
   }
 

@@ -59,10 +59,11 @@ STDG_TEST(c0_c1_continuity_between_patches) {
     // C0 holds by construction in both modes; C1 additionally with the option.
     STDG_CHECK(max_dx < 1e-13);
     if (c1) STDG_CHECK(max_dt < 1e-12);
-    // C0: tolerance met. C1: the value and slope handed over by the preceding patch are
-    // its (extrapolated) least-squares end values, so the next patch cannot absorb their
-    // error and the tolerance is met up to a factor ~2 (measured 1.6).
-    STDG_CHECK(cl.report().max_residual <= (c1 ? 2.0 : 1.0) * o.tol);
+    // Tolerance met in both modes: the look-ahead data keep the value/slope handed to the
+    // next patch accurate (without it the C1 chain lost up to a factor 2 and, for cubics,
+    // diverged).
+    STDG_CHECK(cl.report().max_residual <= o.tol);
+    STDG_CHECK(cl.report().patches_over_tol == 0);
   }
 }
 
