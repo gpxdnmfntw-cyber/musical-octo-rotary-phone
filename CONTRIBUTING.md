@@ -5,6 +5,11 @@ working autonomously. The user follows progress through GitHub (issues, PRs, rev
 `docs/`) and may intervene there at any time; anything the user writes on GitHub takes
 precedence over agent decisions. See `PLAN.md` for design decisions.
 
+Design decisions are delegated to the decision authority (Fable), by the user's ruling (PLAN.md D20).
+It decides on evidence and records each decision as a `PLAN.md` D-row plus an ADR in
+`docs/decisions/`. The lead and the WP agents do not take design decisions: raise the question in
+an issue and wait for the recorded decision. The user may override any decision.
+
 ## GitHub workflow
 
 1. **Issues.** Every WP has a GitHub issue (label `layer:Lx`, `wp`) with scope, owned
