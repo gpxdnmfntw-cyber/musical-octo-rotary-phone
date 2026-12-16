@@ -58,7 +58,7 @@ structure give an analytic Jacobian and a structured preconditioner? **Answer.**
 | Prop 5.3 | All $N+1$ $\tau$-modes of the trace-transfer map have modulus $\to1$ as CFL $\to\infty$: $\tau$ must not be coarsened | numerical + explanation | `t7_pmg.py` |
 | §6 | Flop and memory model | operation count (model) | `t7_rank_line.py` |
 | §7 | Iteration tables under KINSOL defaults | numerical | `t7_study.py`, `t7_precond_*.py` |
-| Rem 8.1 | Conditioning vs Mach at fixed acoustic and at fixed material CFL; solution error admitted by the default `fnormtol` (input to D17) | numerical | `t7_lowmach_nonsmooth.py` |
+| Rem 8.1 | Conditioning vs Mach at fixed acoustic and at fixed material CFL; solution error admitted by the default `fnormtol` under acoustic `fscale` (the case D17 rejects) | numerical | `t7_lowmach_nonsmooth.py` |
 | Rem 8.2 | Stiff relaxation: KFD fails, TDJ $\approx$ BJ, TDL and LINE independent of $\kappa\Delta t$ | numerical | `t7_relaxation.py` |
 | Rem 8.3 | Active-branch derivative vs frozen dissipation vs differencing across a kink | numerical | `t7_lowmach_nonsmooth.py` |
 | Def 9.1 | TDL admissibility: no characteristic speed changes sign across an element's $\tau$-nodes; otherwise LINE | definition; selection measured | `t7_escalation.py` |
@@ -627,7 +627,7 @@ backward error of block-Thomas without inter-block pivoting is $\le7\cdot10^{-17
 $\le2\cdot10^{-20}$ unscaled in this element-block study; `docs/precond.md` measures a loss of backward
 stability without scaling in its SI finite-volume test.
 
-(ii-b) *Stopping test at low Mach (measured; input to D17).* KINSOL's default test
+(ii-b) *Stopping test at low Mach with acoustic residual scaling (measured; superseded by D17).* KINSOL's default test
 $\lVert\texttt{fscale}\,F\rVert_\infty\le\texttt{fnormtol}=6.06\cdot10^{-6}$ with
 $\texttt{fscale}=\texttt{uscale}=D^{-1}$ admits the solution error $\delta q=J^{-1}D^{-1}r$,
 $\lVert r\rVert_\infty\le\texttt{fnormtol}$. At material CFL $0.5$ ($N=3$, $K=8$; pressure in units of
@@ -645,8 +645,11 @@ The velocity error stays below $10^{-3}$ relative, but with acoustic scaling and
 the dynamic pressure $\rho_0u_0^2$ is not resolved at $M\lesssim10^{-3}$, the range of loop flows and
 natural circulation in the target plant. The independent review of #66 found the same picture with
 smaller worst-case values (20 % and 190 % at $M=10^{-3}$, $10^{-4}$; different state). This is a property
-of the scaling and the stopping test, not of the preconditioner; T7 makes no recommendation on it (§9.1
-item 8).
+of the scaling and the stopping test, not of the preconditioner. PLAN.md D17 (ADR 0017) has since fixed
+the scaling: acoustic magnitudes are kept for `u_scale`, but `f_scale` comes from the residual magnitude of
+the slab (canonical predictor and round-off bound), which ADR 0017 reports to certify the dynamic pressure
+down to $M\approx10^{-4}$. The table above documents why the acoustic residual scaling was rejected; T7
+makes no scaling recommendation of its own (§9.1 item 8).
 
 (iii) *Characteristic decomposition.* The eigenvector matrix of the frozen flux Jacobian has $\kappa_2(R)=7\cdot10^3$–$8\cdot10^6$ in dimensional variables and
 $2.9$–$5.0$ after the same scaling, so KFD must be applied in scaled variables. (iv) *Accuracy*
@@ -765,8 +768,10 @@ border), `JacobianReuse`/`ReuseMode`, and `NetworkPreconditioner`, installed thr
      is a function of the state at the setup only, identical in the line-search phase and under PTC.
    * `refactor` and `reuse` (both only under `ReuseMode::across_solves`, at the first setup of a new
      solve) keep the Jacobian of the previous solve, and with it the level computed when it was assembled.
-   * The PTC shift $\mathrm{diag}(M)/\Delta\tau_k$, $M=\mathrm{diag}(\texttt{uscale}/\texttt{fscale})$, has the
-     form $I_\tau\otimes s$ when $M$ does not depend on the $\tau$-degree index of an unknown. It then adds to
+   * The PTC shift $\mathrm{diag}(M)/\Delta\tau_k$ (under D17 the separate PTC mass vector
+     $M=\mathrm{diag}(T/U)$, ADR 0017; before D17 the wrapper used $\mathrm{diag}(\texttt{uscale}/\texttt{fscale})$)
+     has the form $I_\tau\otimes s$ when $M$ does not depend on the $\tau$-degree index of an unknown, as
+     for vectors defined per component and field. It then adds to
      $\bar{\mathcal G}$, and a new shift costs a refactorization of the $\lceil(N+1)/2\rceil$ complex
      $r$-sized systems, not a reassembly. If $M$ depends on the $\tau$-degree index, the shift does not
      commute with $L_\tau\otimes I$, and the pipe line uses LINE for the PTC steps.
@@ -810,17 +815,21 @@ border), `JacobianReuse`/`ReuseMode`, and `NetworkPreconditioner`, installed thr
 7. **Before TDL is more than opt-in**, L1-E repeats the Mach/CFL table (§7.2 and the Rem 4.7 rows) in C++
    with the real nonlinear iteration (§10 item 1).
 
-8. **Scaling: decision D17 (pending).** T7 makes no scaling recommendation; scaling is D17's decision. A
-   diagonal similarity scaling $DJD^{-1}$ ($\texttt{fscale}=\texttt{uscale}$) with $D$ constant in $\tau$
-   commutes with the $\tau$-mean, so $P_{\rm TD}(DJD^{-1})=D\,P_{\rm TD}(J)\,D^{-1}$, and LINE is exact for
-   any scaling; the scaling enters the Krylov counts of this chapter only through the norms. Measured facts passed to D17 (Rem 8.1):
+8. **Scaling: PLAN.md D17 (ADR 0017).** T7 makes no scaling recommendation; D17 decides it (SI unknowns,
+   `u_scale = 1/U` from slab-start magnitudes, `f_scale = 1/S` from the residual magnitude and its round-off
+   bound, internal equilibration of the preconditioner with $(T,U)$, PTC mass $\mathrm{diag}(T/U)$). For this
+   chapter only two facts matter. (a) A diagonal equilibration $DJD^{-1}$ with $D$ constant in $\tau$
+   commutes with the $\tau$-mean, so $P_{\rm TD}(DJD^{-1})=D\,P_{\rm TD}(J)\,D^{-1}$, and LINE is exact for any
+   scaling; D17's per-component-and-field vectors are of that form, so TDL, LINE and Def 9.1 (which uses
+   signs of speeds only) are unaffected, and the scaling enters the Krylov counts only through the norms.
+   (b) The measurements of Rem 8.1 that informed the decision:
    * at fixed material CFL the condition number of the scaled slab Jacobian grows like $1/M$
      ($1.6\cdot10^2$ at $M=1$ to $2.6\cdot10^5$ at $M=10^{-4}$); the absence of growth holds only at fixed
      acoustic CFL;
-   * with $\texttt{fscale}=\texttt{uscale}=\mathrm{diag}(\rho_0,\rho_0c_0,\rho_0c_0^2)^{-1}$ and the default
-     `fnormtol`, the admitted pressure error reaches 18 % (random-sign residual) to 79 % (worst case) of
-     the dynamic pressure at $M=10^{-3}$, and exceeds it at $M=10^{-4}$, while the velocity error stays
-     below $10^{-3}$ relative.
+   * with acoustic $\texttt{fscale}=\texttt{uscale}=\mathrm{diag}(\rho_0,\rho_0c_0,\rho_0c_0^2)^{-1}$ and the
+     default `fnormtol`, the admitted pressure error reaches 18 % (random-sign residual) to 79 % (worst case)
+     of the dynamic pressure at $M=10^{-3}$ and exceeds it at $M=10^{-4}$, while the velocity error stays
+     below $10^{-3}$ relative. D17 replaces the acoustic `f_scale` for this reason.
 
 9. **Do not pursue** for L1-E: $p$-multigrid (needs a smoother of block-Jacobi cost, one extra $Jv$ per
    iteration, not Mach-robust with Rusanov dissipation, and in 1D the line solve is already $O(K)$); KFD as
