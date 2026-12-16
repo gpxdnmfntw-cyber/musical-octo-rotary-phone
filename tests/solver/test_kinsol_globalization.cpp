@@ -582,7 +582,7 @@ STDG_TEST(block_conditioning_statistics) {
   STDG_CHECK(r.stats.nonfinite_prec_solves == 0);
 }
 
-// A block with a 1e-300 pivot passes lu_factor; with the default ratio test the
+// A block with a 1e-300 pivot passes lu_factor; with the opt-in ratio test the
 // setup is rejected and the block reported with the reason.
 STDG_TEST(ill_conditioned_block_rejected_in_setup) {
   sv::Context ctx;
@@ -600,6 +600,7 @@ STDG_TEST(ill_conditioned_block_rejected_in_setup) {
     return CallbackStatus::ok;
   };
   sv::KinsolOptions o;
+  o.block_lu.max_pivot_ratio = 1e15;  // opt-in ratio test (default is report-only, D16)
   sv::KinsolSolver s(ctx, p, o);
   std::vector<real> u(4, 0.0);
   auto r = s.solve(u);
@@ -629,7 +630,7 @@ STDG_TEST(nonfinite_preconditioner_solve_is_reported) {
     return CallbackStatus::ok;
   };
   sv::KinsolOptions o;
-  o.block_lu.max_pivot_ratio = 0;  // ratio test off: factorization "succeeds"
+  // default (report-only ratio test, D16): factorization "succeeds"
   sv::KinsolSolver s(ctx, p, o);
   std::vector<real> u = {0.0, 0.0};
   const auto r = s.solve(u);
