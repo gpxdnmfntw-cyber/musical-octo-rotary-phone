@@ -243,6 +243,21 @@ int backward_euler(const Law& L, const std::array<real, Law::m>& q0, real A, rea
   return -1;
 }
 
+/// backward_euler with continuation in the step length: dt/4^8, ..., dt/4, dt, each solve
+/// started from the previous solution. Returns the largest iteration count, or -1.
+template <class Law>
+int backward_euler_continued(const Law& L, const std::array<real, Law::m>& q0, real A, real dt,
+                             std::array<real, Law::m>& q1) {
+  q1 = q0;
+  int most = 0;
+  for (int j = 8; j >= 0; --j) {
+    const int it = backward_euler(L, q0, A, dt / std::pow(4.0, j), q1);
+    if (it < 0) return -1;
+    most = std::max(most, it);
+  }
+  return most;
+}
+
 /// Element coefficients U[c][b][a] of the degree-N interpolant of q(xi, tau) (m components).
 template <std::size_t m, std::size_t N, class F>
 [[nodiscard]] std::vector<real> interpolate_element(F&& f) {
