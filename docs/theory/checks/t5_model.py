@@ -140,3 +140,66 @@ def slab_step(model, u, t0, dt, Nt):
         rhs[a * n:(a + 1) * n] += 0.5 * dt * (V[:, a] * wg) @ B
     W = np.linalg.solve(A, rhs).reshape(Nt + 1, n)
     return W.sum(0), W
+
+
+# ---------------- nonlinear (temperature-dependent k) spatial residual ----------------
+def spatial_residual(model, c, kfun, collocate=True):
+    """K-part of the residual  R_a = sum_e int a(T) T_x T_a' dx - face terms + Robin  (without load).
+    kfun: list (per layer) of callables k(T).  Faces: SIP with penalty from model.chain (built with k_ref),
+    gap: H [u][v].  Symmetrization uses a evaluated from the trace of each side (consistent, nonsymmetric Jacobian)."""
+    ch = model.chain
+    R = np.zeros(model.n)
+    traces = []
+    for i, e in enumerate(model.elems):
+        N = e["N"]
+        s = slice(ch.off[i], ch.off[i + 1])
+        ce = c[s]
+        h = 0.5 * (e["xb"] - e["xa"])
+        xg, wg = Lg.leggauss(3 * N + 10)
+        x = 0.5 * (e["xa"] + e["xb"]) + h * xg
+        V, D = cheb_vals(N, xg)
+        kf = kfun[e["layer"]]
+        if collocate:
+            xn = cgl(N)
+            kc = Cb.chebfit(xn, kf(Cb.chebval(xn, ce)), N)
+            kq = Cb.chebval(xg, kc)
+        else:
+            kq = kf(V @ ce)
+        geo = 2 * x if e["form"] == "s" else x
+        a = geo * kq
+        R[s] += D.T @ (wg * a * (D @ ce)) / h
+        # traces for faces
+        tr = {}
+        for side in (-1, +1):
+            v, d = trace(N, side)
+            xf = e["xb"] if side > 0 else e["xa"]
+            T_f = v @ ce
+            geo_f = 2 * xf if e["form"] == "s" else xf
+            tr[side] = (v, d / h, geo_f * kf(T_f), T_f, xf)
+        traces.append(tr)
+    for i, f in enumerate(ch.faces):
+        sL = slice(ch.off[i], ch.off[i + 1])
+        sR = slice(ch.off[i + 1], ch.off[i + 2])
+        vL, dL, aL, TL, _ = traces[i][+1]
+        vR, dR, aR, TR, _ = traces[i + 1][-1]
+        jump = vL @ c[sL] - vR @ c[sR]
+        if f["kind"] == "gap":
+            R[sL] += f["H"] * jump * vL
+            R[sR] -= f["H"] * jump * vR
+        else:
+            PhiL = aL * (dL @ c[sL])
+            PhiR = aR * (dR @ c[sR])
+            avg = 0.5 * (PhiL + PhiR)
+            sig = ch.sf * (ch.mu(ch.elems[i], +1) + ch.mu(ch.elems[i + 1], -1))
+            # -{Phi}[v]
+            R[sL] += -avg * vL
+            R[sR] += avg * vR
+            # -{a v'}[u]
+            R[sL] += -0.5 * aL * dL * jump
+            R[sR] += -0.5 * aR * dR * jump
+            R[sL] += sig * jump * vL
+            R[sR] -= sig * jump * vR
+    # Robin surfaces
+    sl = slice(ch.off[-2], ch.off[-1])
+    R[sl] += model.Rout * model.h_out * (model.gout[sl] @ c[sl]) * model.gout[sl]
+    return R
