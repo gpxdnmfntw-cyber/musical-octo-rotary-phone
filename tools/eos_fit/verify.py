@@ -193,7 +193,8 @@ def blend_report(ph: Phase, n: int, rng) -> list:
             parts = [("", np.ones(ref["rho"].size, bool))]
             if ph.name == "vapour":
                 below = ref["p"] <= p_b23(ref["T"])
-                parts += [("_belowB23", below), ("_aboveB23", ~below)]
+                parts += [("_belowB23", below), ("_aboveB23", ~below),
+                          ("_T650", ref["T"] <= 650.0)]  # the T range of T3 R9.6, for comparison
             for tag, m in parts:
                 if not m.any():
                     continue
