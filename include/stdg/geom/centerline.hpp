@@ -12,7 +12,7 @@
 //   3. arc length s(sigma) = int |X'| from the speed sampled at CGL nodes, with the degree
 //      doubled until the Chebyshev tail has decayed (chebfun-style, Aurentz & Trefethen,
 //      ACM TOMS 43(4) 2017, and Trefethen, "Approximation Theory and Approximation
-//      Practice", 2013, Ch. 16 for the length integral);
+//      Practice", 2013, for Chebyshev series and quadrature);
 //   4. sigma(s) by safeguarded Newton (bisection fallback);
 //   5. queries at arc length s and mapping onto the 1D mesh.
 //
