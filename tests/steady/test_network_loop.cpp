@@ -580,6 +580,54 @@ STDG_TEST(heat_source_in_declared_branch_fails_test_a) {
   STDG_CHECK(nc.solved.status == steady::Status::certified);
   STDG_CHECK(nc.rank_regular && nc.stagnation.stagnant());
   STDG_CHECK(worst > 1 && row_branch == "SURGE");
+  for (const auto& b : nc.branches)
+    std::printf("    %s: max s_u %.3e (row %zu, b_i %.3e), max ratio %.3e, estimate %.3e, mass flow %.3e kg/s\n",
+                b.id.c_str(), b.max_scaled_residual, b.row, b.bound, b.max_ratio, b.estimate, b.mass_flow);
+}
+
+// ADR 0091 §2.2: the bound itself decides. The heat of SURGE is a constant source, so it adds a
+// multiple of its own to the unmodified energy rows of SURGE and changes neither the solved
+// system nor the unmodified Jacobian: the b_i of the state are the same for every q. The
+// source is scaled from the worst ratio s_u,i / b_i measured at 5 W/m to 0.9 of the bound (the
+// row exceeds 1, so the bound 1 of the old test would fail it, and it is below b_i: certified)
+// and to 1.1 of it (above b_i: not certified).
+STDG_TEST(bound_decides_between_one_and_above) {
+  Closed c;
+  const MSys sys(*c.nt, c.options(true, true));
+  std::vector<real> U(c.nt->size()), w(static_cast<std::size_t>(sys.size()));
+  c.nt->set_dt(2.0);
+  c.nt->initial_guess(U);
+  sys.restrict(U, w);
+  steady::SteadyDriver drv(ctx(), sys);
+  STDG_CHECK(drv.continuation(w).status == steady::Status::certified);
+  auto worst = [](const steady::NetworkCertificate& nc) {
+    real r = 0;
+    for (const auto& q : nc.replaced) r = std::max(r, q.ratio);
+    return r;
+  };
+  auto at = [&](real q) {
+    Closed h(q);
+    const MSys sh(*h.nt, h.options(true, true));
+    return sh.certify(ctx(), w);
+  };
+  const real r5 = worst(at(5.0));
+  STDG_CHECK(r5 > 1e3);
+  for (const real target : {0.9, 1.1}) {
+    const auto nc = at(5.0 * target / r5);
+    real smax = 0;
+    for (const auto& q : nc.replaced) smax = std::max(smax, q.scaled_residual);
+    const real r = worst(nc);
+    std::printf("  heat scaled to %.1f of the bound: worst s_u/b_i %.4f, largest s_u %.4f; (a) %d, (b) %s\n", target, r,
+                smax, nc.test_a, steady::to_string(nc.solved.status));
+    STDG_CHECK(nc.solved.status == steady::Status::certified && nc.rank_regular);
+    STDG_CHECK(std::abs(r - target) <= 0.05);
+    if (target < 1) {
+      STDG_CHECK(smax > 1);  // the bound 1 would reject it
+      STDG_CHECK(nc.test_a && nc.certificate.status == steady::Status::certified);
+    } else {
+      STDG_CHECK(!nc.test_a && nc.certificate.status == steady::Status::not_certified);
+    }
+  }
 }
 
 int main() { return stdg::test::run_all(); }

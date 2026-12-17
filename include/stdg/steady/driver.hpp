@@ -266,6 +266,12 @@ struct ReplacedRowBound {
   real sum = std::numeric_limits<real>::quiet_NaN();    ///< sum_j |y_ij| (1 + s_j)
   real bound = std::numeric_limits<real>::quiet_NaN();  ///< b_i (NaN: not computed, no LU factors)
   real gamma_u = 0;                                     ///< gamma_n,u of the unmodified system
+  /// y_i itself, for the escalation path of ADR 0091 §4: its largest |y_ij| and j, and the
+  /// normwise-in-columns backward error max_j |(J^T y - j_i^T)_j| / max_j (sum_k |J_kj||y_k| + |j_ij|) of the
+  /// solve (about N eps for a transpose solve of the right system; O(1) for any other).
+  real y_max = std::numeric_limits<real>::quiet_NaN();
+  std::size_t y_max_index = 0;
+  real y_residual = std::numeric_limits<real>::quiet_NaN();
   /// b_i is finite and b_i gamma_n,u < 1 (ADR 0091 §2.5). The rank outcome is judged by the caller.
   bool available = false;
 };

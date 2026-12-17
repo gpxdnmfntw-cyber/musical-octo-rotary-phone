@@ -166,6 +166,35 @@ struct ReplacedRowReport {
   real ratio = std::numeric_limits<real>::quiet_NaN();  ///< s_u,i / b_i
   bool available = false;  ///< b_i finite and b_i gamma_n,u < 1
   [[nodiscard]] bool passes() const noexcept { return available && scaled_residual <= bound; }
+  real y_max = std::numeric_limits<real>::quiet_NaN();  ///< largest |y_ij| of J^T y_i = j_i^T (ADR 0091 §4 escalation)
+  std::size_t y_max_index = 0;                          ///< its j
+  real y_residual = std::numeric_limits<real>::quiet_NaN();  ///< backward error of that solve
+};
+
+/// ADR 0091 §3 at one port of a declared branch: the end of a branch pipe and the node it meets.
+/// Flows and the product are signed from the node into the pipe. A node without unknowns
+/// (reservoir, open end) gives T from its `T` parameter and NaN for the enthalpy and the product.
+struct PortFigures {
+  std::string pipe, node;
+  bool pipe_start = true;  ///< the end at s = 0
+  real mass_flow = std::numeric_limits<real>::quiet_NaN();  ///< kg/s, node into pipe
+  real T_pipe = std::numeric_limits<real>::quiet_NaN(), T_node = T_pipe;  ///< K
+  real power = std::numeric_limits<real>::quiet_NaN();  ///< W: mass_flow (h_node - h_pipe)
+};
+
+/// ADR 0091 §3 per declared branch.
+struct BranchCertificate {
+  std::string id;
+  /// largest s_u,i over the replaced rows of the branch, with its row, b_i and the ratio
+  real max_scaled_residual = 0, bound = std::numeric_limits<real>::quiet_NaN(), ratio = bound;
+  std::size_t row = 0;
+  /// the largest ratio s_u,i / b_i and its row (NaN: no available bound)
+  real max_ratio = std::numeric_limits<real>::quiet_NaN();
+  std::size_t max_ratio_row = 0;
+  /// §2.7: 1 + sqrt(n)(1 + s)/(sigma~_min - delta); reported next to b_i, judged by nothing
+  real estimate = std::numeric_limits<real>::quiet_NaN();
+  real mass_flow = 0;  ///< kg/s, the momentum coefficient q_1 of the largest magnitude in the branch pipes
+  std::vector<PortFigures> ports;
 };
 
 /// ADR 0082 §1 at one state: the four tests, each kept, and their conjunction.
@@ -180,6 +209,7 @@ struct NetworkCertificate {
   bool rank_regular = false;    ///< (c) passed: the outcome is regular (ADR 0089 §4)
   /// (a) ADR 0091: every replaced row with s_u,i and b_i (empty without declared branches)
   std::vector<ReplacedRowReport> replaced;
+  std::vector<BranchCertificate> branches;  ///< ADR 0091 §3
   real unreplaced_max = 0;  ///< (a) largest s_u,i over the rows that are not replaced (bound 1)
   bool test_a = false;      ///< (a) passed
 };
@@ -487,6 +517,50 @@ public:
 
   /// The rows of w replaced under ADR 0070 §3 (pipe energy rows, node temperature rows), with the
   /// index of their branch in `options().stagnant`.
+  /// ADR 0091 §3: mass flow and the ports of the declared branch b at w.
+  void branch_figures(std::span<const real> w, std::size_t b, BranchCertificate& out) const {
+    const auto& br = opt_.stagnant[b];
+    const auto& x = cheb::cgl_nodes<N>();
+    out.mass_flow = 0;
+    for (const std::size_t p : br.pipes)
+      for (std::size_t e = 0; e < static_cast<std::size_t>(net_.pipe(p).elements()); ++e)
+        for (const real xi : x) {
+          const real q1 = point(w, p, e, xi)[1];
+          if (std::abs(q1) > std::abs(out.mass_flow)) out.mass_flow = q1;
+        }
+    for (const std::size_t p : br.pipes)
+      for (const bool start : {true, false}) {
+        const std::size_t c = start ? net_.network().pipes[p].conn_start : net_.network().pipes[p].conn_end;
+        if (c == static_cast<std::size_t>(-1)) continue;
+        const std::size_t j = net_.network().connections[c].node;
+        PortFigures f;
+        f.pipe = net_.network().pipes[p].name;
+        f.node = net_.network().nodes[j].name;
+        f.pipe_start = start;
+        const std::size_t e = start ? 0 : static_cast<std::size_t>(net_.pipe(p).elements()) - 1;
+        const real xi = start ? -1.0 : 1.0;
+        const auto q = point(w, p, e, xi);
+        const real A = net_.pipe(p).fields_at(static_cast<index_t>(e), xi)[0];
+        const real rho = q[0] / A, rhoe = (q[2] - 0.5 * q[1] * q[1] / q[0]) / A;
+        f.T_pipe = opt_.temperature(rho, rhoe)[0];
+        f.mass_flow = start ? q[1] : -q[1];
+        real h_pipe = nan(), h_node = nan();
+        if constexpr (requires { net_.thermo().pressure(rho, rhoe); net_.thermo().enthalpy(rho, rhoe); })
+          h_pipe = net_.thermo().enthalpy(rho, net_.thermo().pressure(rho, rhoe));
+        if (node_off_[j] != npos) {
+          const real rn = w[node_off_[j]], en = w[node_off_[j] + 1];
+          f.T_node = opt_.temperature(rn, en)[0];
+          if constexpr (requires { net_.thermo().pressure(rn, en); net_.thermo().enthalpy(rn, en); })
+            h_node = net_.thermo().enthalpy(rn, net_.thermo().pressure(rn, en));
+        } else {
+          const auto it = net_.network().nodes[j].params.find("T");
+          if (it != net_.network().nodes[j].params.end()) f.T_node = it->second.value(0);
+        }
+        f.power = f.mass_flow * (h_node - h_pipe);
+        out.ports.push_back(std::move(f));
+      }
+  }
+
   [[nodiscard]] std::vector<std::pair<std::size_t, std::size_t>> replaced_rows() const {
     std::vector<std::pair<std::size_t, std::size_t>> out;
     for (std::size_t b = 0; b < opt_.stagnant.size(); ++b) {
@@ -571,11 +645,42 @@ public:
         q.bound = rb.bound;
         q.available = rb.available;
         q.ratio = rb.available ? q.scaled_residual / rb.bound : std::numeric_limits<real>::quiet_NaN();
+        q.y_max = rb.y_max;
+        q.y_max_index = rb.y_max_index;
+        q.y_residual = rb.y_residual;
         is_replaced[q.row] = true;
         r.replaced.push_back(std::move(q));
       }
       for (std::size_t i = 0; i < su.size(); ++i)
-        if (!is_replaced[i]) r.unreplaced_max = std::max(r.unreplaced_max, su[i]);
+        if (!is_replaced[i])  // a NaN row fails (a): std::max would keep the old value
+          r.unreplaced_max = std::isnan(su[i]) ? std::numeric_limits<real>::infinity() : std::max(r.unreplaced_max, su[i]);
+      const real est = r.rank.regular() ? 1 + std::sqrt(static_cast<real>(dim)) * (1 + r.solved.max_scaled_residual) /
+                                                 r.rank.sigma_min_lower
+                                        : std::numeric_limits<real>::quiet_NaN();
+      for (std::size_t b = 0; b < opt_.stagnant.size(); ++b) {
+        BranchCertificate bc;
+        bc.id = opt_.stagnant[b].id;
+        bc.estimate = est;
+        bool first = true;
+        for (const auto& q : r.replaced) {
+          if (q.branch != b) continue;
+          if (first || !(q.scaled_residual <= bc.max_scaled_residual)) {
+            bc.max_scaled_residual = q.scaled_residual;
+            bc.row = q.row;
+            bc.bound = q.bound;
+            bc.ratio = q.ratio;
+            first = false;
+          }
+          if (q.available && !(q.ratio <= bc.max_ratio)) {  // NaN max_ratio: first available row
+            if (std::isnan(bc.max_ratio) || q.ratio > bc.max_ratio) {
+              bc.max_ratio = q.ratio;
+              bc.max_ratio_row = q.row;
+            }
+          }
+        }
+        branch_figures(w, b, bc);
+        r.branches.push_back(std::move(bc));
+      }
       r.test_a = r.rank.regular() && r.unreplaced_max <= 1 &&
                  std::all_of(r.replaced.begin(), r.replaced.end(), [](const ReplacedRowReport& q) { return q.passes(); });
       r.unmodified.status = r.test_a ? Status::certified : Status::not_certified;
