@@ -80,8 +80,8 @@
 //     poisons and the total decay power are enclosed with cheb::bernstein_bounds and the
 //     smallest relative lower bound is recorded per slab. The interior test of T4 5.6 (reject a
 //     slab whose interior minimum is below -tau times its maximum) is not implemented: tau = 1e-3
-//     is a chosen tolerance in a library default (D16). The Bernstein enclosure stays a reported
-//     indicator; T4 5.6 and 8 item 3 are amended by the theory track (ADR 0039 section 3, which
+//     is a chosen tolerance in a library default (D16). The enclosure (cheb::bernstein_bounds) stays a
+//     reported indicator; T4 5.6 and 8 item 3 are amended by the theory track (ADR 0039 section 3, which
 //     closes the earlier D16 conflict). For N = 2 and 3 at a -15 beta scram the interior of n
 //     goes negative by 36-47 % of its maximum while the slab end is positive (review of #115).
 //
