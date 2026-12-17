@@ -284,13 +284,13 @@ Both conditions are judged from what the driver writes to the result file: the c
 
 ### 4.5 The claim
 
-"stdg matches the APR1400 DCD steady state to better than 1 %" means: at gate M2, every class P and class G quantity of §4.3 passes §4.2, every class C target passes §4.2 and its parameter is admissible and reported, §4.4 holds, and the sensitivity rule of §5 has been applied. Every statement of the claim lists the calibrated parameters and says that the hydraulic resistances, the pump pressure rise and the pressures between the hot leg and the pump are not predicted (D23). At M1 the same statement is made for the M1 column only and must be worded "primary side, with the secondary side imposed".
+"stdg matches the APR1400 DCD steady state to better than 1 %" means: at gate M2, every class P and class G quantity of §4.3 passes §4.2, every class C target passes §4.2 and its parameter is admissible and reported, §4.4 holds, and the sensitivity rule of §5 has been applied. Every statement of the claim lists the calibrated parameters and says that the hydraulic resistances, the pump pressure rise and the pressures between the hot leg and the pump are not predicted (D23). At M1 the same statement is made for the M1 column only and must be worded "primary side, with the secondary side imposed and the walls in their steady limit" (D69, ADR 0069: the fuel rods and the steam generator tube walls enter the M1 solve in their steady limit; the M1 null transient does not test their thermal inertia).
 
 A failure of a class P quantity is recorded with its value in the gate report. It is not removed from the table and its class is not changed to make the gate pass, except by a recorded decision that states the physical reason.
 
 ## 5. Assumptions for unpublished data (decision D23)
 
-An assumption is a value that the DCD does not publish and that is not calibrated. The decisions behind this list, with the evidence and the rejected alternatives, are in ADR 0023. U4 was amended and U30 to U33 were added by D31, D32 and D36 (ADRs 0031, 0032, 0036); the numbers U12 to U29 are left free for a parallel batch of decisions.
+An assumption is a value that the DCD does not publish and that is not calibrated. The decisions behind this list, with the evidence and the rejected alternatives, are in ADR 0023. U4 was amended and U30 to U33 were added by D31, D32 and D36 (ADRs 0031, 0032, 0036), and U34 and U35 by D70 (ADR 0070); the numbers U12 to U29 are left free for a parallel batch of decisions.
 
 | ID | Assumption | Value | Range for the sensitivity test |
 |---|---|---|---|
@@ -309,6 +309,8 @@ An assumption is a value that the DCD does not publish and that is not calibrate
 | U31 | Single-phase convection correlation (D32, ADR 0032) | Dittus–Boelter, exponent 0.4 on the fuel rods and 0.3 on the tube side of the steam generator; laminar value 48/11 and transition bounds 2300 and 10⁴ | Gnielinski |
 | U32 | Fuel rod gap conductance (D32, ADR 0032) | Constant; the DCD value if Chapter 4 publishes one, otherwise an assumed value named in the gate report | × 0.5 and × 2; affects reported fuel temperatures only |
 | U33 | Two-phase wall friction multiplier Φ in the steam generator bundle, M2 (D36, ADR 0036) | 1 | 1 to 2 |
+| U34 | Temperature of the stagnant surge line, M1 (D70, ADR 0070) | Class I input: the surge line carries no flow in the steady state, so its temperature is not determined by the steady equations (T8 Prop. 3.4, Remark 3.5); declared equal to the reservoir temperature at its upper end, the saturation temperature at A3, 618.01 K. No public figure was read; the value is judgement of ADR 0070 | A4 to the saturation temperature at A3: 563.71 K to 618.01 K. It acts on class P quantities only through the weight of the surge column on the hot-leg pressure |
+| U35 | Temperature of the stagnant upper-head stub UHP and the dead-end volume UH, M1 (D70, ADR 0070) | Class I input, for the same reason as U34: the DCD hot-leg temperature A5, 597.04 K. No public figure was read; the value is judgement of ADR 0070 | A4 to the saturation temperature at A3: 563.71 K to 618.01 K |
 
 Sensitivity rule. The gate report shows, for each assumption with a range, the change of every class P quantity when the assumption is moved across its range. A class P quantity that moves by more than half its tolerance depends on the assumption and not on the model; it is moved to class R by a recorded decision before the gate is evaluated. An assumption is not changed after a gate result is known, except by a recorded decision.
 
