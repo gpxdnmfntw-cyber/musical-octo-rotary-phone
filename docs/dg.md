@@ -154,6 +154,15 @@ KinsolSolver kin(ctx, sys.problem({Preconditioner::line, /*exact_jv=*/true}), op
   the Krylov solver (or to a later Schur/bordering step, T1 Rem. 5.5).
 - Block sizes may differ between components (different $N$, number of variables $m$, or a
   heat structure's radial degree); `solver::BlockJacobi` supports that.
+- **Solver scaling (PLAN.md D17).** A component that overrides `magnitude(u0, self, U)` (and
+  `residual_fields`, `operation_count`) is scaled by `SlabSystem` itself at every solve:
+  $u_{scale}=1/U$, $f_{scale}=1/\max(B,100\gamma_nT/u^{1/3})$ with $B$ the largest
+  $|F(u_0)|$ per residual field of the component, $T=|J|U$ from its line Jacobian (or its
+  element blocks), and the PTC mass $T/U$ (`NonlinearProblem::ptc_mass`); helper
+  `stdg/solver/scaling.hpp`. $u_0$, the initial guess, must be the canonical predictor.
+  Couplings to other components are not in $T$. Components without `magnitude` keep their own
+  `scaling()`; `ScalarSlab` keeps the L0 rule of §2 (unchanged). Cross-checked against
+  `stdg::precond::SlabScaling` in `tests/verify/test_verify_lowmach.cpp`.
 - `test_dg_solver.multi_component_system` solves an advection pipe ($N=3$) and a Burgers pipe
   ($N=2$) in one KINSOL vector and reproduces the separate solves to $10^{-13}$.
 
@@ -270,15 +279,15 @@ Advection $N=3$, Krylov iterations per Newton step (cf. T1 Rem. 5.4: 9, 9, 32, 1
 | 1 | 24.7 | 3.0 | 3.0 | 1.0 | 5 / 2 |
 | 4 | 85 | 7.0 | 6.8 | 1.0 | 6 / 2 |
 | 16 | 401 | 26.9 | 24.7 | 1.0 | 6 / 2 |
-| 64 | stalled (step test, $\|D_FF\|$ 8× above the stop) | 139 | 110 | 1.0 | 6 / 2 |
+| 64 | `step_tolerance` (step test, $\|D_FF\|_\infty$ 1.2× above the stop) | 139 | 110 | 1.0 | 6 / 2 |
 
 **Dependence on $N$** (block-Jacobi, Krylov iterations per Newton step at CFL 1 / 16 / 64):
 
 | $N$ | DQ $Jv$ | exact $Jv$ | unpreconditioned |
 |---|---|---|---|
 | 1 | 3.4 / 37 / 113 | 3.4 / 34 / 73 | 12 / 188 / 638 |
-| 3 | 3.0 / 27 / 139 | 3.0 / 25 / 110 | 25 / 401 / stalled |
-| 6 | 2.6 / 24 / fails at 200 Newton steps | 2.6 / 22 / 121 | 46 / 851 / stalled |
+| 3 | 3.0 / 27 / 139 | 3.0 / 25 / 110 | 25 / 401 / `step_tolerance` |
+| 6 | 2.6 / 24 / fails at 200 Newton steps | 2.6 / 22 / 121 | 46 / 851 / `step_tolerance` |
 
 **Burgers $N=3$** (pre-shock; CFL 16 is a single slab of length 0.27): 5–7 Newton steps per slab.
 Krylov iterations per Newton step at CFL 0.1 / 1 / 4 / 16:
@@ -297,10 +306,14 @@ Findings:
   with loose linear solves, and the stop is now the rounding level.
 - Exact $Jv$ cuts Krylov iterations at CFL ≥ 16 by 8–35 % and residual evaluations by
   10–100× (one tangent instead of one DQ residual per Krylov iteration).
-- The DQ variants can end `stalled`: KINSOL's step test fires before the residual
-  reaches its rounding level ($\|D_FF\|$ 6–15× above the stop). One DQ run, $N=6$ at CFL 64,
-  needs more than 200 Newton steps. This is a property of the $O(\sqrt\varepsilon)$ DQ
-  directional derivative. The default (exact $Jv$) converges in every case.
+- The unpreconditioned DQ variants can end with `step_tolerance` (not converged, PLAN.md D24,
+  ADR 0024 §1): KINSOL's step test fires after a full Newton step before the residual reaches
+  the stop. Recomputed at the returned iterate, $\|D_FF\|_\infty$ is 1.2–2.1× above
+  `fnormtol` for advection ($N=1$ at CFL 0.1, $N=3$ and $N=6$ at CFL 64); Burgers $N=6$ at
+  CFL 16 ends far above it. (Before D24 these runs printed `stalled`, with the L2 norm from
+  `KINGetFuncNorm`, 6–15× above the stop.) One block-Jacobi DQ run, $N=6$ at CFL 64, needs
+  more than 200 Newton steps. This is a property of the $O(\sqrt\varepsilon)$ DQ directional
+  derivative. The default (exact $Jv$) converges in every case.
 
 ### 4.5 Comparison with the Python prototype P0
 
@@ -370,8 +383,8 @@ $3\cdot10^{-16}$ (round-off).
   no positivity, no shock capturing (D6, later layers). KINSOL line search is the default
   globalization.
 - Downwind/slab-end superconvergence ($2N+1$) is asserted only for $N=1,2$ (§4.1).
-- Unpreconditioned GMRES with DQ $Jv$ ends `stalled` at CFL 64 for $N\ge3$ (§4.4). This is
-  expected and is not tuned away.
+- Unpreconditioned GMRES with DQ $Jv$ ends with `step_tolerance` (not converged) at CFL 64 for
+  $N\ge3$ (§4.4). This is expected and is not tuned away.
 - Periodic uniform mesh only; boundary conditions (ghost states in the fluctuations) come with L1.
 - The padded values matrix lives in `stdg::dg` until #34 moves it to `stdg::cheb`.
 - The cyclic block-tridiagonal elimination pivots inside each diagonal block (LU with

@@ -6,3 +6,5 @@
 #include "stdg/dg/scalar_law.hpp"   // IWYU pragma: export
 #include "stdg/dg/scalar_slab.hpp"  // IWYU pragma: export
 #include "stdg/dg/slab_system.hpp"  // IWYU pragma: export
+#include "stdg/dg/system_law.hpp"   // IWYU pragma: export
+#include "stdg/dg/system_slab.hpp"  // IWYU pragma: export
