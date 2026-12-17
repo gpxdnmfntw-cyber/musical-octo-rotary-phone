@@ -16,6 +16,7 @@
 #include <cstring>
 #include <cstdio>
 #include <random>
+#include <string>
 
 #include "closures_test_util.hpp"
 
@@ -381,9 +382,24 @@ STDG_TEST(admissibility_and_options) {
 STDG_TEST(evaluate_never_throws) {
   const real Ts = if97_saturation<real>(6.895e6, 6.895e6).T;
   const auto in = sg_state(0.4, Ts - 0.3, Ts + 0.4, 1.0, 1.5, Ts + 2.0);
+  // Non-finite, zero, negative and extreme finite values, one input at a time. The extreme
+  // finite values overflow or underflow intermediates (review B1 on #161); the result must then
+  // be invalid ("non-finite result"), never a non-finite value with an admissible status.
   const real bad[] = {std::numeric_limits<real>::quiet_NaN(), std::numeric_limits<real>::infinity(),
-                      -std::numeric_limits<real>::infinity(), 0.0, -1.0, 1e300};
-  int calls = 0, thrown = 0, invalid = 0;
+                      -std::numeric_limits<real>::infinity(), 0.0, -1.0, 1e300, 1e150, 1e100, 1e30, 1e20, 1e10,
+                      1e-30, 1e-150, 1e-300};
+  int calls = 0, thrown = 0, invalid = 0, non_finite_result = 0, non_finite_admissible = 0;
+  auto check = [&](const closure_result<real>& r) {
+    const bool inv = r.status.status == euler::eos_status::invalid;
+    invalid += inv;
+    non_finite_result += inv && std::string(r.status.reason) == "non-finite result";
+    if (inv) return;
+    // every returned value is finite whenever the status is not invalid (ADR 0074 §2)
+    bool ok = result_finite(r);
+    for (const real y : outputs(r)) ok = ok && std::isfinite(y);
+    non_finite_admissible += !ok;
+    STDG_CHECK(ok);
+  };
   for (const boiling_law law : {boiling_law::gorenflo, boiling_law::thom, boiling_law::jens_lottes}) {
     const closure_set& cs = set_of(law);
     const auto x0 = pack(in);
@@ -394,7 +410,7 @@ STDG_TEST(evaluate_never_throws) {
         const auto id = unpack(x);
         try {
           const auto r = evaluate(id.l, id.v, id.sat, id.Tw, CH, cs);
-          invalid += r.status.status == euler::eos_status::invalid;
+          check(r);
           // a non-finite input is always invalid (ADR 0074 §2)
           if (!std::isfinite(b)) STDG_CHECK(r.status.status == euler::eos_status::invalid);
         } catch (...) {
@@ -403,18 +419,26 @@ STDG_TEST(evaluate_never_throws) {
         ++calls;
       }
     for (const channel ch : {channel{0.0, 218.7}, channel{-1.0, 218.7}, channel{bad[0], 218.7}, channel{18.29e-3, -1.0},
-                             channel{18.29e-3, bad[1]}}) {
+                             channel{18.29e-3, bad[1]}, channel{1e-300, 218.7}, channel{1e300, 218.7},
+                             channel{18.29e-3, 1e300}}) {
       try {
-        STDG_CHECK(evaluate(in.l, in.v, in.sat, in.Tw, ch, cs).status.status == euler::eos_status::invalid);
+        const auto r = evaluate(in.l, in.v, in.sat, in.Tw, ch, cs);
+        check(r);
+        if (ch.hydraulic_diameter <= 0 || !std::isfinite(ch.hydraulic_diameter) || ch.heated_area_density < 0 ||
+            !std::isfinite(ch.heated_area_density))
+          STDG_CHECK(r.status.status == euler::eos_status::invalid);
       } catch (...) {
         ++thrown;
       }
       ++calls;
     }
   }
-  std::printf("  %d evaluations with non-finite, zero, negative or huge inputs: %d invalid, %d threw\n", calls,
-              invalid, thrown);
+  std::printf(
+      "  %d evaluations with non-finite, zero, negative or extreme inputs: %d invalid (%d of them \"non-finite "
+      "result\"), %d threw, %d admissible with a non-finite value\n",
+      calls, invalid, non_finite_result, thrown, non_finite_admissible);
   STDG_CHECK(thrown == 0);
+  STDG_CHECK(non_finite_admissible == 0);
 }
 
 int main() { return stdg::test::run_all(); }

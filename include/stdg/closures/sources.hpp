@@ -299,12 +299,27 @@ struct closure_result {
   closure_status status;
 };
 
+/// True iff the real part of every value a closure_result returns is finite.
+template <class S>
+[[nodiscard]] bool result_finite(const closure_result<S>& r) {
+  const wall_heat_t<S>& w = r.wall;
+  const S x[] = {r.rows[0].mass, r.rows[0].momentum, r.rows[0].energy, r.rows[1].mass, r.rows[1].momentum,
+                 r.rows[1].energy, w.flux.to_liquid, w.flux.to_vapour, w.flux.to_evaporation, w.hc1, w.hc2,
+                 w.w1, w.w2, w.delta, w.psi, w.q_nb, r.gamma_wall, r.gamma_interphase, r.tau_wall[0],
+                 r.tau_wall[1], r.drag_coeff, r.drag_force, r.heat_interphase, r.H.H1, r.H.H2, r.H.d,
+                 r.rates.KT, r.rates.nu, r.rates.omega, r.rates.eI, r.production};
+  for (const S& xi : x)
+    if (!finite(xi)) return false;
+  return true;
+}
+
 /// The closure set of T9 at one node, for the phase points l (liquid), v (vapour), the
 /// saturation point sat, the wall surface temperature Tw and the channel geometry ch, with the
 /// options validated at the construction of cs. Does not throw (ADR 0052 §5, ADR 0074 §2): an
 /// inadmissible input gives status.status == invalid and the numerical results are not
-/// computed (D19: no values are returned for an inadmissible state). The caller multiplies the
-/// rows by the flow area.
+/// computed (D19: no values are returned for an inadmissible state). A result with any
+/// non-finite value is also invalid ("non-finite result"); its values are not to be used.
+/// The caller multiplies the rows by the flow area.
 template <class S>
 [[nodiscard]] closure_result<S> evaluate(const phase_point<S>& l, const phase_point<S>& v,
                                          const saturation_point<S>& sat, const S& Tw, const channel& ch,
@@ -374,6 +389,13 @@ template <class S>
   r.rows[1].energy = r.rows[1].energy - eG;
   prod = prod + r.gamma_interphase * X;
   r.production = prod;
+  // An input can be finite and admissible while an intermediate overflows or underflows
+  // (e.g. mu_1 = 1e-30, sigma = 1e-300, T_w = 1e150). A non-finite returned value is the exact
+  // condition, with no threshold (ADR 0074 §2): the result is invalid, never a NaN residual.
+  if (!result_finite(r)) {
+    r.status.status = euler::eos_status::invalid;
+    r.status.reason = "non-finite result";
+  }
   return r;
 }
 
