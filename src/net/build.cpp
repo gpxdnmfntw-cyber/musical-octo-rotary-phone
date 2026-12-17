@@ -226,6 +226,42 @@ void check_series_positive(const NodeSpec& n, const char* key, Diag& d) {
                       " must stay positive (minimum " + fmt(lo) + ")");
 }
 
+/// A pump is either the homologous pump of issue #68 item 3 (curves=<key>, constant positive
+/// rated data H_R, Q_R, omega_R, rho_R and one of tau_R, eta_R, prescribed speed=<series>;
+/// ADR 0068 §3.3) or the dp=<series> placeholder, a test device (ADR 0065 §2).
+void check_pump(const NodeSpec& n, Diag& d) {
+  static const std::array<const char*, 7> rated{"H_R", "Q_R", "omega_R", "rho_R", "tau_R", "eta_R", "speed"};
+  const std::string who = "pump '" + n.name + "'";
+  const bool dp = n.params.count("dp") > 0, hom = !n.curves.empty();
+  if (dp == hom) {
+    d.err(n.line, who + " needs exactly one of curves=<key> (homologous pump) and dp=<series> (placeholder)");
+    return;
+  }
+  if (dp) {
+    for (const char* k : rated)
+      if (n.params.count(k))
+        d.err(n.line, who + ": " + k + "= belongs to a homologous pump (curves=<key>), not to the dp= placeholder");
+    return;
+  }
+  for (const char* k : {"H_R", "Q_R", "omega_R", "rho_R"}) {
+    const auto it = n.params.find(k);
+    if (it == n.params.end()) {
+      d.err(n.line, who + " needs " + k + "=<number> (rated data)");
+    } else if (!it->second.is_constant() || !(it->second.value(0) > 0)) {
+      d.err(n.line, who + ": " + k + " must be a positive constant");
+    }
+  }
+  const bool tau = n.params.count("tau_R") > 0, eta = n.params.count("eta_R") > 0;
+  if (tau == eta) {
+    d.err(n.line, who + " needs exactly one of tau_R=<N m> and eta_R=<rated efficiency>");
+  } else {
+    const TimeSeries& s = n.params.at(tau ? "tau_R" : "eta_R");
+    if (!s.is_constant() || !(s.value(0) > 0))
+      d.err(n.line, who + ": " + (tau ? "tau_R" : "eta_R") + " must be a positive constant");
+  }
+  if (!n.params.count("speed")) d.err(n.line, who + " needs speed=<series> (prescribed shaft speed, rad/s)");
+}
+
 }  // namespace
 
 Network build_network(const NetworkSpec& spec) {
@@ -316,6 +352,7 @@ Network build_network(const NetworkSpec& spec) {
     n.line = ns.line;
     n.params = ns.params;
     n.volume = ns.volume;
+    n.curves = ns.curves;
     const std::size_t nc = ns.connections.size();
     auto want = [&](std::size_t lo, std::size_t hi) {
       if (nc < lo || nc > hi)
@@ -339,7 +376,7 @@ Network build_network(const NetworkSpec& spec) {
         break;
       case NodeKind::pump:
         want(2, 2);
-        req("dp");
+        check_pump(ns, d);
         break;
       case NodeKind::reservoir:
         want(1, 1);

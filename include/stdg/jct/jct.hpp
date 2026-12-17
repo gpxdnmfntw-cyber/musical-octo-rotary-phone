@@ -6,6 +6,7 @@
 #include "stdg/jct/network.hpp"
 #include "stdg/jct/pipe_sources.hpp"
 #include "stdg/jct/port.hpp"
+#include "stdg/jct/pump_work.hpp"
 #include "stdg/jct/scalar.hpp"
 #include "stdg/jct/solve.hpp"
 #include "stdg/jct/thermo.hpp"
