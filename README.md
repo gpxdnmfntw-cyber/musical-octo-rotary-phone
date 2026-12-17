@@ -41,6 +41,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `include/stdg/jct/` | Junctions and volume nodes of single-phase pipe networks: port kernels (T6), critical-flow junction and open end (D18), `EulerNetwork` (network residual, exact Jacobian, D17 hooks), `NetworkStepper` (KINSOL per slab) |
 | `include/stdg/precond/` | Network preconditioner: block-line LU with low-rank couplings, junction Schur complement, reuse, D17 per-slab scaling (`slab_scaling.hpp`) |
 | `include/stdg/pump/` | Pump component: homologous Chebyshev curves (`homologous.hpp`), pump model and shaft time-DG rows (`pump.hpp`), pump volume node `PumpNode<Nt>` (`node.hpp`), input report (`input_report.hpp`), scalar helpers for exact Jacobians and complex step (`scalar.hpp`) |
+| `include/stdg/steady/` | Steady-state driver (WP-SS): steady residual of a slab (`slab_steady.hpp`), pseudo-transient continuation, D24 certificate, staged calibration and rank check (`driver.hpp`), null transient (`null_transient.hpp`), WP-ACC results file (`evidence.hpp`) |
 | `include/stdg/eos/if97/` | Reference IAPWS-IF97 and thermodynamic potentials (under `include/stdg/eos/`) |
 | `include/stdg/eos/surrogate_a/` | Candidate (A) Chebyshev EOS surrogate `s(rho,e)`, tables, jets, Euler adapter |
 | `include/stdg/eos/table/` | Header-only reader, validation and reference evaluator of the IF97 surrogate tables (format v1, both candidates), SHA-256 |
@@ -54,6 +55,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `src/precond/` | Network preconditioner kernels |
 | `src/pump/` | Homologous tables, reader and Chebyshev fit; input report; port data from a built network |
 | `src/solver/` | KINSOL wrapper, block-Jacobi, dense LU, solver context |
+| `src/steady/` | Steady-state driver and results-file writer |
 | `tests/` | Test harness (`tests/test_util.hpp`) and one directory of tests per module (`tests/<module>/`; the directory name is the `ctest` label), including `tests/bn/` |
 | `benchmarks/eos/` | EOS benchmark harness (`bench_eos`) and report script |
 | `cmake/Sundials.cmake` | Fetches and builds the pinned SUNDIALS; defines `stdg::sundials` |
@@ -64,7 +66,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `tools/if97/` | IF97 coefficient check, cross-check against independent implementations, reference evaluator |
 | `tools/eos_fit/` | Generator of the IF97 surrogate tables of both candidates (fit, extension, blends, verification, convergence study), with pinned `requirements.txt` (see its README) |
 | `tools/verification/` | Symbolic manufactured-solution generator and checker, with pinned `requirements.txt` |
-| `app/apr1400/` | APR1400 public plant data (`plant.kv`, provenance in its README) and the first primary-loop network `primary.net` (`stdg-net 1`) |
+| `app/apr1400/` | APR1400 application: public plant data (`plant.kv`, provenance in its README), the first primary-loop network `primary.net` (`stdg-net 1`), and validation targets (so far only `app/apr1400/validation/steady-state.md`: DCD steady-state target values and the 1 % acceptance metric); no plant model or steady-state driver yet |
 | `data/decay_heat/` | Public decay-heat data (ENDF/B-VIII.0 summation), fit and validation reports; provenance in its README |
 | `data/pump/` | No data file: citation, transcription instructions, file format and SHA-256 of the user-supplied homologous pump tables (D30, D31) |
 | `data/eos/` | Generated IF97 surrogate tables `if97_surrogate_{A,B}.txt` (format v1), build and convergence reports; error table in its README |
@@ -75,7 +77,6 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `docs/verification/` | Verification case definitions (`L1.md`) |
 | `docs/eos/` | EOS benchmark protocol; surrogate table format v1 (`table-format.md`) |
 | `docs/examples/` | Example input files (`docs/examples/net/`: networks) |
-| `app/apr1400/` | APR1400 application: plant inputs and data, steady-state driver, validation targets. So far only `app/apr1400/validation/steady-state.md` (DCD steady-state target values and the 1 % acceptance metric) |
 | `.github/` | CI workflow (the CI of record; its jobs call `tools/ci/local_ci.sh`), decision-index workflow and pull request template |
 
 ## Build and test
@@ -162,6 +163,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md#ci-of-record-and-the-merge-rule).
 - [docs/jct.md](docs/jct.md): junctions, volume nodes, open ends and critical-flow junctions of single-phase pipe networks (WP-JCT).
 - [docs/pump.md](docs/pump.md): pump component (WP-PUMP): homologous curves, shaft, pump volume node, adapter requirements.
 - [docs/heat.md](docs/heat.md): heat structures, materials and wall heat transfer (L5a, WP-HS).
+- [docs/steady.md](docs/steady.md): steady-state driver: continuation to the steady root, certificate, staged calibration, null transient, results file (WP-SS).
 - [docs/verification/L1.md](docs/verification/L1.md): L1 verification cases, norms and orders.
 - [docs/eos/benchmark-protocol.md](docs/eos/benchmark-protocol.md): EOS benchmark protocol.
 - [data/pump/README.md](data/pump/README.md): homologous pump data: source, transcription, format, SHA-256.
