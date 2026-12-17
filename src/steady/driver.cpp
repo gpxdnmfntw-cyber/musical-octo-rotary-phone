@@ -833,19 +833,34 @@ struct SvdVerdict {
   bool refinement_ran = false, refinement_converged = false;
   int refinement_sweeps = 0;
   double seconds_reduction = 0;
+  real oracle_sigma_min = std::numeric_limits<real>::quiet_NaN(), oracle_sigma_max = oracle_sigma_min,
+       oracle_delta = oracle_sigma_min;
   std::vector<real> V;  ///< right singular vectors of jacobi_svd (row-major), empty if it did not run or converge
 };
 
-SvdVerdict decide_rank(std::span<const real> A, index_t N, real gamma_n, bool pivot_failure, bool refine) {
+SvdVerdict decide_rank(std::span<const real> A, index_t N, real gamma_n, bool pivot_failure, bool refine,
+                       bool oracle = false) {
   SvdVerdict v;
   const SvdEnclosure enc = svd_enclosure(A, N, N);
+  // D17 scaling of the entries, a_ij = fl(J_ij fl(U_j / T_i)): two roundings, relative error at most
+  // 3u per entry (u = eps/2), so ||dA||_F <= 3u ||A||_F, added to delta (Weyl; D16).
+  const real scaling_term = 3 * (eps / 2) * frobenius_upper_bound(A);
   if (enc.ok) {
     v.sigma_min = enc.sigma_min;
     v.sigma_max = enc.sigma_max;
-    v.delta = enc.delta;
+    v.delta = enc.delta + scaling_term;
     v.seconds_reduction = enc.seconds_reduction;
   }
   v.outcome = classify_rank(v.sigma_min, v.sigma_max, v.delta, gamma_n, pivot_failure);
+  if (oracle) {  // test oracle: jacobi_svd on the same matrix, its own delta
+    std::vector<real> sv, V;
+    int sweeps = 0;
+    if (jacobi_svd(A, N, N, sv, V, &sweeps)) {
+      v.oracle_sigma_max = sv.front();
+      v.oracle_sigma_min = sv.back();
+      v.oracle_delta = jacobi_delta(N, N, sweeps, frobenius_upper_bound(A), sv.front()) + scaling_term;
+    }
+  }
   const bool band = v.outcome == RankOutcome::not_evaluated;
   // The refinement: in the band, and for the singular vector if the pivot test failed.
   if (refine && (band || pivot_failure)) {
@@ -860,7 +875,7 @@ SvdVerdict decide_rank(std::span<const real> A, index_t N, real gamma_n, bool pi
         v.method = "jacobi";
         v.sigma_max = sv.front();
         v.sigma_min = sv.back();
-        v.delta = jacobi_delta(N, N, sweeps, frobenius_upper_bound(A), v.sigma_max);
+        v.delta = jacobi_delta(N, N, sweeps, frobenius_upper_bound(A), v.sigma_max) + scaling_term;
         v.outcome = classify_rank(v.sigma_min, v.sigma_max, v.delta, gamma_n, pivot_failure);
       }
     }
@@ -968,7 +983,7 @@ Sensitivity SteadyDriver::sensitivity(std::span<const real> w) {
   std::vector<index_t> piv(p);
   const solver::LuReport rep = solver::lu_factor_checked(lu, static_cast<index_t>(p), piv);
   bool finite = ok && rep.ok();
-  S.sigma_min = S.sigma_max = S.delta = S.condition = std::numeric_limits<real>::quiet_NaN();
+  S.delta = std::numeric_limits<real>::quiet_NaN();
   if (finite) {
     // ADR 0089 §4.4: the same routine and table as the rank check.
     const SvdVerdict sv = decide_rank(S.scaled, static_cast<index_t>(p), solver::rounding_bound(I.nops), false, true);
@@ -977,7 +992,8 @@ Sensitivity SteadyDriver::sensitivity(std::span<const real> w) {
     S.sigma_min = sv.sigma_min;
     S.sigma_max = sv.sigma_max;
     S.delta = sv.delta;
-    S.condition = S.sigma_min > 0 ? S.sigma_max / S.sigma_min : inf;
+    // Not evaluated: no condition number (NaN, as before); evaluated: inf if sigma_min = 0.
+    S.condition = !S.evaluated ? std::numeric_limits<real>::quiet_NaN() : (S.sigma_min > 0 ? S.sigma_max / S.sigma_min : inf);
   }
   // D49: without a decided outcome only the pivot test decides.
   S.deficient = !finite || S.deficient;
@@ -1074,7 +1090,10 @@ RankReport SteadyDriver::rank_check(std::span<const real> w, bool calibration, c
   const solver::LuReport lr = solver::lu_factor_checked(lu, static_cast<index_t>(N), piv);
   r.pivot_failure = !lr.ok();
   // ADR 0089 §2 to §4: direct enclosure; Jacobi refinement in the band.
-  SvdVerdict sv = decide_rank(A, static_cast<index_t>(N), r.gamma_n, r.pivot_failure, opt.refine);
+  SvdVerdict sv = decide_rank(A, static_cast<index_t>(N), r.gamma_n, r.pivot_failure, opt.refine, opt.oracle);
+  r.oracle_sigma_min = sv.oracle_sigma_min;
+  r.oracle_sigma_max = sv.oracle_sigma_max;
+  r.oracle_delta = sv.oracle_delta;
   r.method = sv.method;
   r.sigma_min = sv.sigma_min;
   r.sigma_max = sv.sigma_max;
@@ -1139,7 +1158,7 @@ bool jacobi_svd(std::span<const real> a, index_t rows, index_t cols, std::vector
   // an inner product of m terms. Below that level a rotation cannot lower the computed value, and a
   // threshold of eps alone leaves the sweeps rotating at the noise of the matrix until the cap (the
   // bordered ring of test_network_steady, n = 78, whose Jacobian carries round-off from the star
-  // solves, ADR 0088 §2.1).
+  // solves, ADR 0088 §2.1). Ruling: ADR 0090.
   const real pair_tol = eps * std::sqrt(static_cast<real>(m));
   // Resource limit (D49, a path parameter): at most jacobi_max_sweeps sweeps.
   bool converged = false;

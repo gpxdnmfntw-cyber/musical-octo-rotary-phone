@@ -69,7 +69,9 @@
 // the signs of q^_i are those of the exact recurrence for T~ with
 //   b~_i^2 = b_i^2 (1+e1)(1+e2)/(1+e3_{i}),   |b~_i - b_i| <= 2 u |b_i|
 // (the factor (1+e3) of the previous q is absorbed into the next b~). A zero replaced by
-// -pivmin is a diagonal perturbation of at most pivmin; an underflowing bb is an absolute
+// -pivmin is a diagonal perturbation of at most pivmin (a tiny non-zero pivot needs no
+// replacement: the argument above holds for every non-zero q, however small, and a division
+// that overflows gives an infinity of the right sign); an underflowing bb is an absolute
 // perturbation of b of at most sqrt(denorm_min). So the computed count at x is the exact
 // count of T~_x with ||T~_x - T||_2 <= xi,
 //   xi = 4 u (1 + 4u) max|b_i| + 4 sqrt(denorm_min) + pivmin       (tridiagonal with zero
@@ -81,7 +83,9 @@
 // The start hi is M (1 + 8u), M = max over rows and columns of the absolute sums of B, which
 // bounds ||B||_2 (sqrt(||B||_1 ||B||_inf) <= M). For D17-scaled matrices xi is about 4 u sigma_max.
 //
-// Total: delta = delta_red + delta_bisection (both values, one number).
+// Total: delta = delta_red + delta_bisection (both values, one number). The enclosure is of the
+// matrix as stored; the rounding of the D17 scaling that produced it (a_ij = fl(J_ij fl(U_j/T_i)),
+// at most 3u relative per entry, 3u ||A||_F in norm) is added by the caller (rank_check).
 //
 // Part 3. delta of one-sided Jacobi (jacobi_delta). Every rotation is applied to two columns
 // with computed c, s (c^2 + s^2 = 1 + O(u)): the result differs from the exact orthogonal

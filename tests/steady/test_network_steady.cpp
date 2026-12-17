@@ -46,6 +46,7 @@
 #include "stdg/solver/scaling.hpp"
 #include "stdg/steady/evidence.hpp"
 #include "stdg/steady/network_steady.hpp"
+#include "rank_checks.hpp"
 #include "test_util.hpp"
 
 using namespace stdg;
@@ -345,7 +346,7 @@ STDG_TEST(ring_certified_steady_state) {
   // The same state through NetworkSteady::certify (no stagnant branch: the driver's certificate).
   const auto nc = r.sys.certify(ctx(), w, b, {}, drv.multipliers());
   STDG_CHECK(nc.certificate.status == steady::Status::certified);
-  const auto rk = drv.rank_check(w);
+  const auto rk = steady_test::checked_rank(drv, w);
   print_rank("(bordered ring)", rk);
   STDG_CHECK(rk.evaluated && !rk.deficient);
 
@@ -513,10 +514,10 @@ STDG_TEST(stagnant_branches_regular_after_replacement) {
 
   // ADR 0070 §5: measured.
   steady::SteadyDriver drv(ctx(), m.sys);
-  const auto r1 = drv.rank_check(w);
+  const auto r1 = steady_test::checked_rank(drv, w);
   print_rank("with the replacement", r1);
   steady::SteadyDriver drv0(ctx(), m.plain);
-  const auto r0 = drv0.rank_check(w);
+  const auto r0 = steady_test::checked_rank(drv0, w);
   print_rank("without it (as drawn)", r0);
   print_mode("without the replacement", m.nw, m.nt, m.sys, r0);
   STDG_CHECK(r1.evaluated && !r1.deficient && !r1.pivot_failure);
@@ -527,7 +528,7 @@ STDG_TEST(stagnant_branches_regular_after_replacement) {
     o.stagnant = {o.stagnant[only]};
     const Sys part(m.nt, o);
     steady::SteadyDriver dp_(ctx(), part);
-    const auto rp = dp_.rank_check(w);
+    const auto rp = steady_test::checked_rank(dp_, w);
     const std::string what = "with only " + o.stagnant[0].id + " replaced";
     print_rank(what.c_str(), rp);
     STDG_CHECK(rp.evaluated && rp.deficient);
@@ -694,7 +695,7 @@ STDG_TEST(closed_shape_rank) {
     }
   steady::SteadyDriver drv(ctx(), sys);
   const real s = drv.scaled_residual(w);
-  const auto rk = drv.rank_check(w);
+  const auto rk = steady_test::checked_rank(drv, w);
   std::printf("  closed shape (%td unknowns): solved-system max |G|/(gamma_n T) at the state %.3e\n", sys.size(), s);
   print_rank("closed shape, both replaced", rk);
   print_mode("of the closed shape", nw, nt, sys, rk);
@@ -969,7 +970,7 @@ STDG_TEST(tee_junction_against_closed_form) {
   STDG_CHECK(rep.status == steady::Status::certified);
   const auto nc = sys.certify(ctx(), w);
   STDG_CHECK(nc.certificate.status == steady::Status::certified);
-  const auto rk = drv.rank_check(w);
+  const auto rk = steady_test::checked_rank(drv, w);
   print_rank("(T-junction)", rk);
   STDG_CHECK(rk.evaluated && !rk.deficient && !rk.pivot_failure);
   // The first-order bound of ADR 0082 §4 / ADR 0085 §1: every D17-scaled unknown within

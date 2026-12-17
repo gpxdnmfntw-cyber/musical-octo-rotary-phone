@@ -237,10 +237,15 @@ struct RankOptions {
   /// Run jacobi_svd (with its cap) if the enclosure does not decide (the band), and for the
   /// singular vector if the pivot test failed.
   bool refine = true;
+  /// Test oracle: also run jacobi_svd on the same matrix and report its values and delta in
+  /// `oracle_*` (NaN if it did not converge). Never changes the outcome.
+  bool oracle = false;
 };
 
 /// Counted limit of the inverse iteration for the singular vector (a path parameter, ADR 0089
 /// §2.3); it ends earlier when rho changes by less than inverse_iteration_tolerance (relative).
+/// The vector is a diagnostic and the guard of §3.3 holds for any vector, so the stop only saves
+/// solves once rho has settled; it cannot change an outcome except through the guard.
 inline constexpr int inverse_iteration_max_steps = 50;
 inline constexpr real inverse_iteration_tolerance = 1e-8;
 
@@ -271,6 +276,7 @@ struct RankReport {
   bool refinement_ran = false;
   bool refinement_converged = false;
   int refinement_sweeps = 0;
+  real oracle_sigma_min = 0, oracle_sigma_max = 0, oracle_delta = 0;  ///< RankOptions::oracle (NaN: not run)
   double seconds_reduction = 0;  ///< wall time of the bidiagonalization
   double seconds_total = 0;      ///< wall time of the whole rank check, from the dense copy of the assembled Jacobian
   std::vector<real> singular_vector;     ///< right singular vector of sigma_min (scaled unknowns); empty: not available
