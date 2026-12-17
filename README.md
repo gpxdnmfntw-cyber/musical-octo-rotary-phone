@@ -45,8 +45,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `src/net/` | Network parsing, build, layout, time series |
 | `src/precond/` | Network preconditioner kernels |
 | `src/solver/` | KINSOL wrapper, block-Jacobi, dense LU, solver context |
-| `tests/` | Test harness (`tests/test_util.hpp`) and per-module tests: `bn`, `cheb`, `core`, `dg`, `eos`, `euler`, `geom`, `net`, `precond`, `solver`, `verify` |
-| `tests/` | Test harness (`tests/test_util.hpp`) and one directory of tests per module (`tests/<module>/`; the directory name is the `ctest` label) |
+| `tests/` | Test harness (`tests/test_util.hpp`) and one directory of tests per module (`tests/<module>/`; the directory name is the `ctest` label), including `tests/bn/` |
 | `benchmarks/eos/` | EOS benchmark harness (`bench_eos`) and report script |
 | `cmake/Sundials.cmake` | Fetches and builds the pinned SUNDIALS; defines `stdg::sundials` |
 | `tools/ci/` | `local_ci.sh`, the definition of the CI legs (run by the hosted workflow, optional locally); `merge_ready.sh`, the steward's merge loop; `preflight.py`, the author self-check; checks `check_chebyshev_only.py` (D15), `check_readme_sync.py` (README entries), `gen_decision_index.py` (decision index) |
