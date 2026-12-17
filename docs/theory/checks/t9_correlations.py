@@ -63,8 +63,19 @@ def main():
          "Jens-Lottes SI form: exact conversion gives %.4f K, textbook constants (25, 62) give %.4f K at 1 MW/m2, 62 bar"
          % (dT_exact, dT_text))
     c.ok(abs(churchill_darcy(100.0) / 0.64 - 1.0) < 1e-6, "Churchill, Re = 100: f = %.6f (64/Re = 0.64)" % churchill_darcy(100.0))
-    worst = max(abs(churchill_darcy(Re) / colebrook(Re) - 1.0) for Re in (1e4, 1e5, 1e6, 1e7))
-    c.ok(worst < 0.03, "Churchill against Colebrook (smooth), Re = 1e4..1e7: largest deviation %.2f %%" % (100 * worst))
+    grid = [10.0 ** (4.0 + 3.0 * i / 600.0) for i in range(601)]
+    for rr, expect in ((0.0, 0.0064), (1e-5, 0.0070), (1e-3, 0.0095)):
+        worst, at = max((abs(churchill_darcy(Re, rr) / colebrook(Re, rr) - 1.0), Re) for Re in grid)
+        c.ok(abs(worst - expect) < 5e-5,
+             "Churchill 1977 against Colebrook, eps/D = %g, Re = 1e4..1e7 (601 points): largest deviation %.2f %% at Re = %.3g"
+             % (rr, 100 * worst, at))
+    # Nu_int (Def. 5.3, Remark 5.3a): slowest conduction mode in a sphere of radius 1 with the surface at the
+    # interface temperature, theta = sin(pi r)/r; Nu = h d / k = 2 (-theta'(1)) / mean(theta)
+    nq = 20000
+    mean = 3.0 * sum(math.sin(math.pi * (i + 0.5) / nq) / ((i + 0.5) / nq) * ((i + 0.5) / nq) ** 2 for i in range(nq)) / nq
+    nu_int = 2.0 * math.pi / mean
+    c.ok(abs(nu_int / (2.0 * math.pi ** 2 / 3.0) - 1.0) < 1e-8,
+         "Nu_int from the slowest conduction mode of a sphere: %.8f (2 pi^2/3 = %.8f)" % (nu_int, 2.0 * math.pi ** 2 / 3.0))
 
     # ---- (2) nucleate boiling at SG pressure ---------------------------------------------------
     print("  nucleate boiling at %.3f MPa (Ts = %.2f K): wall superheat [K] and coefficient [kW/m2/K]" % (P_SG / 1e6, s.T))
