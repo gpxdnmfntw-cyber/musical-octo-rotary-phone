@@ -78,10 +78,14 @@ template <class T>
 /// The larger / smaller argument by value (active branch; the first on ties).
 template <class T>
 [[nodiscard]] inline T max_t(const T& a, const T& b) {
+  if (std::isnan(val(a))) return a;  // a NaN operand propagates (review of #178, B2)
+  if (std::isnan(val(b))) return b;
   return val(b) > val(a) ? b : a;
 }
 template <class T>
 [[nodiscard]] inline T min_t(const T& a, const T& b) {
+  if (std::isnan(val(a))) return a;  // a NaN operand propagates (review of #178, B2)
+  if (std::isnan(val(b))) return b;
   return val(b) < val(a) ? b : a;
 }
 /// mid(a, b, c) = max(c, min(a, b)) (T6 Def 6.7(iv)).

@@ -1,9 +1,13 @@
 // Network residual of SystemSlab pipes with junctions and volume nodes (WP-JCT, issue #87):
 // exact Jacobian blocks against differences of the residual, conservation of mass and energy
 // over the network to round-off at every state (T6 Prop 4.2), the status channel (D19), the
-// multiplicity identity (n tubes by multiplicity = n explicit tubes), the D33 loss derivative.
+// multiplicity identity (n tubes by multiplicity = n explicit tubes), the D33 loss derivative,
+// the D83 accessors set_slab_start and set_port_loss.
 
 #include <algorithm>
+#include <bit>
+#include <cstdint>
+#include <memory>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -486,6 +490,168 @@ volume B V=0.1 P:end
   opt.allow_face_area_jumps = true;
   Net nt(nw, euler::ideal_gas{1.4}, opt);
   STDG_CHECK(nt.size() > 0);
+}
+
+namespace {
+
+jct::NetworkOptions open_options() {
+  jct::NetworkOptions opt;
+  opt.density_from_temperature = rho_of_T;
+  opt.massflow_density = [](real T) { return rho_of_T(1e5, T); };
+  auto gc = std::make_shared<jct::ChebyshevSurface>(
+      jct::ChebyshevSurface::interpolate([](real p0, real) { return 1e-3 * p0; }, 5e4, 2e5, 2e5, 5e5, 4, 4));
+  opt.critical_flow.push_back({"V2", 0.01, 0.7, gc, [](real) { return 0.5e5; }, [](real) { return 1.0; }});
+  opt.direct_junctions = true;
+  return opt;
+}
+
+/// Everything accept() writes, read back through the public interface: the predictor (pipe
+/// slab starts, node states, critical-flow unknowns), the totals, the star start values.
+std::vector<real> start_image(Net& nt) {
+  std::vector<real> v(nt.size());
+  nt.initial_guess(v);
+  const auto t = nt.totals();
+  v.insert(v.end(), t.begin(), t.end());
+  for (std::size_t j = 0; j < nt.nodes().size(); ++j)
+    for (std::size_t i = 0; i < nt.node(j).ports.size(); ++i) {
+      const auto s = nt.star(j, i);
+      v.insert(v.end(), s.begin(), s.end());
+    }
+  return v;
+}
+
+bool same_bits(const std::vector<real>& a, const std::vector<real>& b) {
+  return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](real x, real y) {
+           return std::bit_cast<std::uint64_t>(x) == std::bit_cast<std::uint64_t>(y);
+         });
+}
+
+bool same_stats(const jct::StarStatistics& a, const jct::StarStatistics& b) {
+  return a.solves == b.solves && a.iterations == b.iterations && a.max_iterations == b.max_iterations &&
+         a.at_limit == b.at_limit && a.failed == b.failed && a.sign_changes == b.sign_changes;
+}
+
+}  // namespace
+
+// D83: set_slab_start(U) writes what accept(U) writes, bit for bit, and leaves the clock, dt
+// and the star-solve statistics alone; an inadmissible U throws as in accept and writes nothing.
+STDG_TEST(set_slab_start_writes_what_accept_writes) {
+  for (const bool open : {false, true}) {
+    const auto net = build(open ? open_net : closed_net);
+    const auto opt = open ? open_options() : jct::NetworkOptions{};
+    Net a(net, euler::ideal_gas{1.4}, opt), b(net, euler::ideal_gas{1.4}, opt);
+    const auto X = random_state(a, 21, 0.05);
+    random_state(b, 21, 0.05);
+    std::vector<real> R(a.size());
+    b.residual(X, R);  // some star solves to count
+    const auto stats = b.star_statistics();
+    const real t0 = b.time(), dt0 = b.dt();
+    a.accept(X);
+    b.set_slab_start(X);
+    STDG_CHECK(b.time() == t0 && b.dt() == dt0 && a.time() == t0 + dt0);
+    STDG_CHECK(same_stats(b.star_statistics(), stats));
+    STDG_CHECK(same_bits(start_image(a), start_image(b)));
+    // The next residual (data of these networks do not depend on t) is the same.
+    std::vector<real> Y(X), Ra(a.size()), Rb(b.size());
+    for (std::size_t i = 0; i < Y.size(); ++i) Y[i] *= 1 + 1e-4 * std::sin(static_cast<real>(i));
+    a.residual(Y, Ra);
+    b.residual(Y, Rb);
+    STDG_CHECK(same_bits(Ra, Rb));
+    std::printf("  %s network: start image and next residual identical to accept (%zu unknowns)\n",
+                open ? "open" : "closed", X.size());
+  }
+  // Inadmissible U: the same exception as accept, nothing written.
+  const auto net = build(closed_net);
+  Net nt(net, euler::ideal_gas{1.4});
+  auto X = random_state(nt, 22, 0.05);
+  X[nt.node(nt.node_index("V1")).offset] = -1.0;
+  const auto before = start_image(nt);
+  const auto stats = nt.star_statistics();
+  int thrown = 0;
+  try {
+    nt.set_slab_start(X);
+  } catch (const dg::InadmissibleState&) {
+    ++thrown;
+  }
+  STDG_CHECK(same_bits(start_image(nt), before) && same_stats(nt.star_statistics(), stats));
+  try {
+    nt.accept(X);
+  } catch (const dg::InadmissibleState&) {
+    ++thrown;
+  }
+  STDG_CHECK(thrown == 2);
+  STDG_CHECK(same_bits(start_image(nt), before) && nt.time() == 0);
+}
+
+// D83: set_port_loss sets the K that loss_derivative differentiates: the residual equals that of
+// a network built with those K (bit for bit), its change matches dR/dK, the reference areas stay.
+STDG_TEST(set_port_loss_is_the_differentiated_k) {
+  const auto net = build(closed_net);
+  Net nt(net, euler::ideal_gas{1.4});
+  const auto X = random_state(nt, 9, 0.05);
+  const std::size_t jn = nt.node_index("J");
+  const std::size_t conn = nt.node(jn).ports[2].connection;  // P3:start k_in=0.4 k_out=0.7
+  const auto k0 = nt.port_loss(conn);
+  STDG_CHECK(k0[0] == 0.4 && k0[1] == 0.7);
+  const auto ref0 = nt.node(jn).ports[2].data.loss;
+  auto rebuilt = [&](real ki, real ko) {
+    auto spec = net::parse_network(closed_net, "test");
+    for (auto& n : spec.nodes)
+      if (n.name == "J") {
+        n.connections[2].k_in = ki;
+        n.connections[2].k_out = ko;
+      }
+    const auto nw = net::build_network(spec);
+    Net n2(nw, euler::ideal_gas{1.4});
+    random_state(n2, 9, 0.05);
+    std::vector<real> R(n2.size());
+    n2.residual(X, R);
+    return R;
+  };
+  auto with_k = [&](real ki, real ko) {
+    nt.set_port_loss(conn, ki, ko);
+    std::vector<real> R(nt.size());
+    nt.residual(X, R);
+    return R;
+  };
+  STDG_CHECK(same_bits(with_k(1.3, 0.25), rebuilt(1.3, 0.25)));
+  const auto k1 = nt.port_loss(conn);
+  const auto ref1 = nt.node(jn).ports[2].data.loss;
+  STDG_CHECK(k1[0] == 1.3 && k1[1] == 0.25);
+  STDG_CHECK(ref1.area_ref_in == ref0.area_ref_in && ref1.area_ref_out == ref0.area_ref_out);
+  // dR/dk_out alone (the flow at this port is from the node into the pipe) against a
+  // fourth-order difference through the setter (uncertainty as in loss_coefficient_derivative).
+  nt.set_port_loss(conn, 0.4, 0.7);
+  std::vector<real> dkin(nt.size()), dkout(nt.size());
+  nt.loss_derivative(X, conn, dkin, dkout);
+  const real h = std::pow(std::numeric_limits<real>::epsilon(), 0.2);
+  const auto r1 = with_k(0.4, 0.7 + 2 * h), r2 = with_k(0.4, 0.7 + h), r3 = with_k(0.4, 0.7 - h),
+             r4 = with_k(0.4, 0.7 - 2 * h), r0 = with_k(0.4, 0.7 + 4 * h), r5 = with_k(0.4, 0.7 - 4 * h);
+  nt.set_port_loss(conn, 0.4, 0.7);
+  precond::NetworkMatrix J(nt.structure());
+  nt.jacobian(X, J);
+  std::vector<real> aX(X.size()), T(X.size());
+  for (std::size_t i = 0; i < X.size(); ++i) aX[i] = std::abs(X[i]);
+  J.abs_apply(aX, T);
+  const real gam = solver::rounding_bound(static_cast<long>(Net::operation_count()));
+  real worst = 0, ref = 0;
+  for (std::size_t i = 0; i < X.size(); ++i) {
+    const real d1 = (-r1[i] + 8 * r2[i] - 8 * r3[i] + r4[i]) / (12 * h);
+    const real d2 = (-r0[i] + 8 * r1[i] - 8 * r4[i] + r5[i]) / (24 * h);
+    ref = std::max(ref, std::abs(dkout[i]));
+    const real err = std::abs(d1 - dkout[i]);
+    if (err > 0) worst = std::max(worst, err / (std::abs(d1 - d2) + 1.5 * gam * T[i] / h));
+  }
+  std::printf("  setter = rebuilt network bit for bit; dR/dk_out vs difference through the setter: %.2e of the "
+              "uncertainty (max |dR/dk_out| %.2e)\n", worst, ref);
+  STDG_CHECK(ref > 0 && worst <= 1);
+  bool rejected = false;
+  try {
+    nt.set_port_loss(conn, -0.1, 0.7);
+  } catch (const contract_violation&) {
+    rejected = true;
+  }
+  STDG_CHECK(rejected && nt.port_loss(conn)[0] == 0.4);
 }
 
 int main() { return stdg::test::run_all(); }

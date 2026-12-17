@@ -17,7 +17,8 @@ Per layer (layer definitions and gates: PLAN.md §3). "Merged" means merged into
 | L3 Two-phase BN | In progress | In review (WP-L3, #91): the BN law in the system slab with stiff relaxation, the shared status channel (`stdg::eos_status` in the `SystemLaw` concept), subcell FV rows for systems and the PAD loop (`march_system_subcell`), relaxation indicators (κ, κ⋆); gate report part 1 `docs/gates/L3.md` (Riemann problems, rest states, relaxation, orders, phase appearance/disappearance, water/steam/N₂). Not yet: Edwards–O'Brien blowdown, heated channel with WP-SS, metastable states through the surrogate |
 | L4 n-phase BN | Kernels merged | n-phase Baer–Nunziato kernels (`stdg::bn`, `docs/bn.md`): per-phase EOS concept, closure C1, Dalton forces, path-conservative fluctuations with closed-form path integrals, relaxation sources with trace-liquid lock, exact Jacobians; written as a `SystemLaw` for the L1-B slab; in the slab with the PAD loop since WP-L3. No closure correlations yet |
 | L5a Heat structures | In progress (WP-HS, issue #96) | Radial conduction in space-time Chebyshev DG as a slab component (`stdg::heat`): rod, pipe wall and multi-layer fuel/gap/clad with exact Jacobian blocks; padded time collocation (order 2N_t + 1 with time-dependent data); material series (UO₂, Zircaloy, SS304/316, alloy 690); single-phase liquid wall heat transfer on the EOS surrogate A with the shared water transport properties (`stdg::eos::transport`) and a named Nusselt correlation (exported `nusselt(Re, Pr, options)`); fluid coupling interface at the padded time nodes (`docs/heat.md`). Depends on WP-FRIC (#119). Not yet: coupling to the Baer–Nunziato slab, kinetics power and Doppler feedback |
-| L5b–L6 | Not started | No code |
+| L5b Two-phase closures | In progress (WP-CLOS, issue #92) | The closure set of T9 as pointwise kernels with exact derivatives (`stdg::closures`, `docs/closures.md`): wall heat partition into the three channels of T9-D1 (Gorenflo, Thom, Jens–Lottes behind a named input; saturation cap), wall evaporation process, two-phase wall friction with Φ (D36), interfacial drag, interphase heat and mass transfer in the T2 form, two-pressure saturation temperature, D19 admissibility and the D30 status of every source. Not yet: the hookup into the Baer–Nunziato slab (with WP-L3) and the steady boiling channel |
+| L6 | Not started | No code |
 | L7 Components | Started early | Merged: the reactor coolant pump (`stdg::pump`): homologous head and torque curves as Chebyshev series in Suter form, shaft dynamics in the time-DG slab, the pump volume node of T6 §8.4 for single-phase stiffened-gas fluid; the generic PWR pump set (INAC 2015, not APR1400 data) is read from a user-supplied file (D30, D31; instructions in `data/pump/`). Not yet coupled to the DG pipes (needs the port-flux face of L1-B). Pressurizer, steam generators, safety injection tanks, valves, trips: not started |
 | L8 and later | Not started | No code |
 
@@ -48,6 +49,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `include/stdg/eos/transport/` | Transport properties of water (`stdg::eos::transport`): IAPWS 2008 viscosity and IAPWS 2011 thermal conductivity, their Chebyshev surrogates, viscosity in the EOS variables `(rho,e)`; shared by friction and heat transfer |
 | `include/stdg/kinetics/` | Chebyshev-native point kinetics: decay-heat data loader, Xe/Sm poisons, DG slab residual and exact Jacobian, bordered coupling, KINSOL march, step guard |
 | `include/stdg/verify/` | Exact and manufactured reference solutions and gate helpers for L1 |
+| `include/stdg/closures/` | Two-phase closures of T9: wall boiling and heat partition, two-phase wall friction, interfacial drag, interphase heat and mass transfer, saturation point (IF97 pair in `if97_pair.hpp`) |
 | `include/stdg/heat/` | Heat structures: radial conduction slab component on an axial mesh of a `geom` centerline that the structure owns (stations and measures, D51), materials, wall heat-transfer closures and the Nusselt function, fluid coupling interface |
 | `src/dg/` | Compiled part of `stdg::dg` (slab system, block-tridiagonal) |
 | `src/eos/` | IF97 reference implementation, coefficient tables, inverse solves |
@@ -59,6 +61,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `src/solver/` | KINSOL wrapper, block-Jacobi, dense LU, solver context |
 | `src/steady/` | Steady-state driver and results-file writer |
 | `tests/` | Test harness (`tests/test_util.hpp`) and one directory of tests per module (`tests/<module>/`; the directory name is the `ctest` label), including `tests/bn/` |
+| `benchmarks/closures/` | Cost per call and per derivative evaluation of the two-phase closures (`bench_closures`, WP-CLOS) |
 | `benchmarks/eos/` | EOS benchmark harness (`bench_eos`) and report script |
 | `benchmarks/perf/` | WP-PERF harness (`bench_perf`): unit costs per element and slab costs with and without preconditioner reuse; run by the workflow `perf.yml`, which reports and never gates |
 | `cmake/Sundials.cmake` | Fetches and builds the pinned SUNDIALS; defines `stdg::sundials` |
@@ -66,6 +69,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `tools/decay_heat/` | Generator for the decay-heat data files (see its README) |
 | `tools/pump/` | Normalization, SHA-256 check and low-order fit of a user-supplied homologous pump table |
 | `tools/friction/` | High-precision Colebrook reference values for the friction tests |
+| `tools/closures/` | Reference values of the closure tests from the T9 reference implementation (`t9_reference.py`) |
 | `tools/if97/` | IF97 coefficient check, cross-check against independent implementations, reference evaluator |
 | `tools/eos_fit/` | Generator of the IF97 surrogate tables of both candidates (fit, extension, blends, verification, convergence study), with pinned `requirements.txt` (see its README) |
 | `tools/poisons/` | Re-derives the ENDF/B-VIII.0 poison constants in `include/stdg/kinetics/poison_data.hpp` |
@@ -171,6 +175,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md#ci-of-record-and-the-merge-rule).
 - [docs/pump.md](docs/pump.md): pump component (WP-PUMP): homologous curves, shaft, pump volume node, adapter requirements.
 - [docs/steady.md](docs/steady.md): steady-state driver: continuation to the steady root, certificate, staged calibration, null transient, results file (WP-SS).
 - [docs/heat.md](docs/heat.md): heat structures, materials and wall heat transfer (L5a, WP-HS).
+- [docs/closures.md](docs/closures.md): two-phase closures of T9 (WP-CLOS): wall boiling, two-phase friction, drag, interphase heat and mass transfer; D30 status of the sources.
 - [docs/kinetics.md](docs/kinetics.md): point kinetics, decay heat and poisoning (L2b-PK).
 - [docs/verification/L1.md](docs/verification/L1.md): L1 verification cases, norms and orders.
 - [docs/eos/benchmark-protocol.md](docs/eos/benchmark-protocol.md): EOS benchmark protocol.

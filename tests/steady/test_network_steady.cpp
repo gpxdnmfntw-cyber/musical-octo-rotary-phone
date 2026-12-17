@@ -208,25 +208,25 @@ std::vector<steady::Border> ring_borders(const Net& nt, const Sys& sys, std::spa
   return b;
 }
 
-/// D17 term size T_i = |J| U of every row, maximized over its residual field (the round-off
-/// level of row i is gamma_n T_i).
+/// D17 term size T_i = |J| U of each row on its own (the round-off level of row i is
+/// gamma_n T_i). Deliberately NOT maximized over the solver's residual fields: since D79 a
+/// field spans the whole network, and a field maximum would let the largest pipe set the
+/// allowance of a quiet pipe or a node row (review B1 on #181). Row-wise is at least as strict
+/// as any grouping.
 std::vector<real> term_sizes(const steady::SteadySystem& sys, std::span<const real> w) {
   const auto n = static_cast<std::size_t>(sys.size());
   precond::NetworkMatrix J(sys.structure());
   sys.jacobian(w, {}, J);
-  std::vector<real> Um(n), T(n), Tg(n);
+  std::vector<real> Um(n), T(n);
   sys.magnitude(w, Um);
   J.abs_apply(Um, T);
-  std::vector<index_t> fld(n);
-  sys.residual_fields(fld);
-  solver::residual_group_max(T, fld, Tg);
-  return Tg;
+  return T;
 }
 
 /// max_i |J_ij - D_ij| / uncertainty_ij over all columns: D the fourth-order central difference
 /// of the steady residual with step h_j = eps^(1/5) max(|w_j|, U_j), uncertainty its truncation
 /// estimate |D_h - D_2h| plus the rounding of the stencil 1.5 gamma_n T_i / h (T_i = |J| U
-/// maximized over the residual field of row i). The Jacobian agrees when the result is <= 1.
+/// of row i alone, see term_sizes). The Jacobian agrees when the result is <= 1.
 real jacobian_error(const steady::SteadySystem& sys, std::span<const real> w) {
   const auto n = static_cast<std::size_t>(sys.size());
   precond::NetworkMatrix J(sys.structure());

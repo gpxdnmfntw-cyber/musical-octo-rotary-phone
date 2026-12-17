@@ -31,9 +31,9 @@
 //
 // field_predictor_scale writes B'_i = T_i B_f / T_f; d17_scales then forms
 // S_i = max(B'_i, 100 gamma_n T_i / u^(1/3)), which is the formula above. ADR 0017 took B_i
-// = B_f directly (residual_group_max); ADR 0054 replaced that for slabs because rows of uniform
-// data next to a jump sat at the round-off floor, about 1e6 times the weight of the rows at
-// the jump, and the line search stalled.
+// = B_f directly (residual_group_max); ADR 0054 replaced that for slabs and ADR 0079 for the
+// steady driver, because rows without residual next to rows that carry it sat at the round-off
+// floor, about 1e6 times the weight of the rows at a jump, and the line search stalled.
 //
 // The pseudo-transient mass matrix is diag(T / U) (dimensionless, of the order of the CFL
 // number), not diag(u_scale / f_scale), which would inherit B.
