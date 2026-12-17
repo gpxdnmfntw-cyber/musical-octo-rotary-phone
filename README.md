@@ -28,7 +28,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `include/stdg/cheb/` | Chebyshev algebra: basis, calculus, products, projection, tensors, Legendre-test lifting, typed `coeffs`/`nodal` API, runtime-degree kernels |
 | `include/stdg/la/` | Small dense linear algebra |
 | `include/stdg/geom/` | Pipe centerline curves from 3D point sets (arc length, tangent, curvature) |
-| `include/stdg/dg/` | Implicit space-time DG for scalar laws, slab system, block-tridiagonal solve, time marching |
+| `include/stdg/dg/` | Implicit space-time DG for scalar laws and for systems with non-conservative products (quasi-1D Euler on pipes, open-end boundary conditions), slab system, block-tridiagonal solve, time marching |
 | `include/stdg/solver/` | KINSOL wrapper, vector adapter, block-Jacobi and dense-LU preconditioning, D17 scaling helper (`scaling.hpp`) |
 | `include/stdg/euler/` | Quasi-1D single-phase Euler kernels: state, EOS concept, fluctuations, element residual, dual numbers |
 | `include/stdg/net/` | Pipe network input format, topology, components, boundary conditions, time series |
@@ -122,6 +122,7 @@ result of a PR, and its summary must be posted on the PR before merging. See
 - [docs/roadmap-dcd-steady.md](docs/roadmap-dcd-steady.md): roadmap to the APR1400 DCD steady state (gates M1 and M2, work packages, dependencies); decisions D21 and D22.
 - [app/apr1400/validation/steady-state.md](app/apr1400/validation/steady-state.md): DCD full-power steady-state target values with sources, the acceptance metric, and the assumptions for unpublished data (D23, D31, D32, D36).
 - [docs/dg.md](docs/dg.md): implicit space-time DG slab for scalar conservation laws (L0-D).
+- [docs/dg-systems.md](docs/dg-systems.md): space-time DG slab for systems with non-conservative products; quasi-1D Euler on pipes with open ends (L1-B).
 - [docs/solver.md](docs/solver.md): KINSOL backend and Newton–Krylov wrapper (L0-C).
 - [docs/euler.md](docs/euler.md): quasi-1D Euler kernels (L1-A).
 - [docs/net-format.md](docs/net-format.md): network input format `stdg-net 1` (L1-C); examples in [docs/examples/net/](docs/examples/net/).

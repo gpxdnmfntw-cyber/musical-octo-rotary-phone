@@ -100,7 +100,11 @@ solver::NonlinearProblem SlabSystem::problem(ProblemOptions opt) const {
   solver::NonlinearProblem p;
   p.size = size();
   p.residual = [this](std::span<const real> u, std::span<real> f) {
-    residual(u, f);
+    try {
+      residual(u, f);
+    } catch (const InadmissibleState&) {
+      return solver::CallbackStatus::inadmissible;
+    }
     return solver::CallbackStatus::ok;
   };
   if (opt.preconditioner == Preconditioner::block_jacobi) {
@@ -112,9 +116,13 @@ solver::NonlinearProblem SlabSystem::problem(ProblemOptions opt) const {
                               solver::BlockJacobi& P) {
       const SlabState s(u, off_);
       index_t first = 0;
-      for (std::size_t c = 0; c < comp_.size(); ++c) {
-        comp_[c]->block_jacobian(s, static_cast<index_t>(c), P, first);
-        first += static_cast<index_t>(comp_[c]->block_sizes().size());
+      try {
+        for (std::size_t c = 0; c < comp_.size(); ++c) {
+          comp_[c]->block_jacobian(s, static_cast<index_t>(c), P, first);
+          first += static_cast<index_t>(comp_[c]->block_sizes().size());
+        }
+      } catch (const InadmissibleState&) {
+        return solver::CallbackStatus::inadmissible;
       }
       return solver::CallbackStatus::ok;
     };
@@ -137,7 +145,11 @@ solver::NonlinearProblem SlabSystem::problem(ProblemOptions opt) const {
       }
       for (std::size_t c = 0; c < comp_.size(); ++c) {
         lines_[c].set_zero();
-        comp_[c]->line_jacobian(s, static_cast<index_t>(c), lines_[c]);
+        try {
+          comp_[c]->line_jacobian(s, static_cast<index_t>(c), lines_[c]);
+        } catch (const InadmissibleState&) {
+          return solver::CallbackStatus::inadmissible;
+        }
         if (!lines_[c].factorize()) return solver::CallbackStatus::unrecoverable;
       }
       return solver::CallbackStatus::ok;
@@ -185,7 +197,13 @@ solver::NonlinearProblem SlabSystem::problem(ProblemOptions opt) const {
       const SlabState sv(v, off_);
       for (std::size_t c = 0; c < comp_.size(); ++c) {
         const auto ci = static_cast<index_t>(c);
-        if (!comp_[c]->jacobian_times_vector(su, sv, ci, slice(jv, ci))) {
+        bool provided = false;
+        try {
+          provided = comp_[c]->jacobian_times_vector(su, sv, ci, slice(jv, ci));
+        } catch (const InadmissibleState&) {
+          return solver::CallbackStatus::inadmissible;
+        }
+        if (!provided) {
           throw contract_violation("SlabSystem: exact_jv requested but a component has no J v");
         }
       }
