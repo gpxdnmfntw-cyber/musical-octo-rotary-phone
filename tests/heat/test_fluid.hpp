@@ -192,12 +192,12 @@ public:
       h.d[0] = 1;
       std::array<dual1, 3> y;
       inputs<dual1>(h, y);
-      for (std::size_t k = 0; k < 3; ++k) mag[q * 3 + k] = std::abs(y[k].d[0]) * magnitude() * sx * st;
+      for (std::size_t k = 0; k < 3; ++k) mag[q * 3 + k] = std::abs(y[k].d[0]) * state_magnitude() * sx * st;
     }
     return true;
   }
   /// D17 magnitude of the fluid unknowns: max |h| of the slab-start state and the inlet.
-  [[nodiscard]] real magnitude() const {
+  [[nodiscard]] real state_magnitude() const {
     real Um = std::abs(hin_);
     for (const real x : hn_) Um = std::max(Um, std::abs(x));
     return Um;
@@ -255,7 +255,7 @@ public:
   /// D17 scaling: U = max |h| of the slab-start state, S = max(B, 100 gamma_n T/uround^(1/3)).
   void scaling(const dg::SlabState& u0, index_t self, std::span<real> u_scale,
                std::span<real> f_scale) const override {
-    const real Um = magnitude();
+    const real Um = state_magnitude();
     std::fill(u_scale.begin(), u_scale.end(), 1 / Um);
     // predictor residual (h^n held in time) with the other components at u0
     const auto own = u0.of(self);
