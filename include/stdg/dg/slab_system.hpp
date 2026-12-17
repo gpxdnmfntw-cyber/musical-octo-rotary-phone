@@ -19,7 +19,9 @@
 // SlabSystem concatenates the components and produces one solver::NonlinearProblem.
 // See docs/dg.md for the design rationale.
 
+#include <algorithm>
 #include <span>
+#include <stdexcept>
 #include <vector>
 
 #include "stdg/core.hpp"
@@ -28,6 +30,15 @@
 #include "stdg/solver/kinsol_solver.hpp"
 
 namespace stdg::dg {
+
+/// Thrown by a component's residual, Jacobian or J v when the state is outside the domain of
+/// its physics (e.g. an EOS-invalid state). SlabSystem::problem() turns it into
+/// solver::CallbackStatus::inadmissible (recoverable: KINSOL backtracks, issue #40); it is
+/// never mapped to a silent zero contribution.
+class InadmissibleState : public std::runtime_error {
+public:
+  using std::runtime_error::runtime_error;
+};
 
 /// Read-only view of a global slab vector, split by component.
 class SlabState {
@@ -83,8 +94,31 @@ public:
   /// to 1. KINSOL stops when ||f_scale F||_inf <= uround^(1/3) (default fnormtol) or
   /// ||u_scale du|| <= uround^(2/3) (default scsteptol); the component chooses the scales
   /// so that these defaults mean "converged" for its discretization (see ScalarSlab).
+  /// Used only by components that do not provide magnitude() (the D17 rule below).
   virtual void scaling(const SlabState& /*u0*/, index_t /*self*/, std::span<real> /*u_scale*/,
                        std::span<real> /*f_scale*/) const {}
+
+  // ---- PLAN.md D17 (ADR 0017): per-slab solver scaling computed by SlabSystem ----------
+  // A component that returns true from magnitude() is scaled by SlabSystem with
+  //   u_scale = 1/U,  f_scale = 1/max(B, 100 gamma_n T / u^(1/3)),  PTC mass = T/U
+  // (stdg/solver/scaling.hpp), where U = magnitude(u0), B = max |F(u0)| over the own rows of
+  // the same residual field, T = |J(u0)| U with J the own diagonal Jacobian block (the line
+  // Jacobian if line_shape().available, else the element blocks; couplings to other
+  // components are not included), and n = operation_count(). u0 is the initial guess of the
+  // solve, which must be the canonical predictor (slab-start state constant in time, with the
+  // new slab's boundary data).
+  /// U <- magnitude of the own unknowns at u0 (SI; for a fluid phase stdg::euler::magnitude).
+  /// Return false (default) to keep the component's own scaling().
+  virtual bool magnitude(const SlabState& /*u0*/, index_t /*self*/, std::span<real> /*U*/) const {
+    return false;
+  }
+  /// field[i] <- residual field id (>= 0) of own row i; rows of one field share B. Default 0.
+  virtual void residual_fields(std::span<index_t> field) const {
+    std::fill(field.begin(), field.end(), index_t{0});
+  }
+  /// Declared operation count n of one own residual entry (rounding bound gamma_n); must be
+  /// > 0 for a component that provides magnitude().
+  [[nodiscard]] virtual long operation_count() const { return 0; }
   /// Optional: jv <- own rows of F'(u) v. Return false if not provided.
   virtual bool jacobian_times_vector(const SlabState& /*u*/, const SlabState& /*v*/,
                                      index_t /*self*/, std::span<real> /*jv*/) const {
@@ -127,8 +161,14 @@ public:
   [[nodiscard]] solver::NonlinearProblem problem(ProblemOptions opt) const;
 
 private:
+  /// D17 scaling of component c at u0 (see SlabComponent::magnitude); false if c does not
+  /// provide it. f0 = F(u0) of the whole system.
+  bool d17_scaling(const SlabState& u0, std::span<const real> f0, index_t c, std::span<real> us,
+                   std::span<real> fs, std::span<real> mass) const;
+
   std::vector<SlabComponent*> comp_;
   mutable std::vector<BlockTridiagonal> lines_;  // line preconditioner storage
+  mutable std::vector<real> ptc_mass_;           // PTC mass of the last scaling call
   std::vector<index_t> off_{0};
 };
 

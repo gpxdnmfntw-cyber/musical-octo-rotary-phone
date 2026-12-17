@@ -16,9 +16,9 @@ Per layer (layer definitions and gates: PLAN.md §3). "Merged" means merged into
 | L2b Kinetics and decay heat | Partly merged | Merged: decay-heat data from ENDF/B-VIII.0 summation (`data/decay_heat/`, `tools/decay_heat/`). In progress: point kinetics, decay heat and poisoning in space-time DG |
 | L3 and later | Not started | No code |
 
-Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and critical flow) and T7 (analytic Jacobians and Chebyshev-structured preconditioners) are under review in open pull requests. Decision D17 (solver scaling) is adopted (PLAN.md §1, ADR 0017); its implementation is in progress. Decision D19 (admissibility, `in_table`/`extended`/`invalid` semantics, $\alpha_{\min}$) is adopted (ADR 0019).
+Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and critical flow) and T7 (analytic Jacobians and Chebyshev-structured preconditioners) are under review in open pull requests. Decision D17 (solver scaling) is adopted (PLAN.md §1, ADR 0017) and implemented in `stdg::solver` (`scaling.hpp`, PTC mass, initial-guess counter), `stdg::euler` (`magnitude`), `stdg::precond` (`SlabScaling`) and `stdg::dg` (`SlabSystem`); the L1-B system slab adopts it after #67. The convergence rule of D24 (ADR 0024: `KIN_STEP_LT_STPTOL` is converged only if KINSOL's residual test holds at the returned iterate, otherwise `step_tolerance` or `stalled`) is implemented in the KINSOL wrapper. Decision D19 (admissibility, `in_table`/`extended`/`invalid` semantics, $\alpha_{\min}$) is adopted (ADR 0019). Decision D24 (what a converged KINSOL solve is, recovery after a failed slab, steady-state certificate) is adopted (ADR 0024).
 
-First application goal: the APR1400 full-power steady state within 1 % of the DCD, as defined in `app/apr1400/validation/steady-state.md`; the path to it is in `docs/roadmap-dcd-steady.md`. No plant model exists yet. Design decisions are taken and recorded by the decision authority (PLAN.md D20–D23, ADRs 0020–0023).
+First application goal: the APR1400 full-power steady state within 1 % of the DCD, as defined in `app/apr1400/validation/steady-state.md`; the path to it is in `docs/roadmap-dcd-steady.md`. No plant model exists yet. Design decisions are taken and recorded by the decision authority (PLAN.md D20, `docs/decisions/`).
 
 ## Repository layout
 
@@ -28,11 +28,11 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `include/stdg/cheb/` | Chebyshev algebra: basis, calculus, products, projection, tensors, Legendre-test lifting, typed `coeffs`/`nodal` API, runtime-degree kernels |
 | `include/stdg/la/` | Small dense linear algebra |
 | `include/stdg/geom/` | Pipe centerline curves from 3D point sets (arc length, tangent, curvature) |
-| `include/stdg/dg/` | Implicit space-time DG for scalar laws, slab system, block-tridiagonal solve, time marching |
-| `include/stdg/solver/` | KINSOL wrapper, vector adapter, block-Jacobi and dense-LU preconditioning |
+| `include/stdg/dg/` | Implicit space-time DG for scalar laws and for systems with non-conservative products (quasi-1D Euler on pipes, open-end boundary conditions), slab system, block-tridiagonal solve, time marching |
+| `include/stdg/solver/` | KINSOL wrapper, vector adapter, block-Jacobi and dense-LU preconditioning, D17 scaling helper (`scaling.hpp`) |
 | `include/stdg/euler/` | Quasi-1D single-phase Euler kernels: state, EOS concept, fluctuations, element residual, dual numbers |
 | `include/stdg/net/` | Pipe network input format, topology, components, boundary conditions, time series |
-| `include/stdg/precond/` | Network preconditioner: block-line LU with low-rank couplings, junction Schur complement, reuse |
+| `include/stdg/precond/` | Network preconditioner: block-line LU with low-rank couplings, junction Schur complement, reuse, D17 per-slab scaling (`slab_scaling.hpp`) |
 | `include/stdg/eos/if97/` | Reference IAPWS-IF97 and thermodynamic potentials (under `include/stdg/eos/`) |
 | `include/stdg/eos/surrogate_a/` | Candidate (A) Chebyshev EOS surrogate `s(rho,e)`, tables, jets, Euler adapter |
 | `include/stdg/verify/` | Exact and manufactured reference solutions and gate helpers for L1 |
@@ -42,10 +42,10 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `src/net/` | Network parsing, build, layout, time series |
 | `src/precond/` | Network preconditioner kernels |
 | `src/solver/` | KINSOL wrapper, block-Jacobi, dense LU, solver context |
-| `tests/` | Test harness (`tests/test_util.hpp`) and per-module tests: `cheb`, `core`, `dg`, `eos`, `euler`, `geom`, `net`, `precond`, `solver`, `verify` |
+| `tests/` | Test harness (`tests/test_util.hpp`) and one directory of tests per module (`tests/<module>/`; the directory name is the `ctest` label) |
 | `benchmarks/eos/` | EOS benchmark harness (`bench_eos`) and report script |
 | `cmake/Sundials.cmake` | Fetches and builds the pinned SUNDIALS; defines `stdg::sundials` |
-| `tools/ci/` | CI checks: `check_chebyshev_only.py` (D15) and `check_readme_sync.py` (README entries) |
+| `tools/ci/` | `local_ci.sh`, the definition of the CI legs (run by the hosted workflow, optional locally); `merge_ready.sh`, the steward's merge loop; `preflight.py`, the author self-check; checks `check_chebyshev_only.py` (D15), `check_readme_sync.py` (README entries), `gen_decision_index.py` (decision index) |
 | `tools/decay_heat/` | Generator for the decay-heat data files (see its README) |
 | `tools/if97/` | IF97 coefficient check, cross-check against independent implementations, reference evaluator |
 | `tools/verification/` | Symbolic manufactured-solution generator and checker, with pinned `requirements.txt` |
@@ -58,13 +58,13 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `docs/eos/` | EOS benchmark protocol |
 | `docs/examples/` | Example input files (`docs/examples/net/`: networks) |
 | `app/apr1400/` | APR1400 application: plant inputs and data, steady-state driver, validation targets. So far only `app/apr1400/validation/steady-state.md` (DCD steady-state target values and the 1 % acceptance metric) |
-| `.github/` | CI workflow and pull request template |
+| `.github/` | CI workflow (the CI of record; its jobs call `tools/ci/local_ci.sh`), decision-index workflow and pull request template |
 
 ## Build and test
 
 Requirements:
 
-- A C++23 compiler. GCC 13 and Clang 18 are the tested compilers (CI builds both).
+- A C++23 compiler. GCC 13 and Clang 18 are the tested compilers (`tools/ci/local_ci.sh` builds both).
 - CMake 3.25 or newer.
 - Ninja (used by the commands below).
 - Network access at configure time: SUNDIALS v7.9.0 is fetched with `FetchContent` from `https://github.com/LLNL/sundials.git` (shallow clone of the tag). The checked-out commit is verified against the pinned SHA (`312fc0f3684f27209ca9dc9249d194436eb41a7a`) and configure fails on a mismatch. Only KINSOL is built (serial, double precision, 64-bit indices, static). See `cmake/Sundials.cmake`.
@@ -98,11 +98,29 @@ python3 -m venv .venv && .venv/bin/pip install sympy numpy mpmath scipy
 
 Some scripts import further packages (for example `iapws` in the T3 checks); install what a script reports as missing. See [docs/theory/README.md](docs/theory/README.md).
 
+## CI
+
+GitHub Actions is the CI of record (D42). Every push to a pull request runs, in parallel, the
+source checks, GCC 13 and Clang 18 builds with `-DSTDG_WERROR=ON` and `ctest`, an ASan+UBSan
+build, and the tests labelled `slow`; the check `CI ok` sums them up. A pull request is merged
+by the merge steward as soon as it is labelled `state:ready-to-merge`, `CI ok` is green on its
+head and it has no conflict. The legs are defined in `tools/ci/local_ci.sh`, which also runs
+locally (optional):
+
+```sh
+tools/ci/local_ci.sh --tier fast     # checks + GCC 13 build + ctest without slow tests
+tools/ci/local_ci.sh --tier full     # checks + GCC 13 + Clang 18 + ASan/UBSan, all tests
+tools/ci/preflight.py                # author self-check before asking for review (D41)
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md#ci-of-record-and-the-merge-rule).
+
 ## Documentation
 
-- [PLAN.md](PLAN.md): design decisions D1–D22, governing equations, layered roadmap, mathematics track, open benchmark items.
+- [PLAN.md](PLAN.md): design decisions up to D40 (later decisions are in `docs/decisions/` only), governing equations, layered roadmap, mathematics track, open benchmark items.
 - [CONTRIBUTING.md](CONTRIBUTING.md): issue, branch, pull request, CI and gate workflow, code rules.
-- [docs/decisions/](docs/decisions/README.md): architecture decision records 0001–0022.
+- [docs/decisions/](docs/decisions/README.md): architecture decision records, one file per decision, with the generated index.
+- [docs/process/](docs/process/sessions.md): how the work is split over sessions, the GitHub protocol between them, and the bootstrap prompt of each session (D43).
 - [docs/theory/](docs/theory/README.md): theory manual, the mathematical reference the code is reviewed against.
   - [T1 space-time DG](docs/theory/T1-spacetime-dg.md)
   - [T2 n-phase Baer–Nunziato model](docs/theory/T2-nphase-bn.md)
@@ -110,8 +128,9 @@ Some scripts import further packages (for example `iapws` in the T3 checks); ins
   - [T4 point kinetics, decay heat, poisoning](docs/theory/T4-point-kinetics.md)
   - [T5 radial conduction](docs/theory/T5-radial-conduction.md)
 - [docs/roadmap-dcd-steady.md](docs/roadmap-dcd-steady.md): roadmap to the APR1400 DCD steady state (gates M1 and M2, work packages, dependencies); decisions D21 and D22.
-- [app/apr1400/validation/steady-state.md](app/apr1400/validation/steady-state.md): DCD full-power steady-state target values with sources, the acceptance metric, and the assumptions for unpublished data (D23).
+- [app/apr1400/validation/steady-state.md](app/apr1400/validation/steady-state.md): DCD full-power steady-state target values with sources, the acceptance metric, and the assumptions for unpublished data (D23, D31, D32, D36).
 - [docs/dg.md](docs/dg.md): implicit space-time DG slab for scalar conservation laws (L0-D).
+- [docs/dg-systems.md](docs/dg-systems.md): space-time DG slab for systems with non-conservative products; quasi-1D Euler on pipes with open ends (L1-B).
 - [docs/solver.md](docs/solver.md): KINSOL backend and Newton–Krylov wrapper (L0-C).
 - [docs/kinsol-best-practices.md](docs/kinsol-best-practices.md): KINSOL 7.9.0 best practices (globalization, scaling, stopping, forcing terms, preconditioner reuse, PTC) with source-line citations, and the audit of the stdg wrapper and call sites.
 - [docs/euler.md](docs/euler.md): quasi-1D Euler kernels (L1-A).
@@ -124,10 +143,13 @@ Some scripts import further packages (for example `iapws` in the T3 checks); ins
 
 ## Design rules
 
-- **Chebyshev throughout (D15).** Every stored or exchanged polynomial is a Chebyshev series built with `stdg::cheb`; nonlinear terms are evaluated only at (padded) CGL nodes. Enforced by `python3 tools/ci/check_chebyshev_only.py .` in CI and the PR checklist.
+- **Chebyshev throughout (D15).** Every stored or exchanged polynomial is a Chebyshev series built with `stdg::cheb`; nonlinear terms are evaluated only at (padded) CGL nodes. One exception (D25): the subcell fallback evaluates its flux at subcell averages, which stay internal to the residual. Enforced by `python3 tools/ci/check_chebyshev_only.py .` in CI and the PR checklist.
 - **KINSOL default tolerances only (D16).** Nonlinear stopping uses KINSOL defaults; no hand-picked tolerance gates in library defaults or tests. Conditioning and positivity indicators are reported, not used to reject, unless the quantity is exactly invalid.
 - **SI everywhere, per-slab solver scaling (D17).** Unknowns are stored in SI units; the solver scaling is two diagonal vectors recomputed for every slab: `u_scale` from the acoustic magnitude of the slab-start state, `f_scale` from the predictor residual with a round-off floor. No reference Mach number, velocity or pressure.
 - **Admissibility (D19).** A state is rejected only on an exact condition: non-positive area, volume fraction or mass, a non-finite value, EOS status `invalid`, or $c^2\le0$. Negative pressure is admissible where the EOS is valid. `extended` states and $\alpha_k<\alpha_{\min}$ are counted and reported. $\alpha_{\min}$ is a model input (default $u^{1/3}$).
+- **Converged means KINSOL's residual test at the returned iterate (D24).** `KIN_STEP_LT_STPTOL` is converged only if the residual, evaluated at the returned iterate, passes KINSOL's own test; the step test never certifies convergence. Solver numbers that cannot change what is accepted (Krylov sizes, PTC parameters, retry counts) are path parameters: listed, reported when used, never asserted in tests. A steady state is certified when a solve of the steady residual, scaled at the state itself, returns at the initial guess.
+- **Two solve levels, no tolerance in tests (D29).** A slab is accepted at $u^{1/3}$ of its predictor residual (D16, D17); the algebraic error is of the order of $u^{1/3}$ times the change over the slab. The `roundoff` level repeats the solve until KINSOL returns at the initial guess; gate evidence for a design order is computed at that level. No test changes a tolerance to recover an order.
+- **Decisions of 2026-12-16 on open pull requests (D25–D28).** L1-D: only exact admissibility conditions flag an element, $\rho_0=u^{1/3}U_\rho$ (ADR 0025). Steady state: staged calibration, null-transient slab size from the state, bordered line solve (ADR 0026). BN kernels: dissipation, lock and drag parameters, $\alpha_{\min}$ as a conditioning parameter (ADR 0027). Acceptance checker: class C targets gate, admissible intervals, evidence for the steady-state conditions (ADR 0028).
 
 ## README upkeep
 

@@ -146,15 +146,8 @@ void NetworkMatrix::scale(std::span<const real> row, std::span<const real> col) 
     for (std::size_t c = 0; c < sz(nb_); ++c) border_[r * sz(nb_) + c] *= row[b0 + r] * col[b0 + c];
 }
 
-void NetworkMatrix::row_col_max(std::span<real> rowmax, std::span<real> colmax) const {
-  expects(rowmax.size() == sz(n_) && colmax.size() == sz(n_), "NetworkMatrix::row_col_max: sizes");
-  std::fill(rowmax.begin(), rowmax.end(), 0.0);
-  std::fill(colmax.begin(), colmax.end(), 0.0);
-  auto upd = [&](std::size_t r, std::size_t c, real v) {
-    const real a = std::abs(v);
-    rowmax[r] = std::max(rowmax[r], a);
-    colmax[c] = std::max(colmax[c], a);
-  };
+template <class F>
+void NetworkMatrix::for_each_entry(F&& upd) const {
   const std::size_t g = sz(s_.globals), b0 = sz(n_ - nb_), gofs = sz(global_offset());
   std::vector<real> tmp;
   for (std::size_t p = 0; p < pipes_.size(); ++p) {
@@ -195,6 +188,23 @@ void NetworkMatrix::row_col_max(std::span<real> rowmax, std::span<real> colmax) 
   }
   for (std::size_t r = 0; r < sz(nb_); ++r)
     for (std::size_t c = 0; c < sz(nb_); ++c) upd(b0 + r, b0 + c, border_[r * sz(nb_) + c]);
+}
+
+void NetworkMatrix::row_col_max(std::span<real> rowmax, std::span<real> colmax) const {
+  expects(rowmax.size() == sz(n_) && colmax.size() == sz(n_), "NetworkMatrix::row_col_max: sizes");
+  std::fill(rowmax.begin(), rowmax.end(), 0.0);
+  std::fill(colmax.begin(), colmax.end(), 0.0);
+  for_each_entry([&](std::size_t r, std::size_t c, real v) {
+    const real a = std::abs(v);
+    rowmax[r] = std::max(rowmax[r], a);
+    colmax[c] = std::max(colmax[c], a);
+  });
+}
+
+void NetworkMatrix::abs_apply(std::span<const real> x, std::span<real> y) const {
+  expects(x.size() == sz(n_) && y.size() == sz(n_), "NetworkMatrix::abs_apply: sizes");
+  std::fill(y.begin(), y.end(), 0.0);
+  for_each_entry([&](std::size_t r, std::size_t c, real v) { y[r] += std::abs(v) * x[c]; });
 }
 
 std::vector<real> NetworkMatrix::to_dense() const {
