@@ -175,4 +175,95 @@ STDG_TEST(three_phase_flow_marches_with_kinsol_defaults) {
   STDG_CHECK(ident <= 1e-14);
 }
 
+STDG_TEST(two_pipes_jump_and_trace_phase_share_fields) {
+  // ADR 0054 on SystemSlab with more than one component: pipe 1 has a jump of alpha and of
+  // the pressures (factor 1.03) at two element faces, pipe 2 is a uniform flow with a trace
+  // liquid (alpha_0 = 1e-6). Both carry law3, so their 10 fields are shared: B_f and T_f are
+  // maxima over both pipes. Five slabs at CFL 0.5 on max_speed, solved together and each
+  // pipe alone. Asserted: every slab converges, none at the initial guess, states admissible.
+  constexpr std::size_t N = 2, K = 12;
+  const auto b = uniform_breaks(K);
+  const auto A1 = constant_fields<N>(std::vector<real>(K, 1.0));
+  auto setup_jump = [&](slab_t<N>& s) {
+    const Law& L = s.law();
+    s.set_initial_project([&L](real x) {
+      const real f = (x > 0.25 && x < 0.75) ? 1.0 : 0.0;
+      primitive_data<3> w{};
+      const real a0 = 0.5 + 0.1 * f;
+      w.alpha = {0.0, 0.6 * (1 - a0), 0.4 * (1 - a0)};
+      w.rho = {750.0, 36.0, 40.0};
+      const real p = 7.0e6 * (1 + 0.03 * f);
+      w.p = {p, p, p};
+      return to_conservative(L.eos, w, 1.0);
+    });
+  };
+  auto setup_trace = [&](slab_t<N>& s) {
+    const Law& L = s.law();
+    s.set_initial_project([&L](real) {
+      primitive_data<3> w{};
+      const real a0 = 1e-6;
+      w.alpha = {0.0, 0.6 * (1 - a0), 0.4 * (1 - a0)};
+      w.rho = {750.0, 36.0, 40.0};
+      w.u = {1.0, 1.0, 1.0};
+      w.p = {7.0e6, 7.0e6, 7.0e6};
+      return to_conservative(L.eos, w, 1.0);
+    });
+  };
+  struct Run {
+    bool ok = true, admissible = true;
+    long newton = 0, zero_it = 0, max_newton = 0;
+  };
+  auto march_together = [&](std::vector<slab_t<N>*> pipes, real dt) {
+    Run run;
+    solver::Context ctx;
+    dg::SlabSystem sys;
+    for (auto* p : pipes) {
+      p->set_dt(dt);
+      sys.add(*p);
+    }
+    solver::KinsolSolver kin(ctx, sys.problem({dg::SlabSystem::Preconditioner::line, true}));
+    std::vector<real> U(static_cast<std::size_t>(sys.size()));
+    for (int slab = 0; slab < 5 && run.ok; ++slab) {
+      for (std::size_t c = 0; c < pipes.size(); ++c)
+        pipes[c]->initial_guess(sys.slice(std::span<real>(U), static_cast<index_t>(c)));
+      const auto r = kin.solve(U);
+      run.ok = r.converged();
+      if (!run.ok) std::printf("  slab %d: %s\n", slab, r.message.c_str());
+      run.newton += r.stats.nonlinear_iterations;
+      run.max_newton = std::max(run.max_newton, r.stats.nonlinear_iterations);
+      if (r.stats.nonlinear_iterations == 0) ++run.zero_it;
+      for (std::size_t c = 0; c < pipes.size() && run.ok; ++c) {
+        pipes[c]->accept(sys.slice(std::span<const real>(U), static_cast<index_t>(c)));
+        for (std::size_t e = 0; e < K; ++e)
+          for (real xi : {-1.0, 0.0, 1.0})
+            run.admissible = run.admissible &&
+                             pipes[c]->law().admissible(pipes[c]->value(static_cast<index_t>(e), xi), {1.0, 0.0});
+      }
+    }
+    return run;
+  };
+  slab_t<N> j1(make_law(true), b, A1), t1(make_law(true), b, A1);
+  slab_t<N> j2(make_law(true), b, A1), t2(make_law(true), b, A1);
+  setup_jump(j1);
+  setup_trace(t1);
+  setup_jump(j2);
+  setup_trace(t2);
+  real smax = 0;
+  for (std::size_t e = 0; e < K; ++e)
+    for (const auto* s : {&j1, &t1})
+      smax = std::max(smax, s->law().max_speed(s->value(static_cast<index_t>(e), 0.0), {1.0, 0.0}));
+  const real dt = 0.5 / static_cast<real>(K) / smax;
+  const Run both = march_together({&j1, &t1}, dt);
+  const Run ja = march_together({&j2}, dt);
+  const Run ta = march_together({&t2}, dt);
+  std::printf("  law3, N = %zu, K = %zu, CFL 0.5, 5 slabs: jump + trace pipe together: converged %d, "
+              "Newton %ld (max %ld/slab), zero-iteration %ld | jump pipe alone: %d, Newton %ld | "
+              "trace pipe alone: %d, Newton %ld, zero-iteration %ld\n",
+              N, K, both.ok ? 1 : 0, both.newton, both.max_newton, both.zero_it, ja.ok ? 1 : 0, ja.newton,
+              ta.ok ? 1 : 0, ta.newton, ta.zero_it);
+  STDG_CHECK(both.ok && ja.ok);
+  STDG_CHECK(both.admissible && ja.admissible);
+  STDG_CHECK(both.zero_it == 0 && ja.zero_it == 0);
+}
+
 int main() { return stdg::test::run_all(); }

@@ -98,24 +98,32 @@ public:
   virtual void scaling(const SlabState& /*u0*/, index_t /*self*/, std::span<real> /*u_scale*/,
                        std::span<real> /*f_scale*/) const {}
 
-  // ---- PLAN.md D17 (ADR 0017): per-slab solver scaling computed by SlabSystem ----------
+  // ---- PLAN.md D17 (ADR 0017, amended by ADR 0054): per-slab scaling by SlabSystem ------
   // A component that returns true from magnitude() is scaled by SlabSystem with
-  //   u_scale = 1/U,  f_scale = 1/max(B, 100 gamma_n T / u^(1/3)),  PTC mass = T/U
-  // (stdg/solver/scaling.hpp), where U = magnitude(u0), B = max |F(u0)| over the own rows of
-  // the same residual field, T = |J(u0)| U with J the own diagonal Jacobian block (the line
+  //   u_scale = 1/U,  f_scale = 1/S,  S_i = T_i max(B_f/T_f, 100 gamma_n / u^(1/3)),
+  //   PTC mass = T/U   (stdg/solver/scaling.hpp),
+  // where U = magnitude(u0), T = |J(u0)| U with J the own diagonal Jacobian block (the line
   // Jacobian if line_shape().available, else the element blocks; couplings to other
-  // components are not included), and n = operation_count(). u0 is the initial guess of the
-  // solve, which must be the canonical predictor (slab-start state constant in time, with the
-  // new slab's boundary data).
+  // components are not included), f the residual field of the row, B_f = max |F_j(u0)| and
+  // T_f = max T_j over every row j of field f in the whole system (all elements, every
+  // component of the same field family), and n = operation_count() of the row's component.
+  // u0 is the initial guess of the solve, which must be the canonical predictor (slab-start
+  // state constant in time, with the new slab's boundary data).
   /// U <- magnitude of the own unknowns at u0 (SI; for a fluid phase stdg::euler::magnitude).
   /// Return false (default) to keep the component's own scaling().
   virtual bool magnitude(const SlabState& /*u0*/, index_t /*self*/, std::span<real> /*U*/) const {
     return false;
   }
-  /// field[i] <- residual field id (>= 0) of own row i; rows of one field share B. Default 0.
+  /// field[i] <- residual field id (>= 0) of own row i: one id per unknown field of the law
+  /// (mass, momentum, energy of phase k, a volume fraction), the same in every element.
+  /// Default 0.
   virtual void residual_fields(std::span<index_t> field) const {
     std::fill(field.begin(), field.end(), index_t{0});
   }
+  /// Field family: components that return the same non-null key share their fields (field
+  /// id k of one is field id k of the other) across the solve, as all pipes of one law do
+  /// (ADR 0054). nullptr (default): the fields are the component's own.
+  [[nodiscard]] virtual const void* residual_field_family() const { return nullptr; }
   /// Declared operation count n of one own residual entry (rounding bound gamma_n); must be
   /// > 0 for a component that provides magnitude().
   [[nodiscard]] virtual long operation_count() const { return 0; }
@@ -155,7 +163,8 @@ public:
   enum class ScalingSource {
     recompute,  ///< J assembled at the initial guess u0 of every solve (default, PLAN.md D17)
     held,       ///< J of the last preconditioner setup (unfactorized), with U(u0) and B(u0) of
-                ///< this solve; recomputed as above when no setup of the same kind exists
+                ///< this solve; recomputed as above when no setup of the same kind exists.
+                ///< The ADR 0054 factor then uses T_i and T_f of the held T, B_f current.
   };
   /// Counters of the linearizations (cumulative over the problems made from this system).
   struct LinearizationStats {
@@ -184,6 +193,8 @@ public:
   [[nodiscard]] solver::NonlinearProblem problem(ProblemOptions opt) const;
 
   [[nodiscard]] const LinearizationStats& linearization_stats() const noexcept { return lstats_; }
+  /// T = |J| U of the last scaling call (size() entries, 0 for rows without D17).
+  [[nodiscard]] const std::vector<real>& terms() const noexcept { return T_; }
 
   /// Drop every kept or held linearization: the scaling assembly shared with the next setup,
   /// the held line factorizations and element blocks used for a held T. Call it, together
@@ -193,10 +204,11 @@ public:
   void invalidate_linearization() const noexcept;
 
 private:
-  /// D17 scaling of component c at u0 (see SlabComponent::magnitude); false if c does not
-  /// provide it. f0 = F(u0) of the whole system.
-  bool d17_scaling(const SlabState& u0, std::span<const real> f0, index_t c, std::span<real> us,
-                   std::span<real> fs, std::span<real> mass, ScalingSource src) const;
+  /// Scales of the whole system at u0 (ADR 0054) into us, fs and ptc_mass_: one factor
+  /// B_f/T_f per residual field over all components (residual_field_family); with `held`, T
+  /// (both T_i and T_f) from the held linearization, B and U current (D80).
+  void d17_scaling(const SlabState& u0, std::span<real> us, std::span<real> fs,
+                   ScalingSource src) const;
   /// T <- |J_c| U from the line or element-block Jacobian of component c (held or at u0).
   void d17_terms(const SlabState& u0, index_t c, std::span<const real> U, std::span<real> T,
                  ScalingSource src) const;

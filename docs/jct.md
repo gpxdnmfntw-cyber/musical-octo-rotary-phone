@@ -155,13 +155,11 @@ D17: `magnitude()` gives U (pipes: SystemSlab; nodes: rho_J for the mass, rho_J 
 the energy E_J, rho_J c_J for g; ADR 0017 sets U = A alpha rho (1, c, c^2) for mass, momentum
 and energy, and a node has no area. Not |rho_J e_J|: e has an EOS-dependent zero, the q of the
 stiffened gas or the IF97 zero, so |rho e| is arbitrary and can vanish),
-`residual_groups()` the groups of B (pipe rows per pipe and component as in
-`precond::network_residual_groups`, node rows per node and field), `operation_count()` n of
-gamma_n. The node grouping is **provisional** (D64, ADR 0064): under D54 the mass and energy
-rows of a node become rows of the law's mass and energy fields (not per node, not per
-unknown), and the critical-flow row joins the momentum field; that change, and the alignment
-or removal of `precond::network_residual_groups`, belong to the pull request that implements
-D54. No magnitude contains e or h, whose zero is an EOS convention (D64; tested with a shifted
+`residual_groups()` the residual fields of D54 (ADR 0054, D64): component c of every pipe
+(`precond::network_residual_groups`), with the mass and energy rows of every node in the law's
+mass and energy fields and the critical-flow rows in the momentum field, so that
+S_i = T_i max(B_f/T_f, 100 gamma_n/u^(1/3)) with B_f and T_f maxima over the field in the
+whole network; `operation_count()` n of gamma_n. No magnitude contains e or h, whose zero is an EOS convention (D64; tested with a shifted
 reference energy). `NetworkStepper` computes `precond::SlabScaling` at every slab start and equilibrates
 the L1-E preconditioner with (T, U). KINSOL runs with its defaults (D16); `converged()` is the
 D24 test.
