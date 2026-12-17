@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <random>
 #include <vector>
 
 #include "jct_cases.hpp"
@@ -154,6 +155,164 @@ STDG_TEST(natural_circulation_loop_march) {
               (m1[0] - m0[0]) / m0[0]);
   STDG_CHECK(defect <= gmm);
   STDG_CHECK(q[1] > 0);  // up the light leg
+}
+
+// WP-PERF (issue #154): the matrix-free J v (pipe tangents + port terms) is the product with the
+// assembled exact Jacobian, to round-off: |JV_tangent - J V|_i <= gamma_n (|J| |V|)_i with n the
+// residual's operation count plus the length of a Jacobian row (both sum the same products in a
+// different order). Checked on the natural-circulation loop after two slabs and on the vessel with
+// a critical-flow junction.
+STDG_TEST(matrix_free_jv_equals_assembled_jacobian) {
+  const euler::ideal_gas eos{gam};
+  std::mt19937 rng(7);
+  std::uniform_real_distribution<real> uni(-1.0, 1.0);
+  auto check = [&](Net& nt, const char* name) {
+    std::vector<real> U(nt.size());
+    nt.set_dt(0.02);
+    nt.initial_guess(U);
+    for (std::size_t i = 0; i < U.size(); ++i) U[i] *= 1 + 1e-3 * uni(rng);  // off the predictor
+    precond::NetworkMatrix J(nt.structure());
+    nt.jacobian(U, J);
+    nt.linearize_ports(U);
+    std::vector<real> Umag(U.size());
+    nt.magnitude(Umag);
+    const long nrow = static_cast<long>(3 * Net::nb + 64);
+    const real g = solver::rounding_bound(static_cast<long>(Net::operation_count()) + nrow);
+    real worst = 0;
+    for (int trial = 0; trial < 3; ++trial) {
+      std::vector<real> V(U.size()), A(U.size()), B(U.size()), absV(U.size()), T(U.size());
+      for (std::size_t i = 0; i < V.size(); ++i) V[i] = uni(rng) * Umag[i];
+      for (std::size_t i = 0; i < V.size(); ++i) absV[i] = std::abs(V[i]);
+      J.apply(V, A);
+      nt.jacobian_times_vector(U, V, B);
+      J.abs_apply(absV, T);
+      for (std::size_t i = 0; i < V.size(); ++i) {
+        const real d = std::abs(A[i] - B[i]);
+        if (d == 0) continue;
+        worst = std::max(worst, d / (g * T[i]));
+      }
+    }
+    std::printf("  %s: max |J v (tangent) - J v (assembled)| / (gamma_n |J||V|) = %.2e\n", name, worst);
+    STDG_CHECK(worst <= 1);
+  };
+  {
+    const auto nw = build(loop_net);
+    Net nt(nw, euler::ideal_gas{gam}, options());
+    nt.set_initial(
+        [&](std::size_t p, real, const dg::svec<2>& a) {
+          const real rho = nt.network().pipes[p].name == "L" ? 1.0 : 1.2;
+          return euler::to_conservative(eos, rho, 0.0, 1e5 - 1.2 * a[1], a[0]);
+        },
+        [&](std::size_t j) { return std::array<real, 2>{1.2, 1e5 - 1.2 * nt.node(j).phi}; });
+    solver::Context ctx;
+    jct::NetworkStepper<Net> st(ctx, nt);
+    std::vector<real> U;
+    for (int k = 0; k < 2; ++k) STDG_CHECK(st.step(0.02, U).converged());
+    check(nt, "natural-circulation loop");
+  }
+  {
+    const real p_i = 5e5, T_i = 500;
+    const real rho_i = rho_of_T(p_i, T_i);
+    auto gc = std::make_shared<jct::ChebyshevSurface>(jct::ChebyshevSurface::interpolate(gc_ideal, 1e5, 6e5, 3.5e5, 5.5e5, 16, 16));
+    const auto nw = build(vessel_net);
+    auto opt = options();
+    opt.critical_flow.push_back({"VES", 1e-3, 0.8, gc, [](real) { return 1e5; }, [](real) { return rho_of_T(1e5, 300); }});
+    Net nt(nw, euler::ideal_gas{gam}, opt);
+    nt.set_initial([&](std::size_t, real, const dg::svec<2>& a) { return euler::to_conservative(eos, rho_i, 0.0, p_i, a[0]); },
+                   [&](std::size_t) { return std::array<real, 2>{rho_i, p_i}; });
+    nt.set_critical_flow(nt.node_index("VES"), 0, 0.8 * gc_ideal(p_i, gam / (gam - 1) * p_i / rho_i));
+    check(nt, "vessel with critical-flow junction");
+  }
+}
+
+// WP-PERF (issue #154): the stepper shares one assembly at the predictor between T, the first
+// preconditioner setup and J v at u0, and may hold the factorization across slabs. Counts are
+// checked; every slab converges by KINSOL's test and conserves mass to round-off in each mode.
+STDG_TEST(natural_circulation_loop_linearization_reuse) {
+  const auto nw = build(loop_net);
+  const euler::ideal_gas eos{gam};
+  const real gmm = solver::rounding_bound(static_cast<long>(Net::operation_count()));
+  using S = dg::SlabSystem::ScalingSource;
+  struct Mode {
+    const char* name;
+    bool hold;
+    S src;
+    jct::JvMode jv;
+  };
+  for (const Mode m : {Mode{"assembled J v", false, S::recompute, jct::JvMode::assembled},
+                       Mode{"reference", false, S::recompute, jct::JvMode::tangent},
+                       Mode{"held P", true, S::recompute, jct::JvMode::tangent},
+                       Mode{"held P and T", true, S::held, jct::JvMode::tangent}}) {
+    Net nt(nw, euler::ideal_gas{gam}, options());
+    nt.set_initial(
+        [&](std::size_t p, real, const dg::svec<2>& a) {
+          const real rho = nt.network().pipes[p].name == "L" ? 1.0 : 1.2;
+          return euler::to_conservative(eos, rho, 0.0, 1e5 - 1.2 * a[1], a[0]);
+        },
+        [&](std::size_t j) { return std::array<real, 2>{1.2, 1e5 - 1.2 * nt.node(j).phi}; });
+    solver::Context ctx;
+    solver::KinsolOptions ko;
+    ko.reuse.hold = m.hold;
+    ko.reuse.krylov_budget = m.hold ? 10 : 0;
+    jct::NetworkStepper<Net> st(ctx, nt, ko, {m.src, m.jv});
+    std::vector<real> U, R;
+    const int slabs = 20;
+    long expected = 0, held = 0, newton = 0, setups = 0;
+    real defect = 0;
+    for (int k = 0; k < slabs; ++k) {
+      const auto before = nt.totals();
+      const auto r = st.solve(0.02, U);
+      STDG_CHECK(r.converged());
+      if (!r.converged()) {
+        std::printf("  %s, slab %d: %s\n", m.name, k, r.message.c_str());
+        return;
+      }
+      R.assign(U.size(), 0.0);
+      nt.residual(U, R);
+      const auto rt = nt.residual_totals(U, R);
+      nt.accept(U);
+      defect = std::max(defect, std::abs(nt.totals()[0] - before[0] - rt[0]) / before[0]);
+      // Assembled J v: one assembly at u0 (T, first setup, J v at u0), one per further iterate.
+      expected += 1 + std::max(r.stats.nonlinear_iterations - 1, 0L);
+      held += r.stats.held_starts;
+      newton += r.stats.nonlinear_iterations;
+      setups += r.stats.preconditioner_setups;
+    }
+    const auto& sts = st.stats();
+    std::printf("  %-13s Newton/slab %.2f, set-ups/slab %.2f, assemblies/slab %.2f (setup shared %ld, J v shared %ld, "
+                "T recomputed %ld, T held %ld), mass defect %.1e\n",
+                m.name, static_cast<real>(newton) / slabs, static_cast<real>(setups) / slabs,
+                static_cast<real>(sts.assemblies) / slabs, sts.setup_shared, sts.jv_shared, sts.scaling_recomputed,
+                sts.scaling_held, defect);
+    STDG_CHECK(defect <= gmm);
+    if (m.jv == jct::JvMode::assembled) STDG_CHECK(sts.assemblies == expected);
+    // Matrix-free J v: assemblies only for T and for setups away from the scaling's point.
+    if (m.jv == jct::JvMode::tangent) STDG_CHECK(sts.assemblies == sts.scaling_recomputed + setups - sts.setup_shared);
+    if (!m.hold) {
+      STDG_CHECK(held == 0);
+      STDG_CHECK(sts.setup_shared == slabs);  // KINSOL's first setup is at u0
+      STDG_CHECK(sts.scaling_recomputed == slabs);
+    } else {
+      STDG_CHECK(held == slabs - 1);  // the same dt: every slab after the first starts held
+      STDG_CHECK(setups < slabs);
+    }
+    if (m.src == S::held) {
+      STDG_CHECK(sts.scaling_recomputed == 1);
+      STDG_CHECK(sts.scaling_held == slabs - 1);
+    }
+    STDG_CHECK(sts.invalidations == 1);  // the first solve sets dt
+    if (m.hold) {
+      // PR #162 review B1: a change of dt invalidates the held factorization and the held
+      // linearization; the next solve starts from a fresh setup with T at its own predictor.
+      const jct::StepperStats before = sts;
+      const auto r = st.solve(0.01, U);
+      STDG_CHECK(r.converged());
+      STDG_CHECK(r.stats.held_starts == 0);
+      STDG_CHECK(st.stats().invalidations == before.invalidations + 1);
+      STDG_CHECK(st.stats().scaling_recomputed == before.scaling_recomputed + 1);
+      STDG_CHECK(st.stats().scaling_held == before.scaling_held);
+    }
+  }
 }
 
 STDG_TEST(critical_flow_blowdown_converges_to_closed_form) {

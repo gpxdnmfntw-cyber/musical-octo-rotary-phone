@@ -450,6 +450,79 @@ public:
     }
   }
 
+  // ------------------------------------------------------------------ matrix-free J v
+  /// Linearize the port couplings at U for jacobian_times_vector(): for every node the
+  /// derivatives of its rows and of its port fluxes f(q*) with respect to the node unknowns and
+  /// the end traces (eval_node with derivatives; the same quantities jacobian() puts into the
+  /// border, the attachments and the self coupling of the end elements). WP-PERF (issue #154).
+  /// Throws dg::InadmissibleState.
+  void linearize_ports(std::span<const real> U) {
+    expects(U.size() == total_, "EulerNetwork::linearize_ports: size");
+    port_lin_.resize(nodes_.size());
+    for (std::size_t j = 0; j < nodes_.size(); ++j) {
+      const auto& nd = nodes_[j];
+      if (nd.ports.empty() && nd.size == 0) continue;
+      eval_node(nd, U, port_lin_[j], true);
+    }
+  }
+
+  /// JV <- J(U) V with J the exact Jacobian of jacobian(), without assembling it: every pipe by
+  /// its tangent kernel (SystemSlab::tangent, port fluxes held, as in element_jacobian), the
+  /// port couplings from the last linearize_ports(), which must have been called with this U.
+  /// Unknowns jacobian() leaves without a row (globals) get 0. Throws dg::InadmissibleState.
+  void jacobian_times_vector(std::span<const real> U, std::span<const real> V, std::span<real> JV) const {
+    expects(U.size() == total_ && V.size() == total_ && JV.size() == total_,
+            "EulerNetwork::jacobian_times_vector: sizes");
+    expects(port_lin_.size() == nodes_.size(), "EulerNetwork::jacobian_times_vector: linearize_ports() first");
+    std::fill(JV.begin(), JV.end(), 0.0);
+    for (std::size_t p = 0; p < slabs_.size(); ++p) {
+      const auto n = static_cast<std::size_t>(slabs_[p]->size());
+      slabs_[p]->tangent(of_pipe(U, p), V.subspan(pipe_off_[p], n), JV.subspan(pipe_off_[p], n));
+    }
+    for (std::size_t j = 0; j < nodes_.size(); ++j) {
+      const auto& nd = nodes_[j];
+      if (nd.ports.empty() && nd.size == 0) continue;
+      const Local& loc = port_lin_[j];
+      const std::size_t P = nd.ports.size(), nc = loc.cols;
+      // Column vector of the node: [node unknowns, end trace of every port] (eval_node layout).
+      jv_x_.assign(nc, 0.0);
+      for (std::size_t r = 0; r < nd.size; ++r) jv_x_[r] = V[nd.offset + r];
+      for (std::size_t i = 0; i < P; ++i) {
+        const Port& pt = nd.ports[i];
+        const Slab& s = *slabs_[pt.pipe];
+        const auto eend = static_cast<std::size_t>(pt.side < 0 ? 0 : s.elements() - 1);
+        const auto Ve = V.subspan(pipe_off_[pt.pipe] + eend * nb, nb);
+        for (std::size_t c2 = 0; c2 < m; ++c2)
+          for (std::size_t b2 = 0; b2 < n1; ++b2) {
+            real t = 0;
+            for (std::size_t a2 = 0; a2 < n1; ++a2) t += side_pow(pt.side, a2) * Ve[c2 * n1 * n1 + b2 * n1 + a2];
+            jv_x_[nd.size + i * ntr + c2 * n1 + b2] = t;
+          }
+      }
+      jv_y_.assign(loc.rows, 0.0);
+      for (std::size_t r = 0; r < loc.rows; ++r) {
+        real t = 0;
+        for (std::size_t c = 0; c < nc; ++c) t += loc.J[r * nc + c] * jv_x_[c];
+        jv_y_[r] = t;
+      }
+      for (std::size_t r = 0; r < nd.size; ++r) JV[nd.offset + r] += jv_y_[r];  // node rows
+      for (std::size_t i = 0; i < P; ++i) {  // end-element rows through the port flux
+        const Port& pt = nd.ports[i];
+        const Slab& s = *slabs_[pt.pipe];
+        const auto eend = static_cast<std::size_t>(pt.side < 0 ? 0 : s.elements() - 1);
+        auto Je = JV.subspan(pipe_off_[pt.pipe] + eend * nb, nb);
+        const std::size_t frow = nd.size + i * m * gt;
+        for (std::size_t c = 0; c < m; ++c)
+          for (std::size_t b = 0; b < n1; ++b)
+            for (std::size_t a = 0; a < n1; ++a) {
+              real t = 0;
+              for (std::size_t k = 0; k < gt; ++k) t += s.port_flux_coupling(pt.side, a, b, k) * jv_y_[frow + c * gt + k];
+              Je[c * n1 * n1 + b * n1 + a] += t;
+            }
+      }
+    }
+  }
+
   /// d R / d K of the loss coefficients of one connection (D33): two columns of size(), for
   /// k_in and k_out. K enters row (M) of its port; through the condensed star state it
   /// reaches the port flux, hence the end element of the pipe and the node balances.
@@ -1169,6 +1242,8 @@ private:
   std::vector<std::unique_ptr<dg::BoundaryCondition<3, 2>>> bcs_;
   std::vector<NodeRec> nodes_;
   std::vector<std::size_t> pipe_off_;
+  std::vector<Local> port_lin_;               // linearize_ports(): per node, eval_node with derivatives
+  mutable std::vector<real> jv_x_, jv_y_;     // jacobian_times_vector() work space
   precond::NetworkStructure structure_;
   std::size_t total_ = 0;
   real t_ = 0, dt_ = 1;
