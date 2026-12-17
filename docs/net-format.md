@@ -34,7 +34,7 @@ pipe <name>
 endpipe
 ```
 
-`multiplicity n` declares that the pipe stands for n identical parallel paths (for example
+`multiplicity n` (n a positive integer; anything else is an input error) declares that the pipe stands for n identical parallel paths (for example
 the tubes of a steam generator as one pipe): geometry and area are those of one path, and
 solvers multiply the end fluxes of the pipe by n where it meets a node (`stdg::jct`,
 [jct.md](jct.md)). `net::Pipe::multiplicity` carries it.
@@ -72,15 +72,22 @@ belong to the node.
 
 | statement | connections | node attributes |
 |---|---|---|
-| `junction <name> [V=<m3>] c1 c2 ...` | >= 2 | `V` (fluid volume of the junction; optional in the format, required by solvers that model the junction as a volume node, e.g. `stdg::jct`) |
+| `junction <name> [V=<m3>] [z=<m>] c1 c2 ...` | >= 2 | `V` (fluid volume of the junction, e.g. a tee's A D, taken from the adjoining pipes), `z` (as for volumes). `stdg::jct` models a junction as a volume node and rejects one without `V` |
 | `volume <name> V=<m3> [z=<m>] c1 ...` | >= 1 | `V` (required), `z` (elevation of the centre; default mean of the pipe-end elevations) |
 | `reservoir <name> p=<s> T=<s> c1` | 1 | prescribed total pressure and temperature |
 | `massflow <name> mdot=<s> T=<s> c1` | 1 | mass flow into the pipe (positive: from the boundary into the pipe) and temperature |
 | `wall <name> c1` | 1 | none (closed end) |
-| `outflow <name> p=<s> [T=<s>] c1` | 1 | back pressure, backflow temperature |
-| `pump <name> [V=<m3>] c_suction c_discharge dp=<s>` | 2 | pressure rise (placeholder until L7); `V` (water volume of the pump; optional in the format, required by `stdg::jct`) |
+| `outflow <name> p=<s> T=<s> c1` | 1 | back pressure, backflow temperature (required) |
+| `pump <name> [V=<m3>] [z=<m>] c_suction c_discharge dp=<s>` | 2 | pressure rise (placeholder until L7); `V` (water volume of the pump), `z` (as for volumes). `stdg::jct` models a pump as a volume node and rejects one without `V` |
 
-Junction pipe ends should coincide; a gap is reported in `Network::warnings`, not rejected.
+Junction pipe ends should coincide; a gap is reported in `Network::warnings`, not rejected. A
+junction with `V` is a volume node and, like volumes and pumps, may sit at an offset (no warning).
+
+**Network degree as a run input.** `build_network(spec, BuildOptions{.degree = N})` (and
+`load_network_file(path, opts)`) meshes every pipe at degree N and ignores the `degree` keys;
+`Network::degree` is N and `Network::notes` lists each pipe whose key was ignored. A solver
+that needs one degree per network (`stdg::jct`) rejects pipes that disagree when no network
+degree is given, naming the two pipes.
 Volumes and pumps may sit at an offset. No solver tolerances appear in the format (PLAN.md D16);
 `fit_tol` is a geometry-fit input, and an unmet fit tolerance is also only a warning.
 
