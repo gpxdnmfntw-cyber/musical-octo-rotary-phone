@@ -184,7 +184,40 @@ No test sets or asserts a solver tolerance. Bounds are round-off bounds derived 
 
 ## 9. Follow-ups
 
-- **WP-JCT integration.** WP-JCT had not been pushed when this was written. A network `SteadySystem` (junction and volume nodes as `NetworkMatrix` nodes with attachments) is the next step. The driver needs no change for it, because it fills only the globals.
+- **WP-JCT integration.** Done in WP-NSS (section 10).
 - **Simultaneous calibration variant** (T8 Rem. 8.8), as an option.
 - **Null transient: retry of a failed slab.** The null transient does not yet retry a failed slab with the PTC fallback of `march()` (D24). From a certified state no slab iterates (Prop. 5.3).
 - **Rank check at plant size.** It is dense. For the plant (WP-S2) an iterative σ_min estimate on the `NetworkSolver` factors is the candidate.
+
+## 10. Network steady residual (`network_steady.hpp`, WP-NSS, issue #168)
+
+`steady::NetworkSteady<Net>` is the `SteadySystem` of a `jct::EulerNetwork` (P3 of ADR 0068 §5). It is offline (ADR 0053) and generic over the network type, so the law-generic network of P1 plugs in.
+
+**Residual.** It is built as in `SlabSteady` (T8 Prop. 2.1(a)): at the constant predictor e₀ ⊗ w, with slab start w and dt = 2, the T₀ rows of `Net::residual` are G(w). For a pipe, w is the slab trace [e][c][a]. For a volume or pump node, w is (ρ_J, E_J) and the row is −(1/V) times the net inflow. An open end has no unknowns. There is no second physics path.
+- The slab start is written exactly by `Net::accept(e₀ ⊗ w)`. That call also advances the network clock, so boundary data that depend on time are rejected. An accessor that writes the slab start without the clock is requested from #150.
+- Direct junctions and critical-flow junctions are rejected.
+
+**Jacobian.** The exact network Jacobian at e₀ ⊗ w, restricted to the T₀ rows and columns, with −l⁻₀ on the diagonal of the pipe and node unknowns. It is recomputed on every call, so every certificate solve uses a fresh linearization (D24, D45).
+
+**Parameters.** A setter is paired with one column per parameter (`NetworkParameterColumn`, the derivative of the slab residual); the T₀ rows are taken. `network_loss_column` gives the column of a D33 loss coefficient. The pipe-law parameters of P1 enter the same way.
+
+**Stagnant branches (ADR 0070).** A declared branch has pipes, dead-end volume nodes and a declared temperature T_d (class I), and the caller supplies T(ρ, ρe) with its two derivatives.
+- In a pipe element, the N+1 energy rows become the Chebyshev coefficients of the interpolant at the CGL nodes of T(q) − T_d. Coefficient a takes the row of energy coefficient a. Collocation rows (row j = node j) make the diagonal of the block indefinite, and Algorithm 4.8 then stalls (measured).
+- At a dead-end node, the energy row becomes T(ρ_J, E_J) − T_d.
+- `certify()` evaluates the D24 certificate on the unmodified residual (§4), then the D26 §5 rank check of the solved system, which must be regular (§5), then the stagnation check (§6). The state is certified only if all three pass.
+- The stagnation bound is the first-order distance of the certified state from the exact root, √(N+1) √n γ_n max(1, s)/σ_min in units of the momentum magnitude (`StagnationReport`).
+- An inadmissible state has no certificate: `not_certified`, with `max_scaled_residual` written as `null` (D48).
+
+**Measured regularity** (`test_network_steady`, N = 2, ideal gas, gravity). The network is a ring with a pump (Δp = 500 Pa), port losses, a feed and a bleed, a vertical dead-end stub UHP–UH and a surge line to a reservoir. The table gives σ_min/σ_max of the D17-scaled steady Jacobian at the certified state (γ_n = 1.6e-14):
+
+| System | σ_min/σ_max | |
+|---|---|---|
+| as drawn (no replacement) | 5.4e-21 | deficient; v_min on the UHP density coefficients (T8 Prop. 3.4: at fixed pressure, density ⇔ temperature) |
+| only UHP/UH replaced | 6.5e-16 | deficient |
+| only SURGE replaced | 1.1e-20 | deficient |
+| both replaced (ADR 0070 §3) | 1.3e-4 | regular |
+
+The state is certified on the unmodified residual (scaled residual 0.018), and the stagnant branches carry |u| ≤ 7e-12 m/s, at most 7e-6 of the bound. The null transient (10 slabs) returns at the initial guess in every slab.
+- Cost (N = 2, 6 pipes, 168 unknowns): about 0.3 ms per residual and 3 ms per Jacobian, dominated by the full slab Jacobian of the network that is restricted.
+
+**Test shape: not M1 as such.** Without the heat terms of P1, a closed ring with a stagnant surge line has an undetermined temperature of its own. The temperature is not fixed by an energy border either, because for these gases ρe depends on p only. In the test the throughflow of the feed and bleed sets the temperature, and the reservoir pressure is p_J of the network without the surge line. M1 itself, with the surge line as the only pressure boundary, is measured again when P1 lands.
