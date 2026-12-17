@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md §3b
+
 ## Context
 
 The theory manual in `docs/theory/` is the mathematical reference that the code is reviewed against. It is written ahead of, or alongside, the layer that implements each result (PLAN.md §3b).

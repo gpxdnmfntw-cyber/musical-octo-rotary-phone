@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D2
+
 ## Context
 
 The solver must handle both fast and slow transients (PLAN.md D2). Space-time DG is used as the discretisation (ADR 0003).
