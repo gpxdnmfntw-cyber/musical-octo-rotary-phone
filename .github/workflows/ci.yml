@@ -1,56 +1,79 @@
-# NOTE: GitHub Actions is not used for this repository (the user will not pay for it); every
-# run fails with a billing annotation and should be ignored. This file is kept as the job
-# definition. tools/ci/local_ci.sh reproduces every job below locally and is the CI of
-# record: it must pass on the exact merge result of a PR and its summary must be posted on
-# the PR before merging (CONTRIBUTING.md, "Local CI (CI of record)"). Keep the two in sync.
+# CI of record (PLAN.md D42, ADR 0042; user decision). GitHub Actions is free for this public
+# repository. Every job calls tools/ci/local_ci.sh, the single definition of the legs: change a
+# leg there, not here. One leg per runner, all in parallel.
+#
+# A run on a pull request verifies the merge of its head with the integration tip at the time
+# of the run. Green checks on the current head are the merge evidence. The run on a push to the
+# integration branch shows that the branch itself is green after each merge.
+# The job "CI ok" succeeds only if every other job succeeded; it is the one status to look at.
 
 name: CI
 
 on:
-  push:
-    branches: ["claude/**"]
   pull_request:
+  push:
+    branches: ["claude/serene-cray-nyaihk"]
+  workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A new push to a pull request cancels the run of the previous push. Runs on the
+  # integration branch are never cancelled.
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
-  chebyshev-only:
-    name: Chebyshev-only conformance
+  checks:
+    name: checks
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Check representation rule (PLAN.md D15)
-        run: python3 tools/ci/check_chebyshev_only.py
-  readme-sync:
-    name: README sync
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - name: Check README mentions every module, document and option
-        run: python3 tools/ci/check_readme_sync.py .
+      - name: Source checks (D15, README sync, decision records)
+        run: tools/ci/local_ci.sh --tier checks
+
   build-test:
-    name: ${{ matrix.compiler }}
+    name: ${{ matrix.leg }}${{ matrix.slow == 'only' && ' (slow tests)' || '' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: ${{ matrix.slow == 'only' && 90 || 45 }}
     strategy:
       fail-fast: false
       matrix:
-        compiler: [g++-13, clang++-18]
+        include:
+          - { leg: gcc, slow: skip }
+          - { leg: clang, slow: skip }
+          - { leg: san, slow: skip }
+          - { leg: gcc, slow: only }
+          - { leg: clang, slow: only }
     steps:
       - uses: actions/checkout@v4
       - name: Install tools
-        run: sudo apt-get update && sudo apt-get install -y ninja-build
-      - name: Cache third-party builds
+        run: sudo apt-get update && sudo apt-get install -y ninja-build ccache
+      - name: Cache (Python venv, SUNDIALS source, ccache)
         uses: actions/cache@v4
         with:
-          path: build/_deps
-          key: deps-${{ matrix.compiler }}-${{ hashFiles('cmake/**') }}
-      - name: Python tools for the symbolic MMS check (WP L1-V)
-        run: python3 -m venv .venv && .venv/bin/pip install -r tools/verification/requirements.txt
-      - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSTDG_WERROR=ON -DPython3_EXECUTABLE=${{ github.workspace }}/.venv/bin/python
-      - name: Build
-        run: cmake --build build --parallel
-      - name: Test
-        run: ctest --test-dir build --output-on-failure --timeout 600
+          path: ~/.cache/stdg-local-ci
+          key: stdg-ci-${{ matrix.leg }}-${{ github.sha }}
+          restore-keys: stdg-ci-${{ matrix.leg }}-
+      - name: Leg ${{ matrix.leg }}, slow tests ${{ matrix.slow }}
+        run: STDG_CI_JOBS=$(nproc) tools/ci/local_ci.sh --tier full --legs ${{ matrix.leg }} --slow ${{ matrix.slow }}
+      - name: Logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-${{ matrix.leg }}-${{ matrix.slow }}
+          path: /tmp/stdg-local-ci-*/logs
+
+  ci-ok:
+    name: CI ok
+    if: always()
+    needs: [checks, build-test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every job succeeded
+        run: |
+          test "${{ needs.checks.result }}" = success
+          test "${{ needs.build-test.result }}" = success

@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D29, PR #67
+
 ## Context
 
 PR #67 (L1-B, the space-time DG slab for systems) reports under "Deviations":
