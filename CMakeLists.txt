@@ -47,15 +47,20 @@ add_subdirectory(${PROJECT_SOURCE_DIR}/benchmarks/eos)
 if(STDG_BUILD_TESTS)
   enable_testing()
   # stdg_add_test(<name> SOURCES <files...> [LIBS <targets...>] [LABELS <labels...>])
+  # Every test carries the name of its tests/<dir> as a label (ctest -L <dir>), plus LABELS.
+  # The label `slow` marks a test that takes more than 60 s with either compiler: the fast
+  # tier of tools/ci/local_ci.sh leaves it out and the merge tier runs it when its inputs
+  # changed (PLAN.md D42, ADR 0042 section 3).
   function(stdg_add_test name)
     cmake_parse_arguments(T "" "" "SOURCES;LIBS;LABELS" ${ARGN})
     add_executable(${name} ${T_SOURCES})
     target_link_libraries(${name} PRIVATE stdg ${T_LIBS})
     target_include_directories(${name} PRIVATE ${PROJECT_SOURCE_DIR}/tests)
     add_test(NAME ${name} COMMAND ${name})
-    if(T_LABELS)
-      set_tests_properties(${name} PROPERTIES LABELS "${T_LABELS}")
-    endif()
+    get_filename_component(_stdg_dir ${CMAKE_CURRENT_SOURCE_DIR} NAME)
+    list(APPEND T_LABELS ${_stdg_dir})
+    list(REMOVE_DUPLICATES T_LABELS)
+    set_tests_properties(${name} PROPERTIES LABELS "${T_LABELS}")
   endfunction()
 
   file(GLOB _stdg_test_dirs LIST_DIRECTORIES true ${PROJECT_SOURCE_DIR}/tests/*)

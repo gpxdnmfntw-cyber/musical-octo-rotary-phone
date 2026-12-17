@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D35, issue #63, PR #72
+
 Decision authority ruling under D20 on three items of issue #63 that the review of PR #72 (L2-A) raised.
 
 ## Context

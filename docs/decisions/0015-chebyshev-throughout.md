@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D15
+
 ## Context
 
 The basis decision (ADR 0003) fixes Chebyshev polynomials for the DG unknowns. The other polynomial data of the code (traces, geometry, EOS surrogates, conduction, kinetics) and the evaluation of nonlinear terms also need one representation, so that data can be exchanged between modules without conversions (PLAN.md D15).

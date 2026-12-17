@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D12
+
 ## Context
 
 The code is a numerical research code with one approved third-party numerical library (PLAN.md D12, CONTRIBUTING.md code rules).
