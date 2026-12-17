@@ -14,7 +14,9 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <type_traits>
@@ -64,6 +66,28 @@ struct RoughStiffened : ThermalStiffened {
 };
 static_assert(jct::ThermalEos<RoughStiffened>);
 using GenR = jct::GenericThermo<RoughStiffened>;
+
+/// The same EOS with a deterministic relative noise of 1e-15 in p (a function of (rho, e) only): an
+/// EOS whose evaluation is itself iterated to round-off. The residual of a local iteration on it
+/// rarely reaches exact zero, so a loop that runs on `best > 0` ends in a failed line search.
+struct NoisyStiffened : ThermalStiffened {
+  mutable long calls = 0;  ///< forward points evaluated (diagnostics only; no map reads it)
+  [[nodiscard]] euler::eos_point pressure(real rho, real e) const noexcept {
+    ++calls;
+    euler::eos_point P = g.pressure(rho, e);
+    std::uint64_t a, b;
+    std::memcpy(&a, &rho, sizeof a);
+    std::memcpy(&b, &e, sizeof b);
+    std::uint64_t h = a * 0x9E3779B97F4A7C15ull ^ (b + 0x7F4A7C15ull) * 0xC2B2AE3D27D4EB4Full;
+    h ^= h >> 29;
+    h *= 0xBF58476D1CE4E5B9ull;
+    h ^= h >> 32;
+    P.p *= 1 + 1e-15 * (static_cast<real>(h >> 11) / static_cast<real>(1ull << 52) - 1.0);
+    return P;
+  }
+};
+static_assert(jct::ThermalEos<NoisyStiffened>);
+using GenN = jct::GenericThermo<NoisyStiffened>;
 
 /// Density of the stiffened gas at (p, T) with T = (e - q - p_inf/rho)/cv.
 real rho_pT(const ThermalStiffened& w, real p, real T) {
@@ -528,6 +552,99 @@ STDG_TEST(set_slab_start_keeps_generic_thermo_statistics) {
   std::printf("  GenericThermo calls: %llu before and after set_slab_start, %llu after accept\n",
               static_cast<unsigned long long>(s1.calls), static_cast<unsigned long long>(s2.calls));
   STDG_CHECK(s2.calls > s0.calls);
+}
+
+// J1 (#186, ADR 0088 §2.1): every local iteration stops at the first iterate that passes its own
+// round-off test. With an EOS whose pressure carries noise of 1e-15 the residual of a loop never
+// settles at exact zero; the loops used to run on until a failed line search of up to 64 / 30
+// halvings. Counters: no port kernel evaluation after an accepted iterate (after_accept), and
+// evaluations = accepted steps + rejected trials + one start per solve; a map whose start is
+// accepted takes no step and one forward point.
+STDG_TEST(local_iterations_stop_at_first_accepted_iterate) {
+  constexpr std::size_t N = 2;
+  using Law = dg::EulerLaw<ThermalStiffened>;
+  using NetN = jct::EulerNetwork<ThermalStiffened, N, Law, GenN>;
+  const auto nw = build(pipe_net);
+  jct::NetworkOptions opt;
+  opt.density_from_temperature = rho_of_T;
+  NoisyStiffened eos;
+  eos.g = water.g;
+  NetN nn(nw, water, GenN(eos, 745.0, 15.55e6), {}, opt);
+  long newton = 0;
+  const auto U = march(nn, 4, 2e-3, newton);
+  STDG_CHECK(!U.empty());
+  if (U.empty()) return;
+  nn.reset_star_statistics();
+  nn.thermo().reset_stats();
+  std::vector<real> R(nn.size());
+  nn.residual(U, R);
+  const auto s = nn.star_statistics();
+  std::printf("  star solves %ld: %ld steps, %ld port evaluations, %ld rejected trials, %ld after an accepted iterate, "
+              "%ld at a limit\n",
+              s.solves, s.iterations, s.evaluations, s.rejected, s.after_accept, s.at_limit);
+  STDG_CHECK(s.solves > 0 && s.failed == 0 && s.at_limit == 0);
+  STDG_CHECK(s.after_accept == 0);
+  // One evaluation at the start of every solve, one for each accepted step, one for each rejected trial
+  // (a start that is not admissible would add a second start: none here).
+  STDG_CHECK(s.evaluations == s.solves + s.iterations + s.rejected);
+  STDG_CHECK(nn.thermo().stats().failures == 0);
+
+  // A map whose start is accepted: no step, one forward point (no failed line search behind it). The
+  // noise makes the residual at the start nonzero for most states: count those.
+  const GenN gn(eos, 745.0, 15.55e6);
+  int nonzero = 0, cases = 0;
+  bool one_point = true;
+  for (int k = 0; k < 40; ++k) {
+    const real rho = 700.0 + 1.37 * k, pk = 15.0e6 + 1.1e4 * k;
+    const long before = gn.eos().calls;
+    const auto S = gn.energy(rho, pk);
+    one_point = one_point && S.ok && gn.eos().calls - before == 1;
+    nonzero += S.ok && S.P.p != pk ? 1 : 0;
+    ++cases;
+  }
+  std::printf("  energy(rho, p) from an accurate start: %d of %d cases one forward point (%d with a nonzero residual), "
+              "%llu iterating calls\n",
+              one_point ? cases : -1, cases, nonzero, static_cast<unsigned long long>(gn.stats().calls));
+  STDG_CHECK(one_point && nonzero >= cases / 2 && gn.stats().calls == 0);
+}
+
+// J1 (#186, ADR 0053 §4.5, ADR 0063 §5): the residual is a function of its argument. Two evaluations
+// at the same state give the same bits whatever was evaluated before: no start or cache is carried
+// from one evaluation to the next (the thermodynamic maps start from the pipe trace and the node
+// density of their own argument). Bitwise, with the noisy EOS; the order A B A, B B A and a Jacobian
+// in between.
+STDG_TEST(residual_is_a_function_of_its_argument) {
+  constexpr std::size_t N = 2;
+  using Law = dg::EulerLaw<ThermalStiffened>;
+  using NetN = jct::EulerNetwork<ThermalStiffened, N, Law, GenN>;
+  const auto nw = build(pipe_net);
+  jct::NetworkOptions opt;
+  opt.density_from_temperature = rho_of_T;
+  NoisyStiffened eos;
+  eos.g = water.g;
+  NetN nn(nw, water, GenN(eos, 745.0, 15.55e6), {}, opt);
+  long newton = 0;
+  const auto Ua = march(nn, 3, 2e-3, newton);
+  STDG_CHECK(!Ua.empty());
+  if (Ua.empty()) return;
+  auto Ub = Ua;
+  for (std::size_t i = 0; i < Ub.size(); ++i) Ub[i] *= 1 + 1e-4 * std::sin(1.0 + static_cast<real>(i));
+  const std::size_t n = nn.size();
+  auto bits_equal = [](const std::vector<real>& x, const std::vector<real>& y) {
+    return x.size() == y.size() && std::memcmp(x.data(), y.data(), x.size() * sizeof(real)) == 0;
+  };
+  std::vector<real> A1(n), B1(n), A2(n), B2(n), A3(n);
+  nn.residual(Ua, A1);
+  nn.residual(Ub, B1);
+  nn.residual(Ub, B2);
+  nn.residual(Ua, A2);
+  precond::NetworkMatrix J(nn.structure());
+  nn.jacobian(Ub, J);  // a Jacobian (the other instantiation of the kernels) in between
+  nn.residual(Ua, A3);
+  std::printf("  residual at A, B: A twice %d, A after a Jacobian %d, B twice %d (bitwise)\n", bits_equal(A1, A2),
+              bits_equal(A1, A3), bits_equal(B1, B2));
+  STDG_CHECK(bits_equal(A1, A2) && bits_equal(A1, A3) && bits_equal(B1, B2));
+  STDG_CHECK(!bits_equal(A1, B1));
 }
 
 int main() { return stdg::test::run_all(); }

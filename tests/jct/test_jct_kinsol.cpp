@@ -258,7 +258,11 @@ STDG_TEST(choked_open_end_discharge) {
   }
   const auto x = nt.port_report(U, out, 0)[0];
   std::printf("  6 slabs of 2e-4 s: exit u* %.6f, p* %.6e (outflow 2e4), max ||u*| - c*| / c* %.2e\n", x.u, x.p, sonic);
-  STDG_CHECK(sonic <= solver::rounding_bound(static_cast<long>(Net::operation_count())));
+  // The star solve stops at the first iterate that passes its round-off test (ADR 0088 §2.1): row
+  // (M) is then at gamma_n times the sum of the magnitudes of its terms, here about eight rho c^2
+  // (p*, p, p_J at p/(rho c^2) = 1/gamma, rho c (|u*| + |u| + c), the loss head), not at the
+  // rounding of one term; |u*| - c* is that residual over rho c^2.
+  STDG_CHECK(sonic <= 8 * solver::rounding_bound(static_cast<long>(Net::operation_count())));
 }
 
 int main() { return stdg::test::run_all(); }

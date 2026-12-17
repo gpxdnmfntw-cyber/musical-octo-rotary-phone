@@ -892,10 +892,11 @@ private:
   /// The star state of one port at one tau-node (T6 (3.1)): (u*, p*) solving that port's
   /// rows (C) and (M) (open end: (B)) for the given node state and pipe trace, by Newton's
   /// method on the 2x2 system with step halving, started from the slab-start star state.
-  /// Iterates until a step no longer lowers |C| + |M|; succeeds if the rows are then at
-  /// their round-off level gamma_n * (sum of the magnitudes of their terms), plus, at the
+  /// Stops at the first iterate whose rows are at their round-off level gamma_n * (sum of the
+  /// magnitudes of their terms), plus, at the
   /// discharge port of a pump model, the rounding level of its pressure rise
-  /// (gamma of PumpWork::operation_count() times |rho_J g H|).
+  /// (gamma of PumpWork::operation_count() times |rho_J g H|) (ADR 0088 §2.1, J1); or, if no iterate
+  /// passes, when a step no longer lowers |C| + |M| or at the limit (the port is then inadmissible).
   struct StarSolve {
     real u = 0, p = 0;
     bool ok = false;
@@ -912,7 +913,7 @@ private:
     std::array<real, 4> jm{};
     real rise = dp;  // pressure rise of row (M) at the current iterate
     long evals = 0, rejected = 0, after = 0;
-    bool passed = false;  // an iterate has passed the round-off test (counter only)
+    bool passed = false;  // the current iterate passes the round-off test
     auto eval = [&](real us, real ps, std::array<real, 4>& jn, bool& ok) {
       ++evals;
       after += passed ? 1 : 0;
@@ -925,8 +926,16 @@ private:
     };
     // Trace state for the start fallback and the round-off level.
     const real A = pd.area, rho = q[0] / A, up = q[1] / q[0];
-    const real p = th_.pressure(rho, q[2] / A - 0.5 * rho * up * up);
-    const real c2 = th_.sound_speed2(rho, p);
+    const real rho_e = q[2] / A - 0.5 * rho * up * up;
+    real p = 0, c2 = 0;
+    if constexpr (StaticStateThermo<Th, real>) {
+      const auto tr = th_.trace(rho, rho_e);  // one EOS point for p and c^2
+      p = tr.p;
+      c2 = tr.c2;
+    } else {
+      p = th_.pressure(rho, rho_e);
+      c2 = th_.sound_speed2(rho, p);
+    }
     if (!(rho > 0) || !(c2 > 0) || !std::isfinite(p)) return {};
     const real c = std::sqrt(c2), u = -static_cast<real>(pd.outward_sign) * up;
     real us = start[0], ps = start[1];
@@ -952,7 +961,9 @@ private:
     real best_rise = rise;
     passed = accepted(us, ps, best, best_rise);
     int it = 0;
-    for (; it < opt_.star_max_iterations && best > 0; ++it) {
+    // Stop at the first iterate that passes the round-off test (ADR 0088 §2.1): no evaluation is made
+    // on an accepted iterate, so a solve does not end in a failed line search.
+    for (; it < opt_.star_max_iterations && !passed && best > 0; ++it) {
       const real det = jm[0] * jm[3] - jm[1] * jm[2];
       if (!(std::abs(det) > 0) || !std::isfinite(det)) break;
       const real du = (f[0] * jm[3] - f[1] * jm[1]) / det, dq = (jm[0] * f[1] - jm[2] * f[0]) / det;
@@ -987,7 +998,7 @@ private:
     StarSolve r;
     r.u = us;
     r.p = ps;
-    r.ok = accepted(us, ps, best, best_rise);
+    r.ok = passed;
     r.iterations = it;
     r.at_limit = !r.ok && it >= opt_.star_max_iterations;
     r.evaluations = evals;
@@ -1054,6 +1065,36 @@ private:
       // Pump model (discharge port, slot 1) and its prescribed speed at tau-node k.
       const PumpWork* const pw = nd.model == NodeModel::pump ? nd.work.get() : nullptr;
       const real omega = pw != nullptr ? pw->speed(times[k]) : 0.0;
+      // The node state seen by every port at this tau-node (real, and with its derivatives in
+      // (rho_J, E_J)): the same for all ports, so evaluated once.
+      NodeSide<real> Jnode{};
+      NodeSide<D7> Jnode_d{};
+      if (!(nd.model == NodeModel::open_end) && P > 0) {
+        const D7 rho_d = D7::variable(rho, 0), E_d = D7::variable(Eint, 1);
+        Jnode.rho = rho;
+        Jnode_d.rho = rho_d;
+        if constexpr (StaticStateThermo<Th, real> && StaticStateThermo<Th, D7>) {
+          // The energy of the node is known: p and h from one EOS point, no solve for e(rho, p).
+          const auto trn = th_.trace(rho, Eint);
+          const auto tr_d = th_.trace(rho_d, E_d);
+          Jnode.p = trn.p;
+          if (!th_.admissible(rho, Jnode.p))
+            throw dg::InadmissibleState("EulerNetwork: inadmissible node state at '" + nd.name + "'");
+          Jnode.h = th_.enthalpy(rho, trn);
+          Jnode_d.p = tr_d.p;
+          Jnode_d.h = th_.enthalpy(rho_d, tr_d);
+        } else {
+          Jnode.p = th_.pressure(rho, Eint);
+          if (!th_.admissible(rho, Jnode.p))
+            throw dg::InadmissibleState("EulerNetwork: inadmissible node state at '" + nd.name + "'");
+          Jnode.h = th_.enthalpy(rho, Jnode.p);
+          Jnode_d.p = th_.pressure(rho_d, E_d);
+          Jnode_d.h = th_.enthalpy(rho_d, Jnode_d.p);
+        }
+        // A failed map (NaN) is inadmissible even where no port reads h_J (D19; #178 B2).
+        if (!std::isfinite(Jnode.h))
+          throw dg::InadmissibleState("EulerNetwork: no node enthalpy at '" + nd.name + "'");
+      }
       for (std::size_t i = 0; i < P; ++i) {
         const Port& pt = nd.ports[i];
         std::array<real, 3> qk{};
@@ -1063,18 +1104,9 @@ private:
         const real dp = discharge && nd.dp ? nd.dp(times[k]) : 0.0;
         const PumpWork* const wk = discharge ? pw : nullptr;
         const bool open = nd.model == NodeModel::open_end;
-        // Node state seen by the port (real), for the local solve of the star state.
-        NodeSide<real> Jr{};
-        if (open) {
-          Jr = Rres;
-        } else {
-          Jr.rho = rho;
-          Jr.p = th_.pressure(rho, Eint);
-          if (!th_.admissible(rho, Jr.p)) throw dg::InadmissibleState("EulerNetwork: inadmissible node state at '" + nd.name + "'");
-          Jr.h = th_.enthalpy(rho, Jr.p);
-          // A failed map (NaN) is inadmissible even where no port reads h_J (D19; #178 B2).
-          if (!std::isfinite(Jr.h)) throw dg::InadmissibleState("EulerNetwork: no node enthalpy at '" + nd.name + "'");
-        }
+        // Node state seen by the port (real), for the local solve of the star state: computed once
+        // per tau-node, not per port (ADR 0088 §2.2).
+        const NodeSide<real>& Jr = open ? Rres : Jnode;
         const auto st = solve_star(pt.data, Jr, qk, dp, open, nd.star_prev[i], wk, omega);
         ++stats_.solves;
         stats_.iterations += st.iterations;
@@ -1089,15 +1121,7 @@ private:
         PortPoint<D7> r;
         D7 power(0.0);  // hydraulic power of a pump model into the node (discharge port)
         {
-          const D7 rho_d = D7::variable(rho, 0), E_d = D7::variable(Eint, 1);
-          NodeSide<D7> J{};
-          if (open) {
-            J = {D7(Rres.p), D7(Rres.h), D7(Rres.rho)};
-          } else {
-            J.rho = rho_d;
-            J.p = th_.pressure(rho_d, E_d);
-            J.h = th_.enthalpy(rho_d, J.p);
-          }
+          const NodeSide<D7> J = open ? NodeSide<D7>{D7(Rres.p), D7(Rres.h), D7(Rres.rho)} : Jnode_d;
           const std::array<D7, 3> qd{D7::variable(qk[0], 4), D7::variable(qk[1], 5), D7::variable(qk[2], 6)};
           r = port_point<D7>(th_, pt.data, J, D7::variable(st.u, 2), D7::variable(st.p, 3), qd, dp, open, wk, omega);
           if (wk != nullptr && r.valid) {
