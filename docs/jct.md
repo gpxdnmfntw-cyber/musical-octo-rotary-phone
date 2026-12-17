@@ -116,6 +116,21 @@ gamma_n. `NetworkStepper` computes `precond::SlabScaling` at every slab start an
 the L1-E preconditioner with (T, U). KINSOL runs with its defaults (D16); `converged()` is the
 D24 test.
 
+Linearization reuse (WP-PERF, #154, D52). `StepperOptions` selects how J is used; the
+defaults keep the D17 meaning of every quantity:
+
+| Option | Values | Effect |
+|---|---|---|
+| `jv` | `tangent` (default), `assembled` | J v: `tangent` linearizes the ports once per iterate (`EulerNetwork::linearize_ports`) and applies the pipe tangents and the port couplings matrix-free (`jacobian_times_vector`); `assembled` assembles J at the iterate and multiplies. Both are the exact J v. |
+| `scaling_source` | `recompute` (default), `held` | Source of T in D17: `recompute` assembles J at the slab predictor; `held` reuses the last assembled J (ruling pending on #91). |
+
+The scaling and the preconditioner set-up share one assembly when they are at the same iterate
+(`StepperStats::setup_shared`). With `KinsolOptions::reuse` (see `docs/solver.md`) the
+factorized L1-E preconditioner is held across Newton iterations and slabs; a change of dt
+invalidates it. `StepperStats` counts assemblies, shared uses and port linearizations.
+`tests/jct/test_jct_kinsol.cpp` checks the matrix-free J v against the assembled J on the loop
+network (bound gamma_n |J| |V|) and the counts of the four modes on the natural-circulation loop.
+
 D19: an inadmissible pipe, node, reservoir or star state, or a port without admissible star
 state, throws `dg::InadmissibleState`; the stepper returns `CallbackStatus::inadmissible` and
 KINSOL backtracks.
