@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D3
+
 ## Context
 
 The space-time DG discretisation (ADR 0002) needs a basis in space and time, a treatment of nonlinear terms, and a way to lift fluxes without a mass matrix.

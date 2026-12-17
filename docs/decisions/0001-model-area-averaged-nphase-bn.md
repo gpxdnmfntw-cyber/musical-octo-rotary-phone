@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D1
+
 ## Context
 
 The code must reproduce APR1400 DCD analyses (ADR 0010). PLAN.md §2 gives the reference governing equations for $k=1..n$ phases with flow area $A(s)$ along arc length $s$ and $\sum_k\alpha_k=1$.

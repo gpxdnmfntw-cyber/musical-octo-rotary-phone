@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D33, PR #119
+
 Decision authority ruling under D20 on the five "Decisions requested" of PR #119 (WP-FRIC, issue #85).
 
 ## Context

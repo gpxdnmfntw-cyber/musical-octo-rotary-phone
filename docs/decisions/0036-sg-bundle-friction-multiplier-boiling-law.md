@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D36, PR #120
+
 Decision authority ruling under D20 on the open item of T9 (PR #120, issue #90). The decisions T9-D1 to T9-D9 are recorded in the chapter and are not re-decided here.
 
 ## Context

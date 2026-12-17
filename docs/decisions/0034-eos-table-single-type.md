@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D34, PR #72
+
 Decision authority ruling under D20 on the shared view type raised in the review of PR #72 (L2-A, issue #56).
 
 ## Context

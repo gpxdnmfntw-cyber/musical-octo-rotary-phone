@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D26, PR #123
+
 ## Context
 
 Theory chapter T8 (PR #123, `docs/theory/T8-steady-state.md`, issue #86) answers the three tasks that ADR 0024 gave it and asks for six decisions (chapter §10):
