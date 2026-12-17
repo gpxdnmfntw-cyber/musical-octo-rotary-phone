@@ -1,4 +1,4 @@
-// WP-L3 (issue #91): the status channel of the SystemLaw concept (D27 ruling 8) and the
+// WP-L3 (issue #91): the status channel of the SystemLaw concept (ADR 0027 §7, ADR 0062) and the
 // subcell finite-volume rows of SystemSlab for the n-phase Baer-Nunziato law (L1-D for
 // systems): exact tangent and blocks for every flag pattern, mixed faces and FV end
 // elements, and the conservation identity of L1-D Prop. 5.3 for systems.
@@ -12,8 +12,10 @@
 
 #include <array>
 #include <cmath>
+#include <limits>
 #include <cstdio>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "l3_util.hpp"
@@ -223,7 +225,7 @@ void conservation_case(const std::vector<char>& flags) {
 }  // namespace
 
 STDG_TEST(status_channel_reports_and_rejects) {
-  // The shared status type is the SystemLaw member (D27 ruling 8). An invalid state makes the
+  // The shared status type is the SystemLaw member (ADR 0027 §7, ADR 0062). An invalid state makes the
   // residual throw InadmissibleState (CallbackStatus::inadmissible in SlabSystem); the
   // status report counts it, for DG nodes and for FV subcell values.
   setup<law3, 2> st(relaxing_law<law3>(false), 5, true);
@@ -269,6 +271,61 @@ STDG_TEST(conservation_identity_for_every_flag_pattern) {
   conservation_case<law2, 2>({1, 0, 1, 1, 0});
   conservation_case<law3, 2>({0, 1, 0, 1, 1});
   conservation_case<law3, 3>({1, 1, 1, 1, 1});
+}
+
+STDG_TEST(status_is_invalid_exactly_under_the_hard_conditions) {
+  // ADR 0062 decision 5: one state per hard condition of ADR 0019 §1, and `admissible` is
+  // status != invalid. For a stiffened gas c^2 <= 0, T <= 0 and the EOS condition
+  // p + p_inf > 0 coincide (c^2 = gamma (p + p_inf) / rho, p + p_inf = (gamma - 1) rho c_v T),
+  // so one state covers the three.
+  const law3 L = make_law3();
+  primitive_data<3> w{};
+  w.alpha = {0.5, 0.3, 0.2};
+  w.rho = {800.0, 30.0, 60.0};
+  w.u = {1.0, 2.0, 3.0};
+  w.p = {7e6, 7e6, 7e6};
+  const law3::aux a{1.0, 0.0};
+  const law3::vec q = to_conservative(L.eos, w, a[0]);
+  STDG_CHECK(L.status(q, a) == eos_status::in_table && L.admissible(q, a));
+  auto changed = [&](std::size_t i, real v) {
+    law3::vec r = q;
+    r[i] = v;
+    return r;
+  };
+  const real m0 = q[index_u(3, 0, 0)];
+  struct hard_case {
+    const char* what;
+    law3::vec q;
+    law3::aux a;
+  };
+  const std::array<hard_case, 8> cases{{
+      {"A = 0", q, {0.0, 0.0}},
+      {"A < 0", q, {-1.0, 0.0}},
+      {"alpha_0 <= 0", changed(index_alpha(1), 0.8), a},
+      {"alpha_1 <= 0", changed(index_alpha(1), 0.0), a},
+      {"partial mass of phase 2 <= 0", changed(index_u(3, 2, 0), 0.0), a},
+      {"q not finite", changed(index_u(3, 1, 1), std::numeric_limits<real>::quiet_NaN()), a},
+      {"A not finite", q, {std::numeric_limits<real>::infinity(), 0.0}},
+      {"EOS invalid (p + p_inf <= 0, so c^2 <= 0 and T <= 0)",
+       changed(index_u(3, 0, 2), m0 * water.q), a},  // e = q_water: p = -gamma p_inf
+  }};
+  for (const auto& c : cases) {
+    const eos_status st = L.status(c.q, c.a);
+    std::printf("  %-55s status invalid: %d, admissible: %d\n", c.what, st == eos_status::invalid ? 1 : 0,
+                L.admissible(c.q, c.a) ? 1 : 0);
+    STDG_CHECK(st == eos_status::invalid && !L.admissible(c.q, c.a));
+  }
+  // EulerLaw: A > 0, finite q, A rho > 0 and the EOS condition.
+  const dg::EulerLaw<euler::ideal_gas> E{};
+  const dg::svec<3> qe{1.2, 0.5, 2.5e5};
+  const dg::svec<2> ae{1.0, 0.0};
+  STDG_CHECK(E.status(qe, ae) != eos_status::invalid && E.admissible(qe, ae));
+  const std::array<std::pair<dg::svec<3>, dg::svec<2>>, 5> ec{{{qe, {0.0, 0.0}},
+                                                               {{0.0, 0.5, 2.5e5}, ae},
+                                                               {{1.2, std::numeric_limits<real>::quiet_NaN(), 2.5e5}, ae},
+                                                               {{1.2, 0.5, 0.0}, ae},
+                                                               {{-1.2, 0.5, 2.5e5}, ae}}};
+  for (const auto& [qq, aa] : ec) STDG_CHECK(E.status(qq, aa) == eos_status::invalid && !E.admissible(qq, aa));
 }
 
 int main() { return stdg::test::run_all(); }

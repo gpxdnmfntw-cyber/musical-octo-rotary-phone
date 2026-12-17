@@ -31,7 +31,7 @@
 // through stdg::net::NodeCondition and the L1-E network solver (follow-up, see
 // docs/dg-systems.md); they are not part of this class.
 //
-// Status (issue #40; PLAN.md D19, D27 ruling 8): a state outside the law's domain
+// Status (issue #40; PLAN.md D19, ADR 0027 §7, ADR 0062): a state outside the law's domain
 // (law.status(q, a) == eos_status::invalid at a volume node or a subcell value, or an
 // invalid fluctuation) throws InadmissibleState from the residual, the Jacobians and J v;
 // SlabSystem::problem() returns CallbackStatus::inadmissible for it. `extended` is

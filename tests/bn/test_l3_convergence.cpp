@@ -13,7 +13,9 @@
 // the default solve level (one KINSOL solve under default settings) and at the roundoff
 // level (D29: the solve repeated from its iterate to KIN_INITIAL_GUESS_OK), under the PAD
 // loop of system_subcell.hpp. The default-level verdict is reported (n = 2); the roundoff
-// level is the design-order evidence and is asserted (n = 2 and 3).
+// level is the design-order evidence and is asserted (n = 2 and 3), with the validity counts
+// of ADR 0061 decision 4 (zero slabs not converged at the level, zero undecided
+// certificates, zero FV element-slabs, zero failed solves), which are asserted at both levels.
 
 #include <array>
 #include <cmath>
@@ -74,7 +76,7 @@ struct level_result {
   real err = 0;  ///< L2 error of alpha_1 (component 0)
   real err_m = 0;  ///< L2 error of the liquid mass (component index_u(n, 0, 0))
   index_t slabs = 0;
-  long newton = 0, fv = 0, repeats = 0, unreached = 0, bound = 0;
+  long newton = 0, fv = 0, repeats = 0, unreached = 0, bound = 0, failed = 0;
   index_t undecided = 0, dmp = 0;
   real ratio = 0;
   bool ok = true;
@@ -105,6 +107,7 @@ level_result run(index_t K, bool roundoff) {
   r.slabs = st.slabs;
   r.newton = st.newton;
   r.fv = st.troubled_element_slabs;
+  r.failed = st.failed_solves;
   r.repeats = st.roundoff_repeats;
   r.unreached = st.roundoff_unreached;
   r.bound = st.roundoff_bound_max;
@@ -122,19 +125,20 @@ void order_case(bool roundoff) {
   const std::array<index_t, 3> Ks{8, 16, 32};
   std::vector<real> h, ea, em;
   bool ok = true;
-  long fv = 0, unreached = 0;
+  long fv = 0, unreached = 0, failed = 0;
   index_t undecided = 0;
   for (const index_t K : Ks) {
     const auto r = run<Law, N>(K, roundoff);
-    std::printf("      K = %2td: %td slabs, %.2f Newton/slab, %ld FV element-slabs, %td undecided certificates, "
+    std::printf("      K = %2td: %td slabs, %.2f Newton/slab, %ld failed solves, %ld FV element-slabs, %td undecided certificates, "
                 "%td DMP element-slabs (reported); %ld roundoff repeats, T8 Prop. 5.2 bound <= %ld calls/slab, %ld "
                 "unreached (max |F|/(gamma_n T) %.3g); L2 alpha_1 %.3e, L2 liquid mass %.3e kg/m\n",
                 static_cast<std::ptrdiff_t>(K), static_cast<std::ptrdiff_t>(r.slabs),
-                r.slabs > 0 ? static_cast<real>(r.newton) / static_cast<real>(r.slabs) : 0.0, r.fv,
+                r.slabs > 0 ? static_cast<real>(r.newton) / static_cast<real>(r.slabs) : 0.0, r.failed, r.fv,
                 static_cast<std::ptrdiff_t>(r.undecided), static_cast<std::ptrdiff_t>(r.dmp), r.repeats, r.bound,
                 r.unreached, r.ratio, r.err, r.err_m);
     ok = ok && r.ok;
     fv += r.fv;
+    failed += r.failed;
     unreached += r.unreached;
     undecided += r.undecided;
     h.push_back(1.0 / static_cast<real>(K));
@@ -148,10 +152,12 @@ void order_case(bool roundoff) {
               Law::n, N, roundoff ? "roundoff" : "default", va.p_prev, va.p_last, va.p_limit, va.uncertainty,
               va.pass ? "pass" : "FAIL", vm.p_prev, vm.p_last, vm.p_limit, vm.uncertainty, vm.pass ? "pass" : "FAIL", p);
   STDG_CHECK(ok);
-  // D25 section 3: order evidence only with zero undecided certificates and DG elements only;
-  // D29: every slab converged at the roundoff level
+  // Validity of order evidence (ADR 0061 decision 4, D25 section 3): zero undecided
+  // certificates, zero FV element-slabs, zero failed solves in every run; at the roundoff
+  // level zero slabs not converged at the level. Exact counts, asserted next to the verdict.
   STDG_CHECK(undecided == 0);
   STDG_CHECK(fv == 0);
+  STDG_CHECK(failed == 0);
   if (roundoff) {
     STDG_CHECK(unreached == 0);
     STDG_CHECK(va.pass);

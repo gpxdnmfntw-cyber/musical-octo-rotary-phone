@@ -48,8 +48,8 @@ Long natural-circulation transients should monitor it.
 - `SystemLaw` concept (`include/stdg/dg/system_law.hpp`): compile-time `m`, `n_aux`, `ncp_uses_dq` and
   `has_source`, plus pointwise `flux`, `nonconservative(q, dq, a, da)`, `fluctuations(qL, qR, aL, aR)`,
   optional `source`, `max_speed`, their exact Jacobians, and:
-  - `status(q, a) -> stdg::eos_status` (the shared D19 type of `core.hpp`, D27 ruling 8; WP-L3
-    replaced `admissible(q, a)`) and a `valid` flag on `FluctuationPair` / `FluctuationJacobian`: the
+  - `status(q, a) -> stdg::eos_status` (the shared D19 type of `core.hpp`, ADR 0027 §7, ADR 0062; WP-L3
+    replaced `admissible(q, a)`, which a law may keep only as `status != invalid`) and a `valid` flag on `FluctuationPair` / `FluctuationJacobian`: the
     **status channel**. An `invalid` volume node, subcell value or face state makes the residual, the
     Jacobians and $Jv$ throw `InadmissibleState` (`slab_system.hpp`). `SlabSystem::problem()` returns
     `CallbackStatus::inadmissible` for it, so KINSOL backtracks (#40). A state is never mapped to
@@ -193,7 +193,12 @@ for laws with linear positive functionals (`n_positive`, `positive_functional(i)
 by `RangeCertifier`, `invalid` status at grid nodes and subcell values, sticky flags with release,
 the D24 retry (all-FV solve after a Newton failure, PTC retry, opt-in subdivision) and the D29
 `roundoff` solve level (at most the T8 Prop. 5.2 number of KINSOL calls; a slab that misses it is
-not converged at the level), and reports the DMP of ADR 0025 (count, undecided, excess).
+not converged at the level, ADR 0061), and reports the DMP of ADR 0025 per field of the law (BN:
+each $\alpha_k$ and each $\rho_k$; count, undecided, excess relative to the data range; an indicator,
+ADR 0057). The option `all_fv` keeps every element on the subcell rows (verification). The subcell
+rows are first order, conservative and admissible by check; they are not positivity preserving and
+have no Newton-path extension (ADR 0060). A boundary condition sees an FV row's point through `side`
+and `t` only; `node` is an ordinal (ADR 0058).
 Measurements and open points: `docs/gates/L3.md`.
 
 ## 4. Limitations and open points

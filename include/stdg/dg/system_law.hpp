@@ -20,12 +20,12 @@
 //   source(q, a)                       S (only if has_source)
 //   max_speed(q, a)                    spectral-radius bound (diagnostics, CFL)
 //   status(q, a)                       the status of q, the shared type stdg::eos_status of
-//                                      PLAN.md D19 (ADR 0019 §2; D27 ruling 8): in_table,
+//                                      PLAN.md D19 (ADR 0019 §2; ADR 0027 §7, ADR 0062): in_table,
 //                                      extended (admissible, counted and reported) or invalid
 //                                      (outside the domain of the law: the slab turns it into a
 //                                      recoverable residual failure, CallbackStatus::inadmissible).
 //                                      Faces keep the `valid` flag of FluctuationPair /
-//                                      FluctuationJacobian (D27 ruling 8)
+//                                      FluctuationJacobian (ADR 0027 §7, ADR 0062)
 //   magnitude(q, a)                    magnitude U of each unknown at q (PLAN.md D17: the
 //                                      solver's u_scale = 1/U; Euler: A rho (1, c, c^2))
 //   L::pointwise_operation_count       optional static: declared operation count of the
@@ -113,8 +113,11 @@ concept SystemLaw = SystemLawBase<L> && (!L::has_source || SystemLawSource<L>);
 /// through stdg::net::NodeCondition and the L1-E network solver (follow-up issue).
 struct BoundaryPoint {
   int side = -1;          ///< -1: pipe start (xi = -1 of element 0); +1: pipe end
-  std::size_t node = 0;   ///< tau-node index on the padded CGL grid of the face (0..Mt)
-  real tau = 0;           ///< tau of that node
+  /// Ordinal of the caller: the tau-node on the padded CGL grid of the face (0..Mt) for DG
+  /// rows, the time subcell b for subcell rows. Not a coordinate: a boundary condition must
+  /// not index data with it and depends on the point through `side` and `t` only (ADR 0058).
+  std::size_t node = 0;
+  real tau = 0;           ///< tau of the point (subcell rows: upper edge of time subcell b)
   real t = 0;             ///< physical time t^n + (dt/2)(1 + tau)
 };
 

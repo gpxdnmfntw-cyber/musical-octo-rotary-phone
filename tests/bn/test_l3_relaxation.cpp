@@ -12,7 +12,9 @@
 //   * conservation identity: Delta totals = residual totals for water + steam mass, N2 mass,
 //     total momentum and total energy, to the rounding bound of the sums (Higham);
 //   * entropy: the total entropy of the slab-start data does not decrease, to the rounding
-//     bound of its evaluation.
+//     bound of its evaluation. Criterion 2 of issue #91, for these slabs without transport
+//     only (ADR 0057 decision 1): a measured property of the time-DG, not a theorem; the
+//     theory track is asked to prove or refute it (#141). If refuted it becomes a report.
 // Reported: approach to equilibrium (pressure, velocity, temperature, affinity), kappa and
 // kappa* (D27), FV element-slabs, and for phase appearance the change of the figures of merit
 // per unit ln alpha_min between alpha_min = u^(1/3) and u^(1/4) (ADR 0019 §4).
@@ -166,7 +168,7 @@ void print_history(const Run& r, std::size_t every) {
 template <class Run>
 void print_run(const char* name, const Run& r) {
   std::printf("  %s: %s, %ld slabs, %ld solves, %.1f Newton/slab, %ld FV element-slabs, %ld undecided certificates; conservation identity %.2e of the "
-              "rounding bound, drift %.1e; entropy gain %.4e J/K/m, min step %.3g of its rounding bound; kappa %.3g "
+              "rounding bound, drift %.1e; entropy gain %.4e J/K/m, min step %.3g of its rounding bound (asserted >= -1: measured, not a theorem); kappa %.3g "
               "(omega %.3g), kappa* %.3g; gas slip/c_g,min %.2e; smallest alpha %.3e, states below alpha_min %ld\n",
               name, r.ok ? "accepted" : ("FAILED: " + r.why).c_str(), r.slabs, r.solves,
               r.slabs > 0 ? static_cast<real>(r.newton) / static_cast<real>(r.slabs) : 0.0, r.fv, r.undecided, r.cons, r.drift,
@@ -177,6 +179,7 @@ template <class Run>
 void check_run(const Run& r) {
   STDG_CHECK(r.ok);
   STDG_CHECK(r.cons <= 1.0);
+  // measured, not proved (ADR 0057 decision 1); no transport in these slabs
   STDG_CHECK(r.dS_min >= -1.0);
 }
 

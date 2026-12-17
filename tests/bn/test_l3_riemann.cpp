@@ -12,8 +12,12 @@
 //    velocity, heat relaxation, Maxwell-Stefan drag, mass transfer, Dalton forces, lock):
 //    conservation identity per slab (asserted to its rounding bound), entropy, kappa,
 //    gas slip, tau_star omega_tl, alpha_min sensitivity (reported).
-// Asserted (D16, D19): every slab accepted under KINSOL defaults, every evaluated state
-// admissible, the conservation identity. Everything else is reported.
+// Each shock case also runs with every element on the subcell rows (ADR 0057 decision 5).
+// Every case reports the DMP per field (indicator of D25, ADR 0057 decision 3) and the
+// total entropy change per slab against its rounding bound (with the entropy flux through
+// open ends); no sign of the entropy is asserted for these slabs with transport (ADR 0057
+// decision 2). Asserted (D16, D19): every slab accepted under KINSOL defaults, every
+// evaluated state admissible, the conservation identity. Everything else is reported.
 
 #include <array>
 #include <cmath>
@@ -46,40 +50,107 @@ struct march_result {
   bool ok = true;
   std::string why;
   index_t slabs = 0;
-  long newton = 0, fv = 0, subdivisions = 0, ptc = 0, failed = 0;
+  long newton = 0, fv = 0, subdivisions = 0, ptc = 0, failed = 0, fv_all_failed = 0, fv_all_failed_inadmissible = 0;
   index_t refuted = 0, undecided = 0, node_invalid = 0, dmp = 0, dmp_undecided = 0;
   real dmp_excess = 0;
+  std::vector<std::string> dmp_field;
+  std::vector<index_t> dmp_field_violations, dmp_field_undecided;
+  std::vector<real> dmp_field_excess, dmp_field_range;
+  // entropy per slab (ADR 0057 decision 3): (S1 - S0 + outflow - inflow) / rounding bound
+  real dS_min = std::numeric_limits<real>::infinity(), dS_sum = 0, ends_flux_max = 0;
+  bool open_ends = false;
 };
 
-/// dt of slab k of the start-up ramp: dt / 8 doubling to dt (a path parameter, D24: the first
-/// slab of projected discontinuous data at CFL >= 1/8 needs a Newton failure and the all-FV
-/// retry or a subdivision; measured in docs/gates/L3.md).
+void add(march_result& r, const dg::SystemSubcellStats& st) {
+  r.ok = st.converged;
+  r.why = st.first_failure;
+  r.slabs += st.slabs;
+  r.newton += st.newton;
+  r.fv += st.troubled_element_slabs;
+  r.subdivisions += st.subdivisions;
+  r.ptc += st.ptc_retries;
+  r.failed += st.failed_solves;
+  r.fv_all_failed += st.fv_all_failed;
+  r.fv_all_failed_inadmissible += st.fv_all_failed_inadmissible;
+  r.refuted += st.refuted;
+  r.undecided += st.undecided;
+  r.node_invalid += st.node_invalid;
+  r.dmp += st.dmp_violations;
+  r.dmp_undecided += st.dmp_undecided;
+  r.dmp_excess = std::max(r.dmp_excess, st.dmp_max_excess);
+  if (r.dmp_field.empty() && !st.dmp_field.empty()) {
+    r.dmp_field = st.dmp_field;
+    r.dmp_field_violations.assign(st.dmp_field.size(), 0);
+    r.dmp_field_undecided.assign(st.dmp_field.size(), 0);
+    r.dmp_field_excess.assign(st.dmp_field.size(), 0.0);
+    r.dmp_field_range.assign(st.dmp_field.size(), 0.0);
+  }
+  for (std::size_t j = 0; j < st.dmp_field.size(); ++j) {
+    r.dmp_field_violations[j] += st.dmp_field_violations[j];
+    r.dmp_field_undecided[j] += st.dmp_field_undecided[j];
+    r.dmp_field_excess[j] = std::max(r.dmp_field_excess[j], st.dmp_field_excess[j]);
+    r.dmp_field_range[j] = std::max(r.dmp_field_range[j], st.dmp_field_range[j]);
+  }
+}
+
+/// Entropy balance of the accepted slabs: open at the slab start (on_slab, before accept),
+/// closed at the next slab start or after the march.
+template <class Slab>
+struct entropy_balance {
+  const Slab& s;
+  march_result& r;
+  bool pending = false;
+  real S0 = 0, out = 0;  ///< slab-start entropy; outflow - inflow through the ends
+  void open(std::span<const real> U) {
+    close();
+    S0 = l3::total_entropy(s);
+    out = 0;
+    if (!s.periodic()) {
+      const real fl = l3::end_entropy_flux(s, U, -1), fr = l3::end_entropy_flux(s, U, +1);
+      out = fr - fl;
+      r.ends_flux_max = std::max({r.ends_flux_max, std::abs(fl), std::abs(fr)});
+    }
+    pending = true;
+  }
+  void close() {
+    if (!pending) return;
+    pending = false;
+    const real S1 = l3::total_entropy(s);
+    using law_t = std::remove_cvref_t<decltype(s.law())>;
+    const auto nS = static_cast<std::size_t>(law_t::pointwise_operation_count) + 2 * 33;
+    const real q = (S1 - S0 + out) / verify::roundoff_bound(nS, std::abs(S0) + std::abs(S1) + std::abs(out));
+    r.dS_min = std::min(r.dS_min, q);
+    r.dS_sum += S1 - S0 + out;
+  }
+};
+
+/// Start-up time grid of a case (case data, ADR 0055 / ruling on #91 item 2c; not a path
+/// parameter and not a library default): dt / 8 doubling to dt. Declared by the cases of
+/// this file because, before the D54 fix of the D17 scale, the first slab of discontinuous
+/// data at CFL >= 1/8 needs a Newton failure and the all-FV retry or a subdivision
+/// (docs/gates/L3.md, measured before the D54 fix).
 inline real ramp_dt(index_t k, real dt) { return k >= 3 ? dt : dt / static_cast<real>(8 >> k); }
 
-/// March to t_end with the ramp and slabs of at most dt, one march_system_subcell call per slab.
+/// March to t_end with the case's start-up grid and slabs of at most dt, one
+/// march_system_subcell call per slab; `all_fv`: the all-FV companion run (ADR 0057 decision 5).
 template <class Slab>
-march_result march(Slab& s, real t_end, real dt, const std::function<void(std::span<const real>)>& cb = {}) {
+march_result march(Slab& s, real t_end, real dt, bool all_fv = false,
+                   const std::function<void(std::span<const real>)>& cb = {}) {
   solver::Context ctx;
   dg::SystemSubcellOptions mo;
+  mo.all_fv = all_fv;
   march_result r;
+  r.open_ends = !s.periodic();
+  entropy_balance<Slab> eb{s, r};
   real t = 0;
   for (index_t k = 0; t < t_end * (1 - 1e-12); ++k) {
     const real d = std::min(ramp_dt(k, dt), t_end - t);
-    const auto st = dg::march_system_subcell(ctx, s, 1, d, mo, cb);
-    r.ok = st.converged;
-    r.why = st.first_failure;
-    r.slabs += st.slabs;
-    r.newton += st.newton;
-    r.fv += st.troubled_element_slabs;
-    r.subdivisions += st.subdivisions;
-    r.ptc += st.ptc_retries;
-    r.failed += st.failed_solves;
-    r.refuted += st.refuted;
-    r.undecided += st.undecided;
-    r.node_invalid += st.node_invalid;
-    r.dmp += st.dmp_violations;
-    r.dmp_undecided += st.dmp_undecided;
-    r.dmp_excess = std::max(r.dmp_excess, st.dmp_max_excess);
+    const auto st = dg::march_system_subcell(ctx, s, 1, d, mo, [&](std::span<const real> U) {
+      eb.open(U);
+      if (cb) cb(U);
+    });
+    eb.close();
+    add(r, st);
     if (!r.ok) break;
     t += d;
   }
@@ -88,13 +159,23 @@ march_result march(Slab& s, real t_end, real dt, const std::function<void(std::s
 
 void print_march(const march_result& r) {
   std::printf("%s, %td slabs, %.2f Newton/slab, %ld FV element-slabs (flags: %td refuted, %td undecided, %td "
-              "invalid node), %ld failed solves, %ld PTC retries, %ld subdivisions; DMP (reported, D25): %td element-slabs, %td "
-              "undecided, largest excess %.3g of the data range",
+              "invalid node), %ld failed solves (all-FV: %ld, of which %ld on an inadmissible iterate), %ld PTC "
+              "retries, %ld subdivisions",
               r.ok ? "accepted" : ("FAILED: " + r.why).c_str(), static_cast<std::ptrdiff_t>(r.slabs),
               r.slabs > 0 ? static_cast<real>(r.newton) / static_cast<real>(r.slabs) : 0.0, r.fv,
               static_cast<std::ptrdiff_t>(r.refuted), static_cast<std::ptrdiff_t>(r.undecided),
-              static_cast<std::ptrdiff_t>(r.node_invalid), r.failed, r.ptc, r.subdivisions, static_cast<std::ptrdiff_t>(r.dmp),
-              static_cast<std::ptrdiff_t>(r.dmp_undecided), r.dmp_excess);
+              static_cast<std::ptrdiff_t>(r.node_invalid), r.failed, r.fv_all_failed, r.fv_all_failed_inadmissible, r.ptc,
+              r.subdivisions);
+  std::printf("\n    DMP (indicator, D25 / ADR 0057): %td element-slabs, %td undecided, largest excess %.3g of the data "
+              "range; per field (element-slabs / undecided / excess / data range):",
+              static_cast<std::ptrdiff_t>(r.dmp), static_cast<std::ptrdiff_t>(r.dmp_undecided), r.dmp_excess);
+  for (std::size_t j = 0; j < r.dmp_field.size(); ++j)
+    std::printf(" %s %td/%td/%.3g/%.3g", r.dmp_field[j].c_str(), static_cast<std::ptrdiff_t>(r.dmp_field_violations[j]),
+                static_cast<std::ptrdiff_t>(r.dmp_field_undecided[j]), r.dmp_field_excess[j], r.dmp_field_range[j]);
+  std::printf("\n    entropy per slab (reported, no sign asserted: ADR 0057): smallest change %.3g of its rounding "
+              "bound, sum %.4g J/K/m",
+              r.dS_min, r.dS_sum);
+  if (r.open_ends) std::printf(" (with the end fluxes; largest end flux per slab %.3g)", r.ends_flux_max);
 }
 
 // ------------------------------------------------------------------------------ RP1
@@ -139,7 +220,7 @@ struct rp1_run {
   l3::transmissive<law_t::m> bc;
   slab_t s;
   march_result r;
-  explicit rp1_run(std::size_t K, real theta = 0.3)
+  explicit rp1_run(std::size_t K, real theta = 0.3, bool all_fv = false)
       : s(rp1_law<n>(), l3::breaks(K, -0.5, 0.5),
           l3::fields<slab_t>(l3::breaks(K, -0.5, 0.5), [](std::size_t, real) { return std::array<real, 2>{1.0, 0.0}; }),
           dg::Ends::open) {
@@ -150,7 +231,7 @@ struct rp1_run {
     // CFL 1/2 on the largest sound speed of the data (gas, left: sqrt(1.4 / 0.5))
     const real smax = std::sqrt(1.4 / 0.5);
     const real h = 1.0 / static_cast<real>(K);
-    r = march(s, rp1_t, 0.5 * h / smax);
+    r = march(s, rp1_t, 0.5 * h / smax, all_fv);
   }
 };
 
@@ -218,6 +299,20 @@ STDG_TEST(rp1_two_phase_against_the_exact_solution) {
     for (std::size_t v = 0; v < 7; ++v) std::printf(" %.2f", std::log2(e[1][v] / e[2][v]));
     std::printf(" (first-order expectation at discontinuities: 1/2 at contacts, 1 at shocks)\n");
   }
+  // ADR 0057 decision 5: the same problem with every element on the subcell rows
+  for (std::size_t i = 0; i < 3; ++i) {
+    rp1_run<2> run(Ks[i], 0.3, true);
+    std::printf("  RP1, n = 2, all FV, K = %zu: ", Ks[i]);
+    print_march(run.r);
+    STDG_CHECK(run.r.ok);
+    if (!run.r.ok) {
+      std::printf("\n");
+      break;
+    }
+    const auto f = rp1_errors(run, ex);
+    std::printf("\n    L1 alpha_0 %.2e rho_0 %.2e u_0 %.2e p_0 %.2e rho_1 %.2e u_1 %.2e p_1 %.2e\n", f[0], f[1], f[2], f[3],
+                f[4], f[5], f[6]);
+  }
 }
 
 STDG_TEST(rp1_three_phase_split_gas) {
@@ -228,6 +323,13 @@ STDG_TEST(rp1_three_phase_split_gas) {
   std::printf("\n  n = 3: ");
   print_march(b.r);
   std::printf("\n");
+  {
+    rp1_run<3> c(100, 0.3, true);  // ADR 0057 decision 5
+    std::printf("  n = 3, all FV: ");
+    print_march(c.r);
+    std::printf("\n");
+    STDG_CHECK(c.r.ok);
+  }
   STDG_CHECK(a.r.ok && b.r.ok);
   if (!(a.r.ok && b.r.ok)) return;
   const auto ex = riemann::solve(rp1);
@@ -261,43 +363,45 @@ STDG_TEST(near_pure_interface_triggers_the_subcell_fallback) {
   constexpr std::size_t K = 40;
   const real tr = 1e-3, u = 10.0, p = 7e6, T = 300.0;
   const auto b = l3::breaks(K);
-  slab_t s(L2(std::tuple{water, nitrogen()}), b,
-           l3::fields<slab_t>(b, [](std::size_t, real) { return std::array<real, 2>{1.0, 0.0}; }));
-  const auto& L = s.law();
-  auto data = [&](real x) {
-    real y = x - std::floor(x);
-    const bool liquid = y >= 0.3 && y < 0.7;
-    primitive_data<2> w{};
-    w.alpha = {0.0, liquid ? tr : 1 - tr};
-    w.rho = {density(water, p, T), density(nitrogen(), p, T)};
-    w.u = {u, u};
-    w.p = {p, p};
-    return w;
-  };
-  // piecewise constant per element (the jumps on element faces): no projection overshoot
-  s.set_initial_interpolate([&](index_t e, real, const std::array<real, 2>&) {
-    return to_conservative(L.eos, data((static_cast<real>(e) + 0.5) / K), 1.0);
-  });
-  const real c = std::sqrt(water.gamma * (p + water.p_inf) / density(water, p, T));
-  const real h = 1.0 / K;
-  const real dt = 2 * h / (u + c), t_end = 10 * dt;  // acoustic CFL 2, 10 slabs after the ramp
-  const auto r = march(s, t_end, dt);
-  std::printf("  water | N2, alpha_trace = %.0e, K = %zu, N = %zu: ", tr, K, N);
-  print_march(r);
-  std::printf("\n");
-  STDG_CHECK(r.ok);
-  if (!r.ok) return;
-  real e = 0, amin = 1;
-  for (index_t el = 0; el < s.elements(); ++el)
-    for (int j = 0; j < 8; ++j) {
-      const real xi = -1 + (2 * j + 1) / 8.0;
-      const real x = (static_cast<real>(el) + 0.5 * (1 + xi)) * h;
-      const auto w = to_primitive(L.eos, sample(s, el, xi), 1.0);
-      e += std::abs(w.ph[1].alpha - data(x - u * t_end).alpha[1]) * h / 8;
-      amin = std::min({amin, w.ph[0].alpha, w.ph[1].alpha});
-    }
-  std::printf("    L1 error of alpha_gas %.3e (exact: two contacts of height %.3f moved by %.2e); smallest alpha %.3e\n", e,
-              1 - 2 * tr, u * t_end, amin);
+  for (const bool all_fv : {false, true}) {  // all FV: ADR 0057 decision 5
+    slab_t s(L2(std::tuple{water, nitrogen()}), b,
+             l3::fields<slab_t>(b, [](std::size_t, real) { return std::array<real, 2>{1.0, 0.0}; }));
+    const auto& L = s.law();
+    auto data = [&](real x) {
+      real y = x - std::floor(x);
+      const bool liquid = y >= 0.3 && y < 0.7;
+      primitive_data<2> w{};
+      w.alpha = {0.0, liquid ? tr : 1 - tr};
+      w.rho = {density(water, p, T), density(nitrogen(), p, T)};
+      w.u = {u, u};
+      w.p = {p, p};
+      return w;
+    };
+    // piecewise constant per element (the jumps on element faces): no projection overshoot
+    s.set_initial_interpolate([&](index_t e, real, const std::array<real, 2>&) {
+      return to_conservative(L.eos, data((static_cast<real>(e) + 0.5) / K), 1.0);
+    });
+    const real c = std::sqrt(water.gamma * (p + water.p_inf) / density(water, p, T));
+    const real h = 1.0 / K;
+    const real dt = 2 * h / (u + c), t_end = 10 * dt;  // acoustic CFL 2, 10 slabs after the start-up grid
+    const auto r = march(s, t_end, dt, all_fv);
+    std::printf("  water | N2, alpha_trace = %.0e, K = %zu, N = %zu%s: ", tr, K, N, all_fv ? ", all FV" : "");
+    print_march(r);
+    std::printf("\n");
+    STDG_CHECK(r.ok);
+    if (!r.ok) continue;
+    real e = 0, amin = 1;
+    for (index_t el = 0; el < s.elements(); ++el)
+      for (int j = 0; j < 8; ++j) {
+        const real xi = -1 + (2 * j + 1) / 8.0;
+        const real x = (static_cast<real>(el) + 0.5 * (1 + xi)) * h;
+        const auto w = to_primitive(L.eos, sample(s, el, xi), 1.0);
+        e += std::abs(w.ph[1].alpha - data(x - u * t_end).alpha[1]) * h / 8;
+        amin = std::min({amin, w.ph[0].alpha, w.ph[1].alpha});
+      }
+    std::printf("    L1 error of alpha_gas %.3e (exact: two contacts of height %.3f moved by %.2e); smallest alpha %.3e\n", e,
+                1 - 2 * tr, u * t_end, amin);
+  }
 }
 
 // ------------------------------------------------------------ water / steam / N2
@@ -312,7 +416,7 @@ struct wsn_result {
   std::vector<real> alpha0;  ///< final liquid fraction at 8 samples per element
 };
 
-wsn_result water_steam_nitrogen(real alpha_min, std::size_t K, real t_end) {
+wsn_result water_steam_nitrogen(real alpha_min, std::size_t K, real t_end, bool all_fv = false) {
   const stiffened_gas st = saturated_steam(7.0e6, 560.0);
   law3 L(std::tuple{water, st, nitrogen()});
   L.relax.kappa_p = relaxation<3>::uniform(1e-4);
@@ -340,7 +444,7 @@ wsn_result water_steam_nitrogen(real alpha_min, std::size_t K, real t_end) {
   });
   const real c = std::sqrt(water.gamma * (7.0e6 + water.p_inf) / density(water, 7.0e6, 560.0));
   const real h = 1.0 / static_cast<real>(K);
-  const real dt = 0.5 * h / c;  // CFL 1/2 on the liquid sound speed, after the start-up ramp
+  const real dt = 0.5 * h / c;  // CFL 1/2 on the liquid sound speed, after the start-up grid
   wsn_result out;
   // conserved groups: water + steam mass, N2 mass, total momentum, total energy
   const std::vector<std::vector<std::size_t>> groups{{index_u(3, 0, 0), index_u(3, 1, 0)},
@@ -349,6 +453,7 @@ wsn_result water_steam_nitrogen(real alpha_min, std::size_t K, real t_end) {
                                                      {index_u(3, 0, 2), index_u(3, 1, 2), index_u(3, 2, 2)}};
   solver::Context ctx;
   dg::SystemSubcellOptions mo;
+  mo.all_fv = all_fv;
   real t = 0;
   for (index_t k = 0; t < t_end * (1 - 1e-12); ++k) {
     const real d_t = std::min(ramp_dt(k, dt), t_end - t);
@@ -369,20 +474,7 @@ wsn_result water_steam_nitrogen(real alpha_min, std::size_t K, real t_end) {
       out.alpha_small = std::min(out.alpha_small, ind.alpha_smallest);
       out.below += ind.below_alpha_min;
     });
-    out.r.ok = st1.converged;
-    out.r.why = st1.first_failure;
-    out.r.slabs += st1.slabs;
-    out.r.newton += st1.newton;
-    out.r.fv += st1.troubled_element_slabs;
-    out.r.ptc += st1.ptc_retries;
-    out.r.failed += st1.failed_solves;
-    out.r.subdivisions += st1.subdivisions;
-    out.r.refuted += st1.refuted;
-    out.r.undecided += st1.undecided;
-    out.r.node_invalid += st1.node_invalid;
-    out.r.dmp += st1.dmp_violations;
-    out.r.dmp_undecided += st1.dmp_undecided;
-    out.r.dmp_excess = std::max(out.r.dmp_excess, st1.dmp_max_excess);
+    add(out.r, st1);
     if (!out.r.ok) return out;
     const auto t1 = s.totals();
     for (const auto& g : groups) {
@@ -398,6 +490,8 @@ wsn_result water_steam_nitrogen(real alpha_min, std::size_t K, real t_end) {
     const auto nS = static_cast<std::size_t>(law3::pointwise_operation_count) + 2 * 33;
     out.dS_min = std::min(out.dS_min, (S1 - S0) / verify::roundoff_bound(nS, std::abs(S0) + std::abs(S1)));
     out.S_gain += S1 - S0;
+    out.r.dS_min = out.dS_min;
+    out.r.dS_sum = out.S_gain;
   }
   for (index_t e = 0; e < s.elements(); ++e)
     for (int j = 0; j < 8; ++j) out.alpha0.push_back(to_primitive(LL.eos, sample(s, e, -1 + (2 * j + 1) / 8.0), 1.0).ph[0].alpha);
@@ -417,12 +511,20 @@ STDG_TEST(water_steam_nitrogen_slab_march) {
     const auto& r = res[i];
     std::printf("  alpha_min = %.3e, K = %zu, N = %zu: ", amins[i], K, N);
     print_march(r.r);
-    std::printf("\n    conservation identity %.2e of the rounding bound; entropy gain %.4e J/K/m, smallest step %.3g of "
-                "its rounding bound; kappa %.3g (omega %.3g), kappa* %.3g; gas slip/c_g,min %.2e; smallest alpha %.3e, "
+    std::printf("\n    conservation identity %.2e of the rounding bound; entropy change %.4e J/K/m, smallest step %.3g of "
+                "its rounding bound (reported); kappa %.3g (omega %.3g), kappa* %.3g; gas slip/c_g,min %.2e; smallest alpha %.3e, "
                 "states below alpha_min %ld\n",
                 r.cons, r.S_gain, r.dS_min, r.kappa, r.omega, r.kappa_star, r.slip, r.alpha_small, r.below);
     STDG_CHECK(r.r.ok);
     STDG_CHECK(r.cons <= 1.0);
+  }
+  {
+    const auto f = water_steam_nitrogen(amins[0], K, t_end, true);  // ADR 0057 decision 5
+    std::printf("  alpha_min = %.3e, K = %zu, N = %zu, all FV: ", amins[0], K, N);
+    print_march(f.r);
+    std::printf("\n    conservation identity %.2e of the rounding bound\n", f.cons);
+    STDG_CHECK(f.r.ok);
+    STDG_CHECK(f.cons <= 1.0);
   }
   // tau_star omega_tl of the declared lock time for the left state (design rule (M4)),
   // with the composition gradient of the data resolved over one element

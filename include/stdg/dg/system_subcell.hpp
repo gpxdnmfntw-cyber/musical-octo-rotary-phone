@@ -19,11 +19,12 @@
 //   The energy certificate of D19 for EOS with an affine phi (ideal, stiffened gas) is not
 //   used: the energy side is checked pointwise at every node the residual evaluates.
 //   No maximum-principle or oscillation trigger (D25 decision 1). The discrete maximum
-//   principle is reported (ADR 0025 decision 1, Consequences): per conserved component, on
-//   accepted DG elements, against the range of the slab-start data over the domain of
-//   dependence (count, undecided count, largest excess relative to the larger of the
-//   component's data range over the slab and its D17 magnitude). For systems it is not a principle the scheme satisfies (L1-D note
-//   section 4.3); it is the indicator ADR 0025 asks every discontinuity case to report.
+//   principle is reported (ADR 0025 decision 1, ADR 0057 decision 3): per DMP field of the
+//   law (BN: each volume fraction and each phase density; otherwise the conserved
+//   components), on every element of an accepted candidate, against the range of the
+//   slab-start data over the domain of dependence (count, undecided count, largest excess
+//   relative to the data range; SystemPad::dmp). For systems it is an indicator and not a
+//   principle the scheme satisfies (L1-D note section 9.2).
 //
 // Loop (note section 6; D24 recovery): solve with frozen flags; on convergence detect;
 // flag the troubled DG elements and re-solve; an inadmissible FV candidate or a failure with
@@ -113,6 +114,9 @@ struct SystemSubcellOptions {
   /// D29 solve level: false = one solve (default), true = `roundoff` (repeat to
   /// KIN_INITIAL_GUESS_OK within the bound of T8 Prop. 5.2; no count of its own).
   bool roundoff = false;
+  /// Verification (ADR 0057 decision 5): every element on the subcell rows in every slab,
+  /// no release. The all-FV companion run of a shock case.
+  bool all_fv = false;
 };
 
 struct SystemSubcellStats {
@@ -130,10 +134,20 @@ struct SystemSubcellStats {
   long roundoff_bound_max = 0;      ///< largest T8 Prop. 5.2 call bound r + 2 of a slab
   long roundoff_unreached = 0;      ///< slab candidates not converged at the roundoff level
   real roundoff_ratio = 0;          ///< max over those of max_i |F_i| / (gamma_n T_i)
-  // D25 reporting (ADR 0025 decision 1): discrete maximum principle on accepted candidates
-  index_t dmp_violations = 0;       ///< DG element-slabs with a component outside the range
-  index_t dmp_undecided = 0;        ///< DG element-slabs with an undecided DMP certificate
-  real dmp_max_excess = 0;          ///< largest excess / data range of the component
+  // D25 reporting (ADR 0025 decision 1, ADR 0057 decision 3): discrete maximum principle of
+  // the accepted candidates per DMP field (SystemPad::dmp; an indicator, not a principle of
+  // the scheme for systems)
+  index_t dmp_violations = 0;       ///< element-slabs with some field outside its range
+  index_t dmp_undecided = 0;        ///< element-slabs with an undecided DMP certificate
+  real dmp_max_excess = 0;          ///< largest excess / data range over the fields
+  std::vector<std::string> dmp_field;          ///< field names (BN: alpha_k, rho_k)
+  std::vector<index_t> dmp_field_violations;   ///< per field: element-slabs outside the range
+  std::vector<index_t> dmp_field_undecided;    ///< per field: undecided certificates
+  std::vector<real> dmp_field_excess;          ///< per field: largest excess / data range
+  std::vector<real> dmp_field_range;           ///< per field: largest data range (normalization)
+  // ADR 0060 decision 5: solves with every element on the subcell rows that failed, and how
+  // many of them ended on an inadmissible iterate (not finite or a subcell value `invalid`)
+  long fv_all_failed = 0, fv_all_failed_inadmissible = 0;
   long extended_states = 0;         ///< reported (D19): evaluated states with status extended
   bool converged = true;
   std::string first_failure;
@@ -224,88 +238,254 @@ public:
     return d;
   }
 
-  struct Dmp {
-    index_t violations = 0, undecided = 0;
-    real excess = 0;  ///< largest excess / data range of the component over the slab
+  /// One field of the reported DMP: (num . q + num0) / ((den . q + den0) A^area).
+  struct DmpField {
+    svec<m> num{};
+    real num0 = 0;
+    svec<m> den{};
+    real den0 = 1;
+    bool area = false;
+    std::string name;
   };
-  /// Reported discrete maximum principle (ADR 0025 decision 1) of an accepted candidate: for
-  /// every DG element and conserved component, the candidate's range on the space-time
-  /// element against the range of the slab-start data over the elements within `radius`
-  /// (DG-encoded: certified enclosure of the trace; FV-encoded: subcell averages), widened by
-  /// the round-off estimate of the scalar loop (subcell_slab.hpp, round_off).
+  static constexpr bool law_dmp_fields = requires(std::size_t j) {
+    { Law::n_dmp } -> std::convertible_to<std::size_t>;
+    Law::dmp(j);
+  };
+  /// The law's DMP fields (BN: each volume fraction and each phase density), otherwise the
+  /// conserved components.
+  static constexpr std::size_t n_dmp = [] {
+    if constexpr (law_dmp_fields)
+      return static_cast<std::size_t>(Law::n_dmp);
+    else
+      return m;
+  }();
+  [[nodiscard]] static DmpField dmp_field(std::size_t j) {
+    DmpField f;
+    if constexpr (law_dmp_fields) {
+      const auto g = Law::dmp(j);
+      f.num = g.num;
+      f.num0 = g.num0;
+      f.den = g.den;
+      f.den0 = g.den0;
+      f.area = g.area;
+      f.name = g.name;
+    } else {
+      f.num[j] = 1;
+      f.name = "q_" + std::to_string(j);
+    }
+    return f;
+  }
+
+  struct Dmp {
+    index_t violations = 0, undecided = 0;  ///< element-slabs (any field)
+    real excess = 0;                        ///< largest attained excess / data range, any field
+    std::array<index_t, n_dmp> field_violations{}, field_undecided{};
+    std::array<real, n_dmp> field_excess{};
+    std::array<real, n_dmp> field_range{};  ///< the normalization of the excess
+  };
+
+  /// Reported discrete maximum principle (ADR 0025 decision 1, ADR 0057 decision 3; L1-D
+  /// note section 4.2) of an accepted candidate, per DMP field. Start range [m_q, M_q] of
+  /// element q: certified enclosure ends for DG-encoded data, subcell values for FV-encoded
+  /// data. Element e violates for field j if a value outside the range over the elements
+  /// within `radius`, widened by the certificate round-off estimate only, is attained: DG
+  /// elements by a refuted certificate of num - M den (num - m den) on the space-time
+  /// element (den > 0 on admissible states), FV elements at their subcell values. Undecided
+  /// certificates are counted separately. The excess is the largest attained value outside
+  /// the range (at the CGL points of degree 2N + 2 for DG elements), relative to the data
+  /// range of the field over the slab; a range not larger than its round-off estimate (a
+  /// field uniform to rounding) is replaced by the largest |value| of the field.
   [[nodiscard]] Dmp dmp(const Slab& slab, std::span<const real> U, index_t radius) {
     const auto K = static_cast<std::size_t>(slab.elements());
     const auto enc = slab.start_encoding();
     const auto flags = slab.flags();
-    std::vector<real> lo(K * m), hi(K * m);
-    std::array<real, m> glo{}, ghi{};
-    glo.fill(std::numeric_limits<real>::infinity());
-    ghi.fill(-std::numeric_limits<real>::infinity());
-    for (std::size_t e = 0; e < K; ++e) {
-      if (enc[e] != 0) {
-        const auto w = slab.start_subcells(static_cast<index_t>(e));
-        for (std::size_t c = 0; c < m; ++c) {
-          lo[e * m + c] = std::numeric_limits<real>::infinity();
-          hi[e * m + c] = -std::numeric_limits<real>::infinity();
-          for (std::size_t a = 0; a < n1; ++a) {
-            lo[e * m + c] = std::min(lo[e * m + c], w[a][c]);
-            hi[e * m + c] = std::max(hi[e * m + c], w[a][c]);
-          }
-        }
-      } else {
-        const auto tr = slab.trace(static_cast<index_t>(e));
-        for (std::size_t c = 0; c < m; ++c) {
-          const auto sc = tr.subspan(c * n1, n1);
-          lo[e * m + c] = cert1_.min(sc).lo;
-          hi[e * m + c] = cert1_.max(sc).hi;
-        }
-      }
+    constexpr real eps = std::numeric_limits<real>::epsilon();
+    constexpr real inf = std::numeric_limits<real>::infinity();
+    std::array<DmpField, n_dmp> F;
+    for (std::size_t j = 0; j < n_dmp; ++j) F[j] = dmp_field(j);
+    // pointwise value of field j at state q with area A: {num, den}
+    auto point = [&](std::size_t j, const svec<m>& q, real A) {
+      real nu = F[j].num0, de = F[j].den0;
       for (std::size_t c = 0; c < m; ++c) {
-        glo[c] = std::min(glo[c], lo[e * m + c]);
-        ghi[c] = std::max(ghi[c], hi[e * m + c]);
+        nu += F[j].num[c] * q[c];
+        de += F[j].den[c] * q[c];
+      }
+      return std::pair<real, real>{nu, F[j].area ? de * A : de};
+    };
+    // series of num and den of field j on element e: nt time coefficients (1: the trace),
+    // xi extent nx = 2N + 1 (den times the A series if F[j].area)
+    auto series = [&](std::size_t j, index_t e, const real* Ue, std::size_t nt, std::vector<real>& nu,
+                      std::vector<real>& de) {
+      nu.assign(nx * nt, 0.0);
+      de.assign(nx * nt, 0.0);
+      std::vector<real> d(n1 * nt, 0.0);
+      for (std::size_t k = 0; k < nt; ++k)
+        for (std::size_t a = 0; a < n1; ++a) {
+          real sn = 0, sd = 0;
+          for (std::size_t c = 0; c < m; ++c) {
+            sn += F[j].num[c] * Ue[c * n1 * nt + k * n1 + a];
+            sd += F[j].den[c] * Ue[c * n1 * nt + k * n1 + a];
+          }
+          nu[k * nx + a] = sn;
+          d[k * n1 + a] = sd;
+        }
+      nu[0] += F[j].num0;
+      d[0] += F[j].den0;
+      if (!F[j].area) {
+        for (std::size_t k = 0; k < nt; ++k)
+          for (std::size_t a = 0; a < n1; ++a) de[k * nx + a] = d[k * n1 + a];
+        return;
+      }
+      const auto& A = slab.fields(e)[0];  // Chebyshev product T_i T_j = (T_{i+j} + T_{|i-j|}) / 2
+      for (std::size_t k = 0; k < nt; ++k)
+        for (std::size_t i = 0; i < n1; ++i)
+          for (std::size_t a = 0; a < n1; ++a) {
+            const real v = 0.5 * A[i] * d[k * n1 + a];
+            de[k * nx + i + a] += v;
+            de[k * nx + (i > a ? i - a : a - i)] += v;
+          }
+    };
+    auto eval = [&](const std::vector<real>& c, std::size_t nt, real x, real t) {
+      real v = 0;
+      for (std::size_t k = 0; k < nt; ++k) {
+        const real tk = nt == 1 ? 1.0 : std::cos(static_cast<real>(k) * std::acos(t));
+        for (std::size_t a = 0; a < nx; ++a) v += c[k * nx + a] * tk * std::cos(static_cast<real>(a) * std::acos(x));
+      }
+      return v;
+    };
+    auto combo = [](const std::vector<real>& nu, const std::vector<real>& de, real L) {
+      std::vector<real> p(nu.size());
+      for (std::size_t i = 0; i < nu.size(); ++i) p[i] = nu[i] - L * de[i];
+      return p;
+    };
+    auto roundoff = [&](const std::vector<real>& p) {
+      real sabs = 0;
+      for (const real v : p) sabs += std::abs(v);
+      return 8 * eps * static_cast<real>(p.size()) * sabs;
+    };
+    const auto& xs = cheb::cgl_nodes<2 * N + 2>();
+    // start ranges per element and field
+    std::vector<real> lo(K * n_dmp, -inf), hi(K * n_dmp, inf);
+    std::array<real, n_dmp> glo{}, ghi{}, gabs{}, grnd{};
+    glo.fill(inf);
+    ghi.fill(-inf);
+    std::vector<real> nu, de;
+    for (std::size_t e = 0; e < K; ++e) {
+      const auto ei = static_cast<index_t>(e);
+      for (std::size_t j = 0; j < n_dmp; ++j) {
+        real& l = lo[e * n_dmp + j];
+        real& h = hi[e * n_dmp + j];
+        if (enc[e] != 0) {
+          const auto w = slab.start_subcells(ei);
+          const auto& ab = slab.subcell_fields(ei);
+          l = inf;
+          h = -inf;
+          for (std::size_t a = 0; a < n1; ++a) {
+            const auto [n0, d0] = point(j, w[a], ab[a][0]);
+            l = std::min(l, n0 / d0);
+            h = std::max(h, n0 / d0);
+            gabs[j] = std::max(gabs[j], std::abs(n0 / d0));
+            grnd[j] = std::max(grnd[j], 8 * eps * std::abs(n0 / d0));
+          }
+        } else {
+          // enclosure of the rational r = num / den on [-1, 1]: from an attained value r0
+          // (sampled) and the enclosure E of min (num - r0 den), r >= r0 + E.lo / min den
+          // (num - L den >= min(num - r0 den) + (r0 - L) min den for L <= r0); the same for
+          // the maximum. A non-positive enclosure of min den leaves the range open.
+          const auto tr = slab.trace(ei);
+          series(j, ei, tr.data(), 1, nu, de);
+          real smin = inf, smax = -inf;
+          for (const real x : xs) {
+            const real r = eval(nu, 1, x, 0) / eval(de, 1, x, 0);
+            smin = std::min(smin, r);
+            smax = std::max(smax, r);
+          }
+          const real dmin = cert1x_.min(de).lo;
+          if (dmin > 0 && std::isfinite(smin) && std::isfinite(smax)) {
+            const auto pl = combo(nu, de, smin), ph = combo(nu, de, smax);
+            l = smin + std::min(0.0, cert1x_.min(pl).lo) / dmin;
+            h = smax + std::max(0.0, cert1x_.max(ph).hi) / dmin;
+            // round-off scale of a value of the ratio: that of num and of L den, over min den
+            real sn = 0, sd = 0;
+            for (const real v : nu) sn += std::abs(v);
+            for (const real v : de) sd += std::abs(v);
+            const real L = std::max(std::abs(smin), std::abs(smax));
+            grnd[j] = std::max(grnd[j], 8 * eps * static_cast<real>(nu.size()) * (sn + L * sd) / dmin);
+          }
+          gabs[j] = std::max({gabs[j], std::abs(smin), std::abs(smax)});
+        }
+        if (std::isfinite(l)) glo[j] = std::min(glo[j], l);
+        if (std::isfinite(h)) ghi[j] = std::max(ghi[j], h);
       }
     }
-    // normalization of the excess: the larger of the component's data range over the slab and
-    // its D17 magnitude (ADR 0017; the range is zero for a component at rest, e.g. momentum)
-    {
-      std::vector<real> mag(U.size());
-      const std::array<index_t, 2> off{0, static_cast<index_t>(U.size())};
-      (void)slab.magnitude(SlabState(U, off), 0, mag);
-      for (std::size_t e = 0; e < K; ++e)
-        for (std::size_t c = 0; c < m; ++c) scale_[c] = std::max(e == 0 ? 0.0 : scale_[c], mag[e * nb + c * nc]);
+    std::array<real, n_dmp> range{};
+    for (std::size_t j = 0; j < n_dmp; ++j) {
+      range[j] = ghi[j] - glo[j];
+      if (!(range[j] > grnd[j])) range[j] = gabs[j];
+      if (!(range[j] > 0)) range[j] = 1;
     }
     Dmp d;
+    d.field_range = range;
     const auto r = static_cast<std::ptrdiff_t>(radius);
     for (std::size_t e = 0; e < K; ++e) {
-      if (flags[e] != 0) continue;
+      const auto ei = static_cast<index_t>(e);
       bool viol = false, und = false;
-      for (std::size_t c = 0; c < m; ++c) {
-        real mn = std::numeric_limits<real>::infinity(), mx = -mn;
-        for (std::ptrdiff_t j = -r; j <= r; ++j) {
-          auto q = static_cast<std::ptrdiff_t>(e) + j;
+      for (std::size_t j = 0; j < n_dmp; ++j) {
+        real mn = inf, mx = -inf;
+        for (std::ptrdiff_t o = -r; o <= r; ++o) {
+          auto q = static_cast<std::ptrdiff_t>(e) + o;
           if (slab.periodic()) {
             q = ((q % static_cast<std::ptrdiff_t>(K)) + static_cast<std::ptrdiff_t>(K)) % static_cast<std::ptrdiff_t>(K);
           } else if (q < 0 || q >= static_cast<std::ptrdiff_t>(K)) {
             continue;
           }
-          mn = std::min(mn, lo[static_cast<std::size_t>(q) * m + c]);
-          mx = std::max(mx, hi[static_cast<std::size_t>(q) * m + c]);
+          mn = std::min(mn, lo[static_cast<std::size_t>(q) * n_dmp + j]);
+          mx = std::max(mx, hi[static_cast<std::size_t>(q) * n_dmp + j]);
         }
-        const auto Uc = U.subspan(e * nb + c * nc, nc);
-        real sabs = 0;
-        for (const real v : Uc) sabs += std::abs(v);
-        const real rnd = 8 * std::numeric_limits<real>::epsilon() * static_cast<real>(nc) * sabs;
-        const auto bl = cert2_.certify_above(Uc, mn - rnd);
-        const auto bu = cert2_.certify_below(Uc, mx + rnd);
-        real range = std::max(ghi[c] - glo[c], scale_[c]);
-        if (!(range > 0)) range = 1;  // both zero: the excess is reported absolute
-        if (bl == cheb::Certificate::refuted || bu == cheb::Certificate::refuted) {
-          viol = true;
-          if (bl == cheb::Certificate::refuted) d.excess = std::max(d.excess, (mn - cert2_.min(Uc).hi) / range);
-          if (bu == cheb::Certificate::refuted) d.excess = std::max(d.excess, (cert2_.max(Uc).lo - mx) / range);
-        } else if (bl == cheb::Certificate::undecided || bu == cheb::Certificate::undecided) {
-          und = true;
+        bool fv = false, fu = false;
+        real ex = 0;
+        if (flags[e] != 0) {  // FV element: its subcell values
+          const auto W = slab.subcell_values(U, ei);
+          const auto& ab = slab.subcell_fields(ei);
+          for (std::size_t k = 0; k < nc; ++k) {
+            const auto [n0, d0] = point(j, W[k], ab[k % n1][0]);
+            const real rv = n0 / d0, w = 8 * eps * std::abs(rv);
+            if (rv < mn - w || rv > mx + w) {
+              fv = true;
+              ex = std::max({ex, mn - rv, rv - mx});
+            }
+          }
+        } else {
+          series(j, ei, U.data() + e * nb, n1, nu, de);
+          cheb::Certificate bl = cheb::Certificate::certified, bu = cheb::Certificate::certified;
+          if (std::isfinite(mn)) {
+            const auto p = combo(nu, de, mn);
+            bl = cert2x_.certify_above(p, -roundoff(p));
+          }
+          if (std::isfinite(mx)) {
+            const auto p = combo(nu, de, mx);
+            bu = cert2x_.certify_below(p, roundoff(p));
+          }
+          if (bl == cheb::Certificate::refuted || bu == cheb::Certificate::refuted) {
+            fv = true;
+            for (const real x : xs)
+              for (const real t : xs) {
+                const real rv = eval(nu, n1, x, t) / eval(de, n1, x, t);
+                ex = std::max({ex, mn - rv, rv - mx});
+              }
+          } else if (bl == cheb::Certificate::undecided || bu == cheb::Certificate::undecided) {
+            fu = true;
+          }
         }
+        if (fv) {
+          ++d.field_violations[j];
+          d.field_excess[j] = std::max(d.field_excess[j], ex / range[j]);
+          d.excess = std::max(d.excess, ex / range[j]);
+        } else if (fu) {
+          ++d.field_undecided[j];
+        }
+        viol = viol || fv;
+        und = und || fu;
       }
       if (viol)
         ++d.violations;
@@ -368,8 +548,8 @@ public:
   }
 
 private:
-  cheb::RangeCertifier cert2_, cert1_;
-  std::array<real, m> scale_{};
+  static constexpr std::size_t nx = 2 * N + 1;  ///< xi extent of the DMP series (den times A)
+  cheb::RangeCertifier cert2_, cert1_, cert2x_{nx, N + 1}, cert1x_{nx, 1};
 };
 
 namespace detail {
@@ -420,6 +600,8 @@ bool system_slab_attempt(solver::KinsolSolver& kin, SlabSystem& sys, SystemSlab<
     if (!r.converged()) {
       ++st.failed_solves;
       if (all_fv()) {
+        ++st.fv_all_failed;
+        if (!finite(U) || pad.detect(slab, U).fv_inadmissible > 0) ++st.fv_all_failed_inadmissible;
         if (retry("not converged with every element FV: " + r.message)) continue;
         return false;
       }
@@ -510,6 +692,20 @@ bool system_slab_attempt(solver::KinsolSolver& kin, SlabSystem& sys, SystemSlab<
           st.dmp_violations += dm.violations;
           st.dmp_undecided += dm.undecided;
           st.dmp_max_excess = std::max(st.dmp_max_excess, dm.excess);
+          constexpr std::size_t nd = SystemPad<Law, N, Mx, Mt>::n_dmp;
+          if (st.dmp_field.empty()) {
+            for (std::size_t j = 0; j < nd; ++j) st.dmp_field.push_back(SystemPad<Law, N, Mx, Mt>::dmp_field(j).name);
+            st.dmp_field_violations.assign(nd, 0);
+            st.dmp_field_undecided.assign(nd, 0);
+            st.dmp_field_excess.assign(nd, 0.0);
+            st.dmp_field_range.assign(nd, 0.0);
+          }
+          for (std::size_t j = 0; j < nd; ++j) {
+            st.dmp_field_violations[j] += dm.field_violations[j];
+            st.dmp_field_undecided[j] += dm.field_undecided[j];
+            st.dmp_field_excess[j] = std::max(st.dmp_field_excess[j], dm.field_excess[j]);
+            st.dmp_field_range[j] = std::max(st.dmp_field_range[j], dm.field_range[j]);
+          }
         }
         sys.residual(U, R);
         real fn = 0;
@@ -542,7 +738,10 @@ bool system_advance(solver::KinsolSolver& kin, SlabSystem& sys, SystemSlab<Law, 
                     const std::function<void(std::span<const real>)>& on_slab) {
   const std::size_t K = flags.size();
   slab.set_dt(h);
-  if (!mo.sticky) std::fill(flags.begin(), flags.end(), char{0});
+  if (mo.all_fv)
+    std::fill(flags.begin(), flags.end(), char{1});
+  else if (!mo.sticky)
+    std::fill(flags.begin(), flags.end(), char{0});
   const std::vector<char> start = flags;
   std::string why;
   if (!system_slab_attempt(kin, sys, slab, pad, mo, flags, U, R, st, why)) {
@@ -562,7 +761,9 @@ bool system_advance(solver::KinsolSolver& kin, SlabSystem& sys, SystemSlab<Law, 
   st.extended_states += slab.status_report(U).extended;
   if (on_slab) on_slab(U);
   slab.accept(U);
-  if (mo.sticky) {
+  if (mo.all_fv) {
+    // no release: every element stays on the subcell rows
+  } else if (mo.sticky) {
     for (std::size_t e = 0; e < K; ++e)
       if (flags[e] != 0 && pad.trace_admissible(slab, static_cast<index_t>(e))) {
         flags[e] = 0;

@@ -5,7 +5,7 @@
 //   d_t q + d_s f(q; a) + B(q; a) d_s (q, a) = S(q; a),   a = (A, phi),   m = 4n - 1.
 //
 // `law<E...>` has the members of the stdg::dg::SystemLaw concept of WP L1-B (PR #67:
-// flux, nonconservative(q, dq, a, da), fluctuations, source, max_speed, admissible,
+// flux, nonconservative(q, dq, a, da), fluctuations, source, max_speed, status,
 // magnitude and their exact Jacobians, J[i][j] = d out_i / d in_j; the optional static
 // pointwise_operation_count). When stdg/dg/system_law.hpp is present the result types are
 // the ones of stdg::dg and the concept is asserted; until then structurally identical types
@@ -15,13 +15,14 @@
 // extended / invalid) as in stdg::euler; the law exposes it through status(q, a), and the
 // face members set FluctuationPair::valid / FluctuationJacobian::valid = (status of both
 // face states != invalid), with zero values for an invalid state. status(q, a) is what the
-// concept gets in WP-L3 (D27 ruling 8, ADR 0019 §2).
+// concept gets in WP-L3 (ADR 0027 §7, ADR 0062, ADR 0019 §2).
 //
 // Jacobians are exact: the kernels are evaluated with stdg::euler::dual numbers and the EOS
 // contributes its analytic partials (T1 C10: branches frozen on the active branch).
 
 #include <array>
 #include <cstddef>
+#include <string>
 #include <tuple>
 #include <utility>
 
@@ -106,7 +107,7 @@ public:
 
   // ------------------------------------------------------------------ status
   /// Status of q, the shared type of PLAN.md D19 (ADR 0019 §2): the SystemLaw member of the
-  /// status channel (D27 ruling 8).
+  /// status channel (ADR 0027 §7, ADR 0062).
   [[nodiscard]] eos_status status(const vec& q, const aux& a) const { return to_primitive(eos, q, a[0]).status; }
   /// The hard conditions of D19 that are linear in q, l_i(q) = w . q + c > 0 (used by the
   /// PAD certificates of the subcell fallback, stdg/dg/system_subcell.hpp): i < n: alpha_i
@@ -125,8 +126,41 @@ public:
     }
     return {w, c};
   }
+  /// Defined as status != invalid and nothing else (ADR 0062 decision 2); not in the concept.
   [[nodiscard]] bool admissible(const vec& q, const aux& a) const {
     return status(q, a) != eos_status::invalid;
+  }
+
+  /// Fields of the reported discrete maximum principle (ADR 0025 decision 1, ADR 0057
+  /// decision 3; L1-D note section 4.2): field j = (num . q + num0) / ((den . q + den0) A^area).
+  /// j < n: the volume fraction alpha_j (alpha_0 = 1 - sum_l alpha_l); j >= n: the density
+  /// rho_k = A alpha_k rho_k / (A alpha_k) of phase k = j - n. The denominators are positive
+  /// on admissible states.
+  struct dmp_field {
+    vec num{};
+    real num0 = 0;
+    vec den{};
+    real den0 = 1;
+    bool area = false;
+    std::string name;
+  };
+  static constexpr std::size_t n_dmp = 2 * n;
+  [[nodiscard]] static dmp_field dmp(std::size_t j) {
+    dmp_field f;
+    const std::size_t k = j < n ? j : j - n;
+    const auto [w, c] = positive_functional(k);  // alpha_k = w . q + c
+    if (j < n) {
+      f.num = w;
+      f.num0 = c;
+      f.name = "alpha_" + std::to_string(k);
+    } else {
+      f.num[index_u(n, k, 0)] = 1;
+      f.den = w;
+      f.den0 = c;
+      f.area = true;
+      f.name = "rho_" + std::to_string(k);
+    }
+    return f;
   }
 
   // ------------------------------------------------------------------ generic kernels
