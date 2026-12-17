@@ -1,5 +1,6 @@
 // Development probe of the M1 model: stage 1 solve, certificate (a)-(d), rank, state report.
 //   apr1400_m1_probe --net F --plant F --eos F [--hfactor X] [--no-rank] [--as-drawn]
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -46,10 +47,37 @@ int main(int argc, char** argv) {
               r.message.c_str());
   std::printf("%s", m.state_report(s1.w).c_str());
   if (rank) {
-    for (const auto& e : m.rank(ctx, s1.w, theta, drawn))
-      std::printf("rank [%s] n=%zu: evaluated %d deficient %d sigma_min/sigma_max %.4e gamma_n %.4e sigma_min %.4e sigma_max %.4e [%.1f s]\n",
-                  e.what.c_str(), e.dimension, e.report.evaluated, e.report.deficient, e.report.ratio, e.report.gamma_n,
-                  e.report.sigma_min, e.report.sigma_max, el());
+    auto line = [&](const char* tag, const steady::RankReport& rr, double sec) {
+      std::printf("%s: outcome %s, evaluated %d, deficient %d, sigma~_min %.6e, sigma~_max %.6e, delta %.3e, delta/sigma~_min %.3e, "
+                  "sigma~_min-delta %.6e, ratio %.3e, gamma_n %.3e [%.1f s]\n",
+                  tag, steady::to_string(rr.outcome), rr.evaluated, rr.deficient, rr.sigma_min, rr.sigma_max, rr.delta,
+                  rr.delta / rr.sigma_min, rr.sigma_min_lower, rr.ratio, rr.gamma_n, sec);
+    };
+    const auto tc = el();
+    auto nc = m.certify(ctx, s1.w, theta);
+    std::printf("certify total %.1f s\n", el() - tc);
+    std::printf("certificate: %s (%s)\n  (a) unmodified %s s=%.3e\n  (b) solved %s s=%.3e\n", steady::to_string(nc.certificate.status),
+                nc.certificate.message.c_str(), steady::to_string(nc.unmodified.status), nc.unmodified.max_scaled_residual,
+                steady::to_string(nc.solved.status), nc.solved.max_scaled_residual);
+    line("(c) solved rank", nc.rank, 0);
+    const auto& sg = nc.stagnation;
+    std::printf("(d) B %.6e (n %zu, gamma_n %.3e, s %.3e, sigma_min used %.6e): available %d stagnant %d\n", sg.factor, sg.dimension,
+                sg.gamma_n, sg.scaled_residual, sg.sigma_min, sg.available(), sg.stagnant());
+    for (const auto& b : sg.branches)
+      std::printf("   branch %-10s max|u| %.3e bound velocity %.3e ratio %.3e\n", b.id.c_str(), b.max_velocity, b.bound_velocity, b.ratio);
+    {
+      const auto& dec = m.stagnant_pipe_names();
+      std::string nm; real sm = 1e300;
+      for (const auto& [n, u] : m.pipe_max_velocity(s1.w)) {
+        if (std::find(dec.begin(), dec.end(), n) != dec.end()) continue;
+        if (u < sm) { sm = u; nm = n; }
+      }
+      std::printf("   smallest max|u| over undeclared pipes: %.4e m/s (%s)\n", sm, nm.c_str());
+    }
+    if (drawn) {
+      const auto t1 = el();
+      for (const auto& e : m.rank(ctx, s1.w, theta, true)) line(e.what.c_str(), e.report, el() - t1);
+    }
   }
   for (const auto& [id, v] : m.quantities(s1.w, theta)) std::printf("  %-6s %.8g\n", id.c_str(), v);
   return 0;

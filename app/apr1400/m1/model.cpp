@@ -323,23 +323,13 @@ std::size_t M1Model::unknowns() const noexcept { return static_cast<std::size_t>
 std::vector<std::string> M1Model::parameter_ids() { return {parameter_names, parameter_names + n_theta}; }
 std::string M1Model::counter_report(const std::vector<real>& w, const std::vector<real>& theta) const {
   std::vector<real> G(w.size());
-  impl_->net->reset_star_statistics();
-  impl_->net->thermo().reset_stats();
+  impl_->sys->reset_junction_statistics();
   const auto t0 = std::chrono::steady_clock::now();
   impl_->sys->residual(w, theta, G);
   const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-  const auto& st = impl_->net->star_statistics();
-  const auto& th = impl_->net->thermo().stats();
-  char b[600];
-  std::snprintf(b, sizeof b,
-                "one residual %.1f s; star solves %ld, Newton iterations %ld (mean %.2f, max %ld, at the limit %ld, failed %ld); "
-                "thermo inverse maps %llu calls, %llu Newton steps (mean %.2f, max %d, failures %llu); limits newton %d halvings %d, "
-                "star_max_iterations 200",
-                sec, st.solves, st.iterations, st.mean_iterations(), st.max_iterations, st.at_limit, st.failed,
-                static_cast<unsigned long long>(th.calls), static_cast<unsigned long long>(th.iterations), th.mean(),
-                th.max_iterations, static_cast<unsigned long long>(th.failures), impl_->net->thermo().limits().newton,
-                impl_->net->thermo().limits().halvings);
-  return b;
+  char b[64];
+  std::snprintf(b, sizeof b, "one residual %.2f s; ", sec);
+  return b + impl_->sys->junction_report();
 }
 
 double M1Model::time_residual(const std::vector<real>& w, const std::vector<real>& theta, int reps) const {
