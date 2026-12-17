@@ -49,6 +49,12 @@ public:
   [[nodiscard]] std::span<real> lower(index_t i);
   [[nodiscard]] std::span<real> diag(index_t i);
   [[nodiscard]] std::span<real> upper(index_t i);
+  /// Read-only views of the (unfactorized) input blocks; a factorization stays valid.
+  [[nodiscard]] std::span<const real> lower(index_t i) const;
+  [[nodiscard]] std::span<const real> diag(index_t i) const;
+  [[nodiscard]] std::span<const real> upper(index_t i) const;
+  /// True after a successful factorize() with no write to the blocks since.
+  [[nodiscard]] bool factorized() const noexcept { return factorized_; }
 
   void set_zero() noexcept;
   /// y <- M x with the (unfactorized) blocks.
