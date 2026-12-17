@@ -272,9 +272,46 @@ reaches the root $-1.7693$ in 9 accepted steps.
   guess; or use the setters below.
 - **Per-slab settings without re-creating the solver**: `set_fnorm_tol`,
   `set_scaled_step_tol`, `set_max_newton_step`, `set_max_iterations`,
-  `set_u_scale`, `set_f_scale`, `set_ptc`, `set_block_lu`; they take effect at
+  `set_u_scale`, `set_f_scale`, `set_ptc`, `set_block_lu`, `set_reuse`; they take effect at
   the next `solve()`. (KINSOL floors the maximum Newton step at 1: smaller
   positive values behave like 1.)
+
+### Preconditioner reuse (WP-PERF, D52)
+
+`KinsolOptions::reuse` (`PreconditionerReuse`; issues #108, #139, #154; ADR 0052 §4 and §5) lags
+the preconditioner and never J v. A converged solve therefore passes the same KINSOL test (D16,
+D24 §1). The iterate is not bitwise the one of a solve without reuse: both lie within the
+stopping test. Every member is a **path parameter** (D24 §2). It is off in the verification
+profile and in every gate. Results report it through the counters, and no test asserts a tuned
+value. Each refresh rule is a count, never a tolerance:
+
+| Member | Default | Production profile (harness) | Rule |
+|---|---|---|---|
+| `hold` | `false` | `true` | the next solve starts on the factors of the last setup (`KINSetNoInitSetup`), if that setup succeeded without a pseudo-transient shift and `invalidate_preconditioner()` was not called since |
+| `krylov_budget` | 0 (off) | 10 (ADR 0052 §4.5, initial value) | a linear solve on a stale preconditioner may apply it at most `krylov_budget + 1` times (GMRES iterations plus the final application). The next application is a recoverable failure, and KINSOL sets up at the current iterate and repeats the linear solve |
+| `refresh_on_failure` | `true` | `true` | a solve that started on held factors and is not `converged` is repeated once from its initial guess with a fresh setup, before any PTC fallback |
+
+KINSOL's own refresh rules apply in every mode. It sets up every `max_setup_calls` iterations
+(10), after a scaled step longer than 1.5 (`kin_sthrsh`), after a too-small step on a stale
+preconditioner, and after a failed linear solve (`kinsol.c` `KINLinSolDrv`, `KINStop`).
+
+`SolveStats` reports `held_starts`, `budget_refreshes` and `failure_refreshes`, and
+`dg::MarchStats` sums them. `KinsolSolver::invalidate_preconditioner()` forgets the held
+factors; call it when the system changes in a way the caller knows of (time step, topology).
+
+**Shared linearization** (`dg::SlabSystem`, always on): the D17 scaling assembles J(u₀) for
+T. A preconditioner setup at bitwise the same u factorizes that assembly instead of assembling
+again. KINSOL's first setup of a solve is at u₀, so every slab saves one assembly, and results
+are bitwise unchanged. `SlabSystem::linearization_stats()` counts assemblies, shared setups
+and the source of T.
+
+**Source of T** (`SlabSystem::ProblemOptions::scaling_source`, `MarchOptions::scaling_source`):
+`recompute` (default) assembles J(u₀) at every solve, as D17 states. With `held`, T = |J_s| U(u₀),
+where J_s is the unfactorized linearization of the last preconditioner setup. The ruling on #91
+(ADR 0052 §6.4) decides whether that is allowed. Until then the harness measures both.
+
+Benchmarks: `benchmarks/perf/` (`bench_perf`), run by the workflow `perf.yml`, which reports
+and never gates (D42).
 
 ### Solver scaling (D17)
 
@@ -356,6 +393,7 @@ single size check per call.
 | `test_kinsol_anderson` | Contractive fixed-point map: plain FP 2525 iterations, Anderson(3/5/10) 466/253/56; solution agrees with Newton within the a-posteriori contraction bound |
 | `test_kinsol_step_tolerance` | Issue #101: $F=c(u+1)$, $u\ge0$, $u_0=10^{-12}$, `Strategy::newton`: the constraint path returns `KIN_STEP_LT_STPTOL` at an unevaluated iterate; $c=1$: not converged (`stalled`), `fnorm_inf` $=1$ recomputed; $c=3\cdot10^{-6}$: the iterate passes KINSOL's test, `converged`, `fnorm_inf` $=3\cdot10^{-6}$ |
 | `test_kinsol_d17` | `initial_guess_returns` counts `KIN_INITIAL_GUESS_OK`; PTC entry: residual between $0.01\,$`fnorm_tol` and `fnorm_tol` → `converged`/`KIN_SUCCESS`, 0 steps, not counted; below $0.01\,$`fnorm_tol` → counted; PTC mass hook called once per solve with `PtcOptions::mass` preset, mass changes the PTC flow, invalid masses rejected |
+| `test_kinsol_reuse` | `PreconditionerReuse`: no held start by default; `hold` starts later solves on held factors (no setup) and still converges by KINSOL's test; `invalidate_preconditioner()`; `krylov_budget` stops linear solves on stale factors and refreshes (setups counted by the callback); a held start that fails is repeated once with a fresh setup and converges, and without `refresh_on_failure` it is reported as failed; pseudo-transient (shifted) factors are not held |
 | `test_solver_scaling` | D17 helper (`scaling.hpp`): $\gamma_n$, floor, group maxima, scale vectors entry by entry |
 
 Bratu, $n=200$, $\lambda=1$, GMRES without restart, line search, preconditioner
