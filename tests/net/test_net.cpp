@@ -558,12 +558,23 @@ STDG_TEST(circular_bend_curvature_and_elevation) {
 
 STDG_TEST(apr1400_primary_sketch) {
   // app/apr1400/primary.net (WP-DATA, sketch 2, ADR 0023): 2 loops, 4 RCPs, vessel, surge line, pressurizer
+  // as the pressure boundary at the surge-line end (ADR 0070)
   const Network net = load_network_file(STDG_APR1400_NET);
   check_invariants(net);
-  check_geometry(net);
+  // The bounds of check_geometry (elevation 1e-7 m, int g.t 1e-9) are for degree 6 on the
+  // U-bends. M1 runs the tubes at degree 4 with h_max 0.6 (ADR 0066, ADR 0071 s3), where the
+  // series reproduces the bend elevation to 4e-7 m; the geometry machinery is checked here
+  // with the tubes at degree 6.
+  {
+    NetworkSpec spec = parse_network_file(STDG_APR1400_NET);
+    for (auto& p : spec.pipes)
+      if (p.name.rfind("TUBES", 0) == 0) p.degree = 6;
+    check_geometry(build_network(spec));
+  }
   STDG_CHECK(net.count_nodes(NodeKind::pump) == 4);
-  // volumes: RV_IN, LP, UP, UH, SG in/out (x2), PZR
-  STDG_CHECK(net.count_nodes(NodeKind::volume) == 9);
+  // volumes: RV_IN, LP, UP, UH, SG in/out (x2); PZR is a reservoir
+  STDG_CHECK(net.count_nodes(NodeKind::volume) == 8);
+  STDG_CHECK(net.count_nodes(NodeKind::reservoir) == 1);
   STDG_CHECK(net.pipes.size() == 18);
   // tube pipe: DCD flow-path length 20.7 m (two legs of 7.98 m + semicircle R = 1.507 m = 20.694 m), net rise 0
   const Pipe& tube = net.pipes[net.pipe_index("TUBES1")];

@@ -99,7 +99,7 @@ chapters of Rev. 0 were not examined. The RAIs were not read beyond what the FSE
 4. **Vessel internals.** Region volumes and areas are given (D4 T4.4-8) but they cover only 99.2 m3 of
    the 164.48 m3 cold volume, and the bypass path areas and K values are not public. The sketch has
    downcomer, lower plenum, core, outlet plenum and an upper-head stub, the 65.28 m3 not itemised spread
-   over the three elevation gaps, and one unheated bypass channel (area 0.18 m2 assumed) for the 3.0 %.
+   over the three elevation gaps, and one unheated bypass channel (area 0.17475 m2 assumed, 3 % of the core flow area: U6, ADR 0071) for the 3.0 %.
 5. **Steam generator secondary side.** No secondary volume, level geometry, downcomer or riser sizes, or
    recirculation ratio. Only total inventory (98,895 kg per SG), heat transfer area, overall
    coefficients (evaporator 7541, economizer 3345 W/m2K) and steam and feed flows are given. A
