@@ -5,7 +5,9 @@
 #include <kinsol/kinsol.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstddef>
 #include <cstdio>
 #include <limits>
@@ -818,6 +820,129 @@ std::vector<real> SteadyDriver::row_magnitudes(std::span<const real> w) {
 
 real SteadyDriver::rounding_bound() const noexcept { return solver::rounding_bound(impl_->nops); }
 
+namespace {
+
+/// The values, enclosure and outcome of ADR 0089 §2 to §4 for a dense row-major N x N matrix:
+/// the direct enclosure, then, in the band if `refine`, one-sided Jacobi with its derived delta.
+struct SvdVerdict {
+  RankOutcome outcome = RankOutcome::not_evaluated;
+  real sigma_min = std::numeric_limits<real>::quiet_NaN();
+  real sigma_max = std::numeric_limits<real>::quiet_NaN();
+  real delta = std::numeric_limits<real>::quiet_NaN();
+  const char* method = "bidiagonal-bisection";
+  bool refinement_ran = false, refinement_converged = false;
+  int refinement_sweeps = 0;
+  double seconds_reduction = 0;
+  real oracle_sigma_min = std::numeric_limits<real>::quiet_NaN(), oracle_sigma_max = oracle_sigma_min,
+       oracle_delta = oracle_sigma_min;
+  std::vector<real> V;  ///< right singular vectors of jacobi_svd (row-major), empty if it did not run or converge
+};
+
+SvdVerdict decide_rank(std::span<const real> A, index_t N, real gamma_n, bool pivot_failure, bool refine,
+                       bool oracle = false) {
+  SvdVerdict v;
+  const SvdEnclosure enc = svd_enclosure(A, N, N);
+  // D17 scaling of the entries, a_ij = fl(J_ij fl(U_j / T_i)): two roundings, relative error at most
+  // 3u per entry (u = eps/2), so ||dA||_F <= 3u ||A||_F, added to delta (Weyl; D16).
+  const real scaling_term = 3 * (eps / 2) * frobenius_upper_bound(A);
+  if (enc.ok) {
+    v.sigma_min = enc.sigma_min;
+    v.sigma_max = enc.sigma_max;
+    v.delta = enc.delta + scaling_term;
+    v.seconds_reduction = enc.seconds_reduction;
+  }
+  v.outcome = classify_rank(v.sigma_min, v.sigma_max, v.delta, gamma_n, pivot_failure);
+  if (oracle) {  // test oracle: jacobi_svd on the same matrix, its own delta
+    std::vector<real> sv, V;
+    int sweeps = 0;
+    if (jacobi_svd(A, N, N, sv, V, &sweeps)) {
+      v.oracle_sigma_max = sv.front();
+      v.oracle_sigma_min = sv.back();
+      v.oracle_delta = jacobi_delta(N, N, sweeps, frobenius_upper_bound(A), sv.front()) + scaling_term;
+    }
+  }
+  const bool band = v.outcome == RankOutcome::not_evaluated;
+  // The refinement: in the band, and for the singular vector if the pivot test failed.
+  if (refine && (band || pivot_failure)) {
+    std::vector<real> sv, V;
+    int sweeps = 0;
+    v.refinement_ran = true;
+    v.refinement_converged = jacobi_svd(A, N, N, sv, V, &sweeps);
+    v.refinement_sweeps = sweeps;
+    if (v.refinement_converged) {
+      v.V = std::move(V);
+      if (band) {
+        v.method = "jacobi";
+        v.sigma_max = sv.front();
+        v.sigma_min = sv.back();
+        v.delta = jacobi_delta(N, N, sweeps, frobenius_upper_bound(A), v.sigma_max) + scaling_term;
+        v.outcome = classify_rank(v.sigma_min, v.sigma_max, v.delta, gamma_n, pivot_failure);
+      }
+    }
+  }
+  return v;
+}
+
+struct InverseIteration {
+  std::vector<real> v;  ///< unit vector, empty if not available
+  real rho = std::numeric_limits<real>::quiet_NaN();
+  int steps = 0;
+};
+
+/// rho = ||A v|| / ||v|| for a row-major N x N matrix.
+real rayleigh_rho(std::span<const real> A, std::span<const real> v) {
+  const sz N = v.size();
+  real nv = 0, ny = 0;
+  for (sz j = 0; j < N; ++j) nv += v[j] * v[j];
+  for (sz i = 0; i < N; ++i) {
+    real y = 0;
+    for (sz j = 0; j < N; ++j) y += A[i * N + j] * v[j];
+    ny += y * y;
+  }
+  return std::sqrt(ny / nv);
+}
+
+/// Inverse iteration on A^T A with the LU factors of A (ADR 0089 §2.3): y = A^-1 A^-T v, two
+/// triangular solve pairs per step, at most inverse_iteration_max_steps steps.
+InverseIteration inverse_iteration(std::span<const real> A, std::span<const real> lu, std::span<const index_t> piv,
+                                   index_t N) {
+  const sz n = idx(N);
+  InverseIteration r;
+  std::vector<real> v(n);
+  std::uint64_t state = 0x9E3779B97F4A7C15ull;  // fixed start vector: the run is reproducible
+  for (sz i = 0; i < n; ++i) {
+    state = state * 6364136223846793005ull + 1442695040888963407ull;
+    v[i] = static_cast<real>(state >> 11) * 0x1.0p-53 - 0.5;
+  }
+  auto normalize = [&](std::vector<real>& x) {
+    real s = 0;
+    for (const real t : x) s += t * t;
+    s = std::sqrt(s);
+    if (!(s > 0) || !std::isfinite(s)) return false;
+    for (real& t : x) t /= s;
+    return true;
+  };
+  if (!normalize(v)) return r;
+  real rho = rayleigh_rho(A, v);
+  for (int k = 0; k < inverse_iteration_max_steps; ++k) {
+    std::vector<real> z = v;
+    solver::lu_solve_transpose(lu, N, piv, z);
+    solver::lu_solve(lu, N, piv, z);
+    if (!normalize(z)) break;
+    const real rho_new = rayleigh_rho(A, z);
+    ++r.steps;
+    v = std::move(z);
+    const bool done = std::abs(rho_new - rho) <= inverse_iteration_tolerance * rho_new;
+    rho = rho_new;
+    if (done) break;
+  }
+  r.v = std::move(v);
+  r.rho = rho;
+  return r;
+}
+
+}  // namespace
+
 Sensitivity SteadyDriver::sensitivity(std::span<const real> w) {
   auto& I = *impl_;
   expects(!I.targets.empty(), "SteadyDriver::sensitivity: no targets");
@@ -857,20 +982,21 @@ Sensitivity SteadyDriver::sensitivity(std::span<const real> w) {
   std::vector<real> lu = S.scaled;
   std::vector<index_t> piv(p);
   const solver::LuReport rep = solver::lu_factor_checked(lu, static_cast<index_t>(p), piv);
-  std::vector<real> sv, V;
   bool finite = ok && rep.ok();
+  S.delta = std::numeric_limits<real>::quiet_NaN();
   if (finite) {
-    S.evaluated = jacobi_svd(S.scaled, static_cast<index_t>(p), static_cast<index_t>(p), sv, V);
-    if (S.evaluated) {
-      S.sigma_max = sv.front();
-      S.sigma_min = sv.back();
-      S.condition = S.sigma_min > 0 ? S.sigma_max / S.sigma_min : inf;
-    } else {
-      S.sigma_max = S.sigma_min = S.condition = std::numeric_limits<real>::quiet_NaN();
-    }
+    // ADR 0089 §4.4: the same routine and table as the rank check.
+    const SvdVerdict sv = decide_rank(S.scaled, static_cast<index_t>(p), solver::rounding_bound(I.nops), false, true);
+    S.evaluated = sv.outcome != RankOutcome::not_evaluated;
+    S.deficient = sv.outcome == RankOutcome::deficient;
+    S.sigma_min = sv.sigma_min;
+    S.sigma_max = sv.sigma_max;
+    S.delta = sv.delta;
+    // Not evaluated: no condition number (NaN, as before); evaluated: inf if sigma_min = 0.
+    S.condition = !S.evaluated ? std::numeric_limits<real>::quiet_NaN() : (S.sigma_min > 0 ? S.sigma_max / S.sigma_min : inf);
   }
-  // D49: without singular values (sweep cap) only the pivot test decides.
-  S.deficient = !finite || (S.evaluated && S.sigma_min <= solver::rounding_bound(I.nops) * S.sigma_max);
+  // D49: without a decided outcome only the pivot test decides.
+  S.deficient = !finite || S.deficient;
   S.sign.resize(p);
   S.sign_as_declared.resize(p);
   for (sz j = 0; j < p; ++j) {
@@ -895,7 +1021,7 @@ CalibrationReport SteadyDriver::calibrate(std::span<real> w) {
     rep.status = st;
     rep.message = std::move(msg);
     if (!rep.sensitivity.evaluated)
-      rep.message += "; singular values of Sigma not evaluated (jacobi_svd sweep cap, D49): pivot test only";
+      rep.message += "; singular values of Sigma not evaluated (the enclosure does not decide, D49, ADR 0089): pivot test only";
     rep.theta = I.theta_values();
     rep.admissible.resize(p);
     for (sz k = 0; k < p; ++k) rep.admissible[k] = I.params[k].admissible();
@@ -944,7 +1070,8 @@ CalibrationReport SteadyDriver::calibrate(std::span<real> w) {
   }
 }
 
-RankReport SteadyDriver::rank_check(std::span<const real> w, bool calibration) {
+RankReport SteadyDriver::rank_check(std::span<const real> w, bool calibration, const RankOptions& opt) {
+  const auto t_start = std::chrono::steady_clock::now();
   auto& I = *impl_;
   expects(!calibration || !I.targets.empty(), "SteadyDriver::rank_check: no targets");
   I.active = calibration;
@@ -956,40 +1083,70 @@ RankReport SteadyDriver::rank_check(std::span<const real> w, bool calibration) {
   for (sz i = 0; i < N; ++i)
     for (sz j = 0; j < N; ++j) A[i * N + j] *= (d.T[i] > 0 ? d.U[j] / d.T[i] : 0.0);
   RankReport r;
+  const real nan = std::numeric_limits<real>::quiet_NaN();
   r.gamma_n = solver::rounding_bound(I.nops);
   std::vector<real> lu = A;
   std::vector<index_t> piv(N);
   const solver::LuReport lr = solver::lu_factor_checked(lu, static_cast<index_t>(N), piv);
   r.pivot_failure = !lr.ok();
-  std::vector<real> sv, V;
-  r.evaluated = jacobi_svd(A, static_cast<index_t>(N), static_cast<index_t>(N), sv, V);
-  if (!r.evaluated) {  // D49: "not evaluated"; the pivot test still applies
-    const real nan = std::numeric_limits<real>::quiet_NaN();
-    r.sigma_max = r.sigma_min = r.ratio = nan;
-    r.deficient = r.pivot_failure;
-    I.active = false;
-    return r;
+  // ADR 0089 §2 to §4: direct enclosure; Jacobi refinement in the band.
+  SvdVerdict sv = decide_rank(A, static_cast<index_t>(N), r.gamma_n, r.pivot_failure, opt.refine, opt.oracle);
+  r.oracle_sigma_min = sv.oracle_sigma_min;
+  r.oracle_sigma_max = sv.oracle_sigma_max;
+  r.oracle_delta = sv.oracle_delta;
+  r.method = sv.method;
+  r.sigma_min = sv.sigma_min;
+  r.sigma_max = sv.sigma_max;
+  r.delta = sv.delta;
+  r.sigma_min_lower = sv.sigma_min - sv.delta;
+  r.ratio = sv.sigma_max > 0 ? sv.sigma_min / sv.sigma_max : (std::isnan(sv.sigma_max) ? nan : 0);
+  r.refinement_ran = sv.refinement_ran;
+  r.refinement_converged = sv.refinement_converged;
+  r.refinement_sweeps = sv.refinement_sweeps;
+  r.seconds_reduction = sv.seconds_reduction;
+  r.outcome = sv.outcome;
+  // The singular vector of sigma_min: inverse iteration on the LU factors of the pivot test; if
+  // the pivot test failed, from jacobi_svd if it converged (ADR 0089 §2.3).
+  r.rho = nan;
+  if (!r.pivot_failure) {
+    const InverseIteration ii = inverse_iteration(A, lu, piv, static_cast<index_t>(N));
+    r.singular_vector = ii.v;
+    r.rho = ii.rho;
+    r.inverse_iteration_steps = ii.steps;
+  } else if (!sv.V.empty()) {
+    r.singular_vector.resize(N);
+    for (sz i = 0; i < N; ++i) r.singular_vector[i] = sv.V[i * N + (N - 1)];
+    r.rho = rayleigh_rho(A, r.singular_vector);
   }
-  r.sigma_max = sv.front();
-  r.sigma_min = sv.back();
-  r.ratio = r.sigma_max > 0 ? r.sigma_min / r.sigma_max : 0;
-  r.deficient = r.pivot_failure || !(r.sigma_min > r.gamma_n * r.sigma_max);
-  r.singular_vector.resize(N);
-  for (sz i = 0; i < N; ++i) r.singular_vector[i] = V[i * N + (N - 1)];
-  std::vector<index_t> order(N);
-  std::iota(order.begin(), order.end(), index_t{0});
-  std::sort(order.begin(), order.end(), [&](index_t a, index_t b) {
-    return std::abs(r.singular_vector[idx(a)]) > std::abs(r.singular_vector[idx(b)]);
-  });
-  order.resize(std::min<sz>(N, 8));
-  r.largest_components = order;
+  // Guard (ADR 0089 §3.3): rho is an upper bound of sigma_min up to the rounding of one product,
+  // at most 2 gamma_{N+3} ||A||_F; it must not lie below the lower end of the enclosure.
+  if (std::isfinite(r.rho) && std::isfinite(r.sigma_min_lower)) {
+    const real rounding = 2 * solver::rounding_bound(static_cast<long>(N) + 3) * frobenius_upper_bound(A);
+    if (r.rho + rounding < r.sigma_min_lower) {
+      r.guard_violated = true;
+      r.outcome = RankOutcome::not_evaluated;
+    }
+  }
+  r.evaluated = r.outcome != RankOutcome::not_evaluated;
+  // "Not evaluated": deficient reports the pivot test alone (D49).
+  r.deficient = r.evaluated ? r.outcome == RankOutcome::deficient : r.pivot_failure;
+  if (!r.singular_vector.empty()) {
+    std::vector<index_t> order(N);
+    std::iota(order.begin(), order.end(), index_t{0});
+    std::sort(order.begin(), order.end(), [&](index_t a, index_t b) {
+      return std::abs(r.singular_vector[idx(a)]) > std::abs(r.singular_vector[idx(b)]);
+    });
+    order.resize(std::min<sz>(N, 8));
+    r.largest_components = order;
+  }
   I.active = false;
+  r.seconds_total = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_start).count();
   return r;
 }
 
 // ------------------------------------------------------------------------------------------
 bool jacobi_svd(std::span<const real> a, index_t rows, index_t cols, std::vector<real>& sigma,
-                std::vector<real>& V) {
+                std::vector<real>& V, int* sweeps_out) {
   const auto m = idx(rows), n = idx(cols);
   expects(a.size() == m * n, "jacobi_svd: size");
   // Columns of A (column-major copy) and of V.
@@ -1005,7 +1162,9 @@ bool jacobi_svd(std::span<const real> a, index_t rows, index_t cols, std::vector
   const real pair_tol = eps * std::sqrt(static_cast<real>(m));
   // Resource limit (D49, a path parameter): at most jacobi_max_sweeps sweeps.
   bool converged = false;
+  int sweeps = 0;
   for (int sweep = 0; sweep < jacobi_max_sweeps && !converged; ++sweep) {
+    ++sweeps;
     bool rotated = false;
     for (sz i = 0; i + 1 < n; ++i)
       for (sz j = i + 1; j < n; ++j) {
@@ -1048,6 +1207,7 @@ bool jacobi_svd(std::span<const real> a, index_t rows, index_t cols, std::vector
     sigma[k] = sv[ord[k]];
     for (sz r = 0; r < n; ++r) V[r * n + k] = W[ord[k] * n + r];
   }
+  if (sweeps_out) *sweeps_out = sweeps;
   return converged;
 }
 

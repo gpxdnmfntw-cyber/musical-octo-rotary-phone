@@ -3,6 +3,8 @@ if(TARGET stdg::sundials)
   foreach(t IN ITEMS test_steady_pipe test_steady_loop)
     stdg_add_test(${t} SOURCES ${t}.cpp LIBS stdg::steady LABELS steady)
   endforeach()
+  # Direct two-sided singular-value enclosure (SS-RANK, #189; ADR 0089), against jacobi_svd.
+  stdg_add_test(test_rank_svd SOURCES test_rank_svd.cpp LIBS stdg::steady LABELS steady)
 endif()
 
 # Steady residual of a pipe network (WP-NSS, issue #168).

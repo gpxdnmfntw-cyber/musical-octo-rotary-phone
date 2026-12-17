@@ -50,6 +50,7 @@
 #include "stdg/core.hpp"
 #include "stdg/solver/context.hpp"
 #include "stdg/solver/kinsol_solver.hpp"
+#include "stdg/steady/rank_svd.hpp"
 #include "stdg/steady/system.hpp"
 
 namespace stdg::steady {
@@ -202,10 +203,11 @@ struct Sensitivity {
   index_t p = 0;
   std::vector<real> sigma;   ///< row-major p x p
   std::vector<real> scaled;  ///< row-major p x p
-  real sigma_min = 0, sigma_max = 0;
+  real sigma_min = 0, sigma_max = 0;  ///< sigma~ (NaN if the method gave no values)
+  real delta = 0;            ///< |sigma~ - sigma| <= delta (ADR 0089 §3), NaN if none
   real condition = 0;        ///< sigma_max / sigma_min (inf if sigma_min = 0)
-  /// false: jacobi_svd reached its sweep cap, the singular values are not available (D49);
-  /// deficient then rests on the pivot test alone.
+  /// false: "not evaluated" (D49, ADR 0089 §4: the enclosure does not decide); deficient then
+  /// rests on the pivot test alone.
   bool evaluated = true;
   bool deficient = false;    ///< zero/non-finite pivot or sigma_min <= gamma_n sigma_max (D26)
   std::vector<int> sign;     ///< sign of Sigma_jj
@@ -229,18 +231,57 @@ struct CalibrationReport {
   std::string message;
 };
 
-/// T8 R9 / D26: singular values of the D17-scaled bordered steady Jacobian.
+/// Resource choices of the rank check (ADR 0089 §4.2): the refinement can be switched off; that
+/// can turn a verdict into "not evaluated" and nothing else.
+struct RankOptions {
+  /// Run jacobi_svd (with its cap) if the enclosure does not decide (the band), and for the
+  /// singular vector if the pivot test failed.
+  bool refine = true;
+  /// Test oracle: also run jacobi_svd on the same matrix and report its values and delta in
+  /// `oracle_*` (NaN if it did not converge). Never changes the outcome.
+  bool oracle = false;
+};
+
+/// Counted limit of the inverse iteration for the singular vector (a path parameter, ADR 0089
+/// §2.3); it ends earlier when rho changes by less than inverse_iteration_tolerance (relative).
+/// The vector is a diagnostic and the guard of §3.3 holds for any vector, so the stop only saves
+/// solves once rho has settled; it cannot change an outcome except through the guard.
+inline constexpr int inverse_iteration_max_steps = 50;
+inline constexpr real inverse_iteration_tolerance = 1e-8;
+
+/// T8 R9 / D26, ADR 0089: singular values of the D17-scaled bordered steady Jacobian, as the
+/// enclosure sigma~ +- delta of the direct method (Householder bidiagonalization and bisection
+/// with Sturm counts, rank_svd.hpp), or of the one-sided Jacobi refinement in the band.
 struct RankReport {
-  /// false: jacobi_svd reached its sweep cap; the rank is "not evaluated" (D49), neither
-  /// regular nor deficient (deficient then reports the pivot test alone).
+  /// false: "not evaluated" (D49, ADR 0089 §4): the enclosure does not decide, the refinement
+  /// did not run or reached its cap, or the guard of §3.3 failed. Neither regular nor deficient
+  /// (deficient then reports the pivot test alone).
   bool evaluated = true;
   bool deficient = false;
+  RankOutcome outcome = RankOutcome::not_evaluated;  ///< the table of ADR 0089 §4
   bool pivot_failure = false;  ///< zero or non-finite pivot in the LU of the scaled matrix
+  /// sigma~ of the method of record (NaN only if the method gave no values: a non-finite matrix).
+  /// Reported also when the outcome is "not evaluated".
   real sigma_min = 0, sigma_max = 0;
+  real delta = 0;              ///< |sigma~ - sigma| <= delta (derived, rank_svd.cpp); NaN if none
+  real sigma_min_lower = 0;    ///< sigma~_min - delta: the value B of ADR 0082 §3 uses
   real ratio = 0;              ///< sigma_min / sigma_max (reported, not judged)
   real gamma_n = 0;            ///< the rank threshold of D26
-  std::vector<real> singular_vector;     ///< right singular vector of sigma_min (scaled unknowns)
+  std::string method;          ///< "bidiagonal-bisection" or "jacobi" (the values used)
+  /// rho = ||J v|| / ||v|| of the singular vector v (NaN if there is none); an upper bound of
+  /// sigma_min up to the rounding of one product. The guard of ADR 0089 §3.3.
+  real rho = 0;
+  int inverse_iteration_steps = 0;
+  bool guard_violated = false;  ///< rho < sigma~_min - delta - rounding: a defect of the routine
+  bool refinement_ran = false;
+  bool refinement_converged = false;
+  int refinement_sweeps = 0;
+  real oracle_sigma_min = 0, oracle_sigma_max = 0, oracle_delta = 0;  ///< RankOptions::oracle (NaN: not run)
+  double seconds_reduction = 0;  ///< wall time of the bidiagonalization
+  double seconds_total = 0;      ///< wall time of the whole rank check, from the dense copy of the assembled Jacobian
+  std::vector<real> singular_vector;     ///< right singular vector of sigma_min (scaled unknowns); empty: not available
   std::vector<index_t> largest_components;  ///< indices of its largest |entries|, descending
+  [[nodiscard]] bool regular() const noexcept { return outcome == RankOutcome::regular; }
 };
 
 class SteadyDriver {
@@ -280,7 +321,7 @@ public:
   /// T8 R9 (D26): rank of the D17-scaled bordered stage 1 Jacobian at w (with `calibration`:
   /// of the stage 2 Jacobian (8.1), regular iff J and Sigma are, T8 Prop. 8.1). Dense: for
   /// checks and small systems.
-  RankReport rank_check(std::span<const real> w, bool calibration = false);
+  RankReport rank_check(std::span<const real> w, bool calibration = false, const RankOptions& opt = {});
 
   [[nodiscard]] const std::vector<Parameter>& parameters() const noexcept;
   [[nodiscard]] std::vector<real> theta() const;
@@ -303,9 +344,9 @@ private:
 /// pair. Standard algorithm, written from its definition (no source re-read for this file).
 /// V is row-major cols x cols, column k the right singular vector of sigma[k]. The sweep cap
 /// (jacobi_max_sweeps) is a resource limit (D49): returns false if it was reached, and then the
-/// results are not singular values.
+/// results are not singular values. `sweeps`, if given, receives the number of sweeps run.
 inline constexpr int jacobi_max_sweeps = 100;
 bool jacobi_svd(std::span<const real> a, index_t rows, index_t cols, std::vector<real>& sigma,
-                std::vector<real>& V);
+                std::vector<real>& V, int* sweeps = nullptr);
 
 }  // namespace stdg::steady
