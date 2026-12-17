@@ -40,7 +40,7 @@ The rule is PLAN.md D19 (ADR 0019). The status is `invalid`, and the values are 
 
 The sign of $p$ is not tested. Negative pressure is admissible wherever the EOS is valid: a stiffened gas with $-p_\infty<p\le0$, and the IF97 liquid under tension (its table is `in_table` down to $-4$ MPa, T3 D2.5). The sign of $e$ is not tested either; it is a condition of the ideal gas only.
 
-*Implementation status:* `to_primitive` still returns `invalid` for $p\le0$, as merged with #41. Removing that test is issue #65 item 2.
+*Implementation status:* `to_primitive` has no test on the sign of $p$ (issue #169; D19, D62): admissibility is the `status` channel alone.
 
 `in_table` and `extended` are both admissible. `extended` states are counted and reported with the slab result; they do not reject a step.
 

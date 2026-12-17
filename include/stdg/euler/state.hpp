@@ -48,7 +48,9 @@ struct primitive {
 
 /// Primitive state from conservative q at area A: ONE EOS evaluation. The status is
 /// invalid (and the values unspecified) for A <= 0, vacuum or negative density
-/// (A rho <= 0), an EOS-invalid (rho, e), c^2 <= 0, p <= 0, or non-finite input.
+/// (A rho <= 0), an EOS-invalid (rho, e), c^2 <= 0, or non-finite input.
+/// The sign of p is not tested (D19, ADR 0019 Sect. 1; D62): p <= 0 is admissible wherever the
+/// EOS is valid; admissibility is the EOS status alone.
 template <class T, Eos E>
 [[nodiscard]] primitive<T> to_primitive(const E& eos, const vec3<T>& q, real area) {
   primitive<T> w{};
@@ -67,7 +69,6 @@ template <class T, Eos E>
   w.c2 = t.c2;
   w.kappa = t.kappa;
   w.eps = t.eps;
-  if (!(value(w.p) > 0)) w.status = eos_status::invalid;
   return w;
 }
 
