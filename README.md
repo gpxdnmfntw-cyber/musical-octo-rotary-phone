@@ -32,6 +32,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `include/stdg/solver/` | KINSOL wrapper, vector adapter, block-Jacobi and dense-LU preconditioning, D17 scaling helper (`scaling.hpp`) |
 | `include/stdg/euler/` | Quasi-1D single-phase Euler kernels: state, EOS concept, fluctuations, element residual, dual numbers |
 | `include/stdg/net/` | Pipe network input format, topology, components, boundary conditions, time series |
+| `include/stdg/jct/` | Junctions and volume nodes of single-phase pipe networks: port kernels (T6), critical-flow junction and open end (D18), `EulerNetwork` (network residual, exact Jacobian, D17 hooks), `NetworkStepper` (KINSOL per slab) |
 | `include/stdg/precond/` | Network preconditioner: block-line LU with low-rank couplings, junction Schur complement, reuse, D17 per-slab scaling (`slab_scaling.hpp`) |
 | `include/stdg/eos/if97/` | Reference IAPWS-IF97 and thermodynamic potentials (under `include/stdg/eos/`) |
 | `include/stdg/eos/surrogate_a/` | Candidate (A) Chebyshev EOS surrogate `s(rho,e)`, tables, jets, Euler adapter |
@@ -42,7 +43,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `src/net/` | Network parsing, build, layout, time series |
 | `src/precond/` | Network preconditioner kernels |
 | `src/solver/` | KINSOL wrapper, block-Jacobi, dense LU, solver context |
-| `tests/` | Test harness (`tests/test_util.hpp`) and per-module tests: `cheb`, `core`, `dg`, `eos`, `euler`, `geom`, `net`, `precond`, `solver`, `verify` |
+| `tests/` | Test harness (`tests/test_util.hpp`) and per-module tests: `cheb`, `core`, `dg`, `eos`, `euler`, `geom`, `jct`, `net`, `precond`, `solver`, `verify` |
 | `benchmarks/eos/` | EOS benchmark harness (`bench_eos`) and report script |
 | `cmake/Sundials.cmake` | Fetches and builds the pinned SUNDIALS; defines `stdg::sundials` |
 | `tools/ci/` | CI checks: `check_chebyshev_only.py` (D15) and `check_readme_sync.py` (README entries) |
@@ -57,7 +58,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `docs/verification/` | Verification case definitions (`L1.md`) |
 | `docs/eos/` | EOS benchmark protocol |
 | `docs/examples/` | Example input files (`docs/examples/net/`: networks) |
-| `app/apr1400/` | APR1400 application: plant inputs and data, steady-state driver, validation targets. So far only `app/apr1400/validation/steady-state.md` (DCD steady-state target values and the 1 % acceptance metric) |
+| `app/apr1400/` | APR1400 application: plant inputs and data, steady-state driver, validation targets. So far `app/apr1400/validation/steady-state.md` (DCD steady-state target values and the 1 % acceptance metric) and `app/apr1400/primary.net` (primary-system network, from WP-DATA #98; loaded by `tests/jct`) |
 | `.github/` | CI workflow and pull request template |
 
 ## Build and test
@@ -117,6 +118,7 @@ Some scripts import further packages (for example `iapws` in the T3 checks); ins
 - [docs/euler.md](docs/euler.md): quasi-1D Euler kernels (L1-A).
 - [docs/net-format.md](docs/net-format.md): network input format `stdg-net 1` (L1-C); examples in [docs/examples/net/](docs/examples/net/).
 - [docs/precond.md](docs/precond.md): network preconditioner (L1-E).
+- [docs/jct.md](docs/jct.md): junctions, volume nodes, open ends and critical-flow junctions of single-phase pipe networks (WP-JCT).
 - [docs/verification/L1.md](docs/verification/L1.md): L1 verification cases, norms and orders.
 - [docs/eos/benchmark-protocol.md](docs/eos/benchmark-protocol.md): EOS benchmark protocol.
 - [data/decay_heat/README.md](data/decay_heat/README.md) and [tools/decay_heat/README.md](tools/decay_heat/README.md): decay-heat data and its generator.

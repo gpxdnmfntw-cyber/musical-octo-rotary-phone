@@ -1,0 +1,330 @@
+stdg-net 1
+# APR1400 primary loop, sketch 2 (WP-DATA, issue #79; PR #98 review and ADR 0023 / PLAN.md D23 applied).
+# Geometry and component data come from app/apr1400/plant.kv (DCD Tier 2 Rev 3, ADAMS ML18228A651
+# Tables 4.4-8, 4.4-9 and ML18228A652 Tables 5.1.1-3, 5.4.1-1, 5.4.2-1, 5.4.10-1); values derived here
+# are listed in app/apr1400/README.md.
+#
+# What this is: two loops, each with one hot leg, one steam generator (one equivalent U-tube pipe
+# holding all 13,102 tubes), two suction legs, two RCPs and two discharge legs; the reactor vessel as
+# downcomer, lower plenum, core, ONE unheated bypass channel, outlet plenum and an upper-head stub;
+# the pressurizer on a surge line from the Loop 2 hot leg (nozzle at mid hot leg, assumed).
+# Not included: secondary side, spray line, heaters, form losses (K values not public, no k=
+# attributes; bends and vessel losses are computed or calibrated by the solver, ADR 0023 s2).
+# D23 choices adopted:
+#   - U-tube: two straight legs of 7.98 m and a semicircle of radius 1.507 m (same 20.7 m length, apex 11.54 m).
+#   - Vessel volume not itemised in DCD T4.4-8 (65.28 m3) is spread over the three elevation gaps in
+#     proportion to height, as volume without resistance, minus the volume of the bypass pipe (part of it):
+#       gap lower plenum -> core (-6.28 .. -5.36 m): 12.05409 m3, in LP
+#       gap core -> outlet plenum (-1.55 .. -0.83 m): 9.433636 m3, in UP
+#       gap outlet plenum -> top head (0.58 .. 3.87 m): 43.106474 m3, in UH
+#     Pipe volumes (A x L) not equal to the tabulated region volumes (downcomer, core) are carried by the
+#     adjoining node, so the vessel adds up to 164.48 m3 (tests/net checks this).
+#   - Bypass: one unheated channel LP -> UP in parallel with the core; flow area 0.18 m2 ASSUMED
+#     (equal velocity to the core at 3.0/97 of the core flow, ADR 0023 U6); length taken as the core length.
+#   - Roughness 0.05 mm on the reactor coolant pipes: ASSUMED (ADR 0023 U2). SG tubes, core and vessel
+#     channels carry none (hydraulically smooth).
+#   - All four 30 in elbows of each pump (1 x 50 deg, 2 x 90 deg, 1 x 44 deg 10 min, DCD T4.4-6) are on the
+#     suction leg; the discharge leg is straight. The elbows are not placed in the geometry (plan layout
+#     not public): the solver's bend model takes them from plant.kv (fittings.*), the leg here is one run.
+#   - SG primary volume: plenums + tube pipe = 86.81 m3 (DCD T5.1.1-3) each, see the plenum lines.
+#   - RCP: PLACEHOLDER, see the pump lines. The WP-PUMP homologous model (PR #114) is not yet in the
+#     net format; a constant dp at the rated point stands in.
+# Elevations: z = 0 is the reactor vessel nozzle centreline (DCD reference); gravity is -z.
+# Plan-view positions are NOT public: each pipe is laid out in the x-z plane from its own origin
+# with its tabulated length and elevation change; volumes and pumps carry the elevation offsets.
+# Flow direction in every pipe: RV -> hot leg -> SG -> suction leg -> pump -> discharge leg -> RV.
+
+gravity 0 0 -9.80665
+# ---- hot legs: 42 in ID, 4.3 m, centreline z = 0.10 (mid of the tabulated -0.53 .. 0.73 envelope)
+pipe HL1
+  point 0 0 0.1
+  point 4.3 0 0.1
+  area const 0.893832
+  dh 1.0668
+  roughness 5e-5   # ASSUMED 0.05 mm (not public, ADR 0023 U2)
+  degree 4
+  h_max 1.1
+endpipe
+# Loop 2 hot leg split at an ASSUMED surge-nozzle position (mid-length; position not public)
+pipe HL2A
+  point 0 0 0.1
+  point 2.15 0 0.1
+  area const 0.893832
+  dh 1.0668
+  roughness 5e-5   # ASSUMED 0.05 mm (not public, ADR 0023 U2)
+  degree 4
+  h_max 1.1
+endpipe
+pipe HL2B
+  point 2.15 0 0.1
+  point 4.3 0 0.1
+  area const 0.893832
+  dh 1.0668
+  roughness 5e-5   # ASSUMED 0.05 mm (not public, ADR 0023 U2)
+  degree 4
+  h_max 1.1
+endpipe
+# ---- steam generator 1: equivalent single U-tube, A = 13,102 x pi/4 (16.9164 mm)^2 = 2.944716 m2, L = 20.69438 m
+# (DCD flow path 20.7 m): tubesheet z = 2.05, legs 7.98 m, semicircle R = 1.507 m, apex 11.54 m (D23); smooth wall
+pipe TUBES1
+  point 0 0 2.05
+  point 0 0 2.848
+  point 0 0 3.646
+  point 0 0 4.444
+  point 0 0 5.242
+  point 0 0 6.04
+  point 0 0 6.838
+  point 0 0 7.636
+  point 0 0 8.434
+  point 0 0 9.232
+  point 0 0 10.03
+  point 0.012893 0 10.226703
+  point 0.05135 0 10.42004
+  point 0.114714 0 10.606704
+  point 0.2019 0 10.7835
+  point 0.311417 0 10.947403
+  point 0.44139 0 11.09561
+  point 0.589597 0 11.225583
+  point 0.7535 0 11.3351
+  point 0.930296 0 11.422286
+  point 1.11696 0 11.48565
+  point 1.310297 0 11.524107
+  point 1.507 0 11.537
+  point 1.703703 0 11.524107
+  point 1.89704 0 11.48565
+  point 2.083704 0 11.422286
+  point 2.2605 0 11.3351
+  point 2.424403 0 11.225583
+  point 2.57261 0 11.09561
+  point 2.702583 0 10.947403
+  point 2.8121 0 10.7835
+  point 2.899286 0 10.606704
+  point 2.96265 0 10.42004
+  point 3.001107 0 10.226703
+  point 3.014 0 10.03
+  point 3.014 0 9.232
+  point 3.014 0 8.434
+  point 3.014 0 7.636
+  point 3.014 0 6.838
+  point 3.014 0 6.04
+  point 3.014 0 5.242
+  point 3.014 0 4.444
+  point 3.014 0 3.646
+  point 3.014 0 2.848
+  point 3.014 0 2.05
+  fit_tol 1e-5
+  break_at 7.98
+  break_at 12.71438
+  area const 2.944716
+  dh 0.016916
+  degree 6
+  h_max 1.0
+endpipe
+# ---- steam generator 2: equivalent single U-tube, A = 13,102 x pi/4 (16.9164 mm)^2 = 2.944716 m2, L = 20.69438 m
+# (DCD flow path 20.7 m): tubesheet z = 2.05, legs 7.98 m, semicircle R = 1.507 m, apex 11.54 m (D23); smooth wall
+pipe TUBES2
+  point 0 0 2.05
+  point 0 0 2.848
+  point 0 0 3.646
+  point 0 0 4.444
+  point 0 0 5.242
+  point 0 0 6.04
+  point 0 0 6.838
+  point 0 0 7.636
+  point 0 0 8.434
+  point 0 0 9.232
+  point 0 0 10.03
+  point 0.012893 0 10.226703
+  point 0.05135 0 10.42004
+  point 0.114714 0 10.606704
+  point 0.2019 0 10.7835
+  point 0.311417 0 10.947403
+  point 0.44139 0 11.09561
+  point 0.589597 0 11.225583
+  point 0.7535 0 11.3351
+  point 0.930296 0 11.422286
+  point 1.11696 0 11.48565
+  point 1.310297 0 11.524107
+  point 1.507 0 11.537
+  point 1.703703 0 11.524107
+  point 1.89704 0 11.48565
+  point 2.083704 0 11.422286
+  point 2.2605 0 11.3351
+  point 2.424403 0 11.225583
+  point 2.57261 0 11.09561
+  point 2.702583 0 10.947403
+  point 2.8121 0 10.7835
+  point 2.899286 0 10.606704
+  point 2.96265 0 10.42004
+  point 3.001107 0 10.226703
+  point 3.014 0 10.03
+  point 3.014 0 9.232
+  point 3.014 0 8.434
+  point 3.014 0 7.636
+  point 3.014 0 6.838
+  point 3.014 0 6.04
+  point 3.014 0 5.242
+  point 3.014 0 4.444
+  point 3.014 0 3.646
+  point 3.014 0 2.848
+  point 3.014 0 2.05
+  fit_tol 1e-5
+  break_at 7.98
+  break_at 12.71438
+  area const 2.944716
+  dh 0.016916
+  degree 6
+  h_max 1.0
+endpipe
+# ---- suction legs: 7.67 m, end z = -2.66 m is the centreline of the LOW RUN (not a pump nozzle elevation, not public);
+# carry the four 30 in elbows of the pump (not placed, see header)
+pipe SL1A
+  point 0 0 -0.08
+  point 7.2231 0 -2.66
+  area const 0.456037
+  dh 0.762
+  roughness 5e-5   # ASSUMED 0.05 mm (not public, ADR 0023 U2)
+  degree 4
+  h_max 1.3
+endpipe
+pipe CL1A
+  point 0 0 0
+  point 5.88 0 0
+  area const 0.456037
+  dh 0.762
+  roughness 5e-5   # ASSUMED 0.05 mm (not public, ADR 0023 U2)
+  degree 4
+  h_max 1.0
+endpipe
+pipe SL1B
+  point 0 0 -0.08
+  point 7.2231 0 -2.66
+  area const 0.456037
+  dh 0.762
+  roughness 5e-5   # ASSUMED 0.05 mm (not public, ADR 0023 U2)
+  degree 4
+  h_max 1.3
+endpipe
+pipe CL1B
+  point 0 0 0
+  point 5.88 0 0
+  area const 0.456037
+  dh 0.762
+  roughness 5e-5   # ASSUMED 0.05 mm (not public, ADR 0023 U2)
+  degree 4
+  h_max 1.0
+endpipe
+pipe SL2A
+  point 0 0 -0.08
+  point 7.2231 0 -2.66
+  area const 0.456037
+  dh 0.762
+  roughness 5e-5   # ASSUMED 0.05 mm (not public, ADR 0023 U2)
+  degree 4
+  h_max 1.3
+endpipe
+pipe CL2A
+  point 0 0 0
+  point 5.88 0 0
+  area const 0.456037
+  dh 0.762
+  roughness 5e-5   # ASSUMED 0.05 mm (not public, ADR 0023 U2)
+  degree 4
+  h_max 1.0
+endpipe
+pipe SL2B
+  point 0 0 -0.08
+  point 7.2231 0 -2.66
+  area const 0.456037
+  dh 0.762
+  roughness 5e-5   # ASSUMED 0.05 mm (not public, ADR 0023 U2)
+  degree 4
+  h_max 1.3
+endpipe
+pipe CL2B
+  point 0 0 0
+  point 5.88 0 0
+  area const 0.456037
+  dh 0.762
+  roughness 5e-5   # ASSUMED 0.05 mm (not public, ADR 0023 U2)
+  degree 4
+  h_max 1.0
+endpipe
+# ---- surge line: 22.45 m, flow area 0.0520 m2 (DCD T4.4-8, the 0.56 ft2 value; gives 1.17 m3), rising from the Loop 2 hot leg to z = 6.08
+pipe SURGE
+  point 2.15 0 0.1
+  point 23.7889 0 6.08
+  area const 0.052
+  roughness 5e-5   # ASSUMED 0.05 mm (not public, ADR 0023 U2)
+  degree 4
+  h_max 3.8
+endpipe
+
+# ---- reactor vessel (D4 T4.4-8). Flow path: inlet nozzles/annulus top -> downcomer -> lower plenum
+# -> core || bypass -> outlet plenum (-> upper-head stub, a dead end).
+# downcomer: flow path 6.07 m, minimum flow area 3.14 m2; dh 0.46 m = 2 x annulus gap, DERIVED from shell ID 4.63 m and the area (assumption)
+pipe DC
+  point 0 0 0
+  point 0 0 -6.07
+  area const 3.14
+  dh 0.46
+  degree 4
+  h_max 1.5
+endpipe
+# core: active length 3.81 m, flow area 5.825 m2 (T4.1-1; T4.4-8 prints the System 80+ value 5.65), dh 0.01264 m
+pipe CORE
+  point 0 0 -5.36
+  point 0 0 -1.55
+  area const 5.825
+  dh 0.01264
+  degree 4
+  h_max 0.95
+endpipe
+# bypass: ONE unheated channel in parallel with the core, area ASSUMED, no heat; 3.0 % of vessel flow is the target (calibrated K)
+pipe BYP
+  point 0 0 -5.36
+  point 0 0 -1.55
+  area const 0.18
+  degree 4
+  h_max 0.95
+endpipe
+# outlet plenum to top head stub (dead end): flow area 0.72 m2 (T4.4-8 top head), 0.58 .. 3.87 m
+pipe UHP
+  point 0 0 0.58
+  point 0 0 3.87
+  area const 0.72
+  degree 4
+  h_max 1.7
+endpipe
+
+# ---- junction on the Loop 2 hot leg (surge nozzle)
+junction JSURGE HL2A:end HL2B:start SURGE:start
+
+# ---- vessel nodes. RV_IN: 4 inlet nozzles 2.36 m3 + downcomer volume outside the 6.07 m flow path
+# (14.0702 m3); LP: lower plenum 12.3 + gap 12.05409; UP: outlet plenum 12.51, outlet nozzles 2 x 1.21
+# (+0.57/-0.57 m), DVI nozzles 4 x 0.03 (0.53 m long, 2.21/1.99 m), gap 9.433636, core volume beyond A x L (0.90675);
+# UH: top head 13.26 + gap 43.106474 minus the stub pipe (2.3688). Nothing else.
+volume RV_IN V=16.4302 z=0 CL1A:end CL1B:end CL2A:end CL2B:end DC:start
+volume LP V=24.35409 z=-6.625 DC:end CORE:start BYP:start
+volume UP V=25.390386 z=-0.125 CORE:end BYP:end UHP:start HL1:start HL2A:start
+volume UH V=53.997674 z=4.97 UHP:end
+
+# ---- steam generator plenums: V = (86.81 - tube pipe volume 60.939072) / 2 = 12.935464 m3 each (D23: the 1.39 m3
+# missing from the DCD plenum value 12.31 goes to the plenums), mid-height z = 0.945 of the -0.16 .. 2.05 envelope
+volume SG1_IN V=12.935464 z=0.945 HL1:end TUBES1:start
+volume SG1_OUT V=12.935464 z=0.945 TUBES1:end SL1A:start SL1B:start
+volume SG2_IN V=12.935464 z=0.945 HL2B:end TUBES2:start
+volume SG2_OUT V=12.935464 z=0.945 TUBES2:end SL2A:start SL2B:start
+
+# ---- RCPs: PLACEHOLDER. Target (ADR 0023 s3): the WP-PUMP homologous model (PR #114) through the DCD
+# rated point (H = 109.7 m, Q = 7.671 m3/s, 1190 rpm, rho = 744.9 kg/m3), shape from a generic public set;
+# the net format has no such pump yet (pump statement takes dp=<series> only). Until it does, a constant
+# dp = rho g H = 744.9 x 9.80665 x 109.7 = 8.0136e5 Pa stands in. It is NOT a prediction: the DCD state is
+# at 91.7 % of rated flow (ADR 0023 E1). RCP heat input 24.6 MWt (D4 T4.4-9) is in plant.kv.
+pump P1A SL1A:end CL1A:start dp=8.0136e5
+pump P1B SL1B:end CL1B:start dp=8.0136e5
+pump P2A SL2A:end CL2A:start dp=8.0136e5
+pump P2B SL2B:end CL2B:start dp=8.0136e5
+
+# ---- pressurizer: 67.96 m3, centre z = 14.41 (derived from level top 14.14 m, area 4.69 m2)
+volume PZR V=67.96 z=14.41 SURGE:end

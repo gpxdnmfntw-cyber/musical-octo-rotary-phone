@@ -26,12 +26,18 @@ pipe <name>
                             # default: one element per segment (see below)
   roughness <m>             # absolute roughness, default 0
   dh <m>                    # constant hydraulic diameter; default sqrt(4 A/pi) (circular)
+  multiplicity <n>          # n identical parallel paths (positive integer), default 1
   area const <A>
   area linear <A0> <A1>     # linear in s over the pipe
   area cheb <c0> <c1> ...   # sum c_k T_k(xi), xi in [-1,1] over the pipe
   area piece <s0> <s1|end> const|linear|cheb ...   # repeatable; pieces must tile [0, L]
 endpipe
 ```
+
+`multiplicity n` declares that the pipe stands for n identical parallel paths (for example
+the tubes of a steam generator as one pipe): geometry and area are those of one path, and
+solvers multiply the end fluxes of the pipe by n where it meets a node (`stdg::jct`,
+[jct.md](jct.md)). `net::Pipe::multiplicity` carries it.
 
 An `area` line without `piece` covers the whole pipe. Pieces may be discontinuous (sudden
 area change); every piece edge, corner and centerline patch break is an element boundary

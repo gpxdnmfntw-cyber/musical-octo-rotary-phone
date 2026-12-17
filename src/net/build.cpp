@@ -267,6 +267,7 @@ Network build_network(const NetworkSpec& spec) {
     p.name = ps.name;
     p.line = ps.line;
     p.roughness = ps.roughness;
+    p.multiplicity = ps.multiplicity;
     if (ps.points.size() < 2 || ps.area.empty() || ps.degree < 1) {
       d.err(ps.line, "pipe '" + ps.name + "': needs >= 2 points, an area law and degree >= 1");
       net.pipes.push_back(std::move(p));

@@ -1,0 +1,393 @@
+// Network residual of SystemSlab pipes with junctions and volume nodes (WP-JCT, issue #87):
+// exact Jacobian blocks against differences of the residual, conservation of mass and energy
+// over the network to round-off at every state (T6 Prop 4.2), the status channel (D19), the
+// multiplicity identity (n tubes by multiplicity = n explicit tubes), the D33 loss derivative.
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include <random>
+#include <vector>
+
+#include "jct_cases.hpp"
+#include "test_util.hpp"
+
+using namespace stdg;
+using namespace jct_test;
+
+namespace {
+
+constexpr std::size_t N = 2;
+using Net = jct::EulerNetwork<euler::ideal_gas, N>;
+
+// Closed network without gravity: loop V1 -> P1 -> J (direct) -> P2 -> V2 -> P4 -> V3 -> P5 ->
+// V1, branch J -> P3 -> V3, closed stub P6 at V2. Area changes at every node, form losses.
+const char* closed_net = R"(stdg-net 1
+gravity 0 0 0
+pipe P1
+  point 0 0 0
+  point 1 0 0
+  area const 0.5
+  degree 2
+  elements 3
+endpipe
+pipe P2
+  point 1 0 0
+  point 2 0 0
+  area linear 0.3 0.25
+  degree 2
+  elements 2
+endpipe
+pipe P3
+  point 1 0 0
+  point 1 1 0
+  area const 0.2
+  degree 2
+  elements 2
+endpipe
+pipe P4
+  point 2 0 0
+  point 2 1 0
+  area const 0.4
+  degree 2
+  elements 3
+endpipe
+pipe P5
+  point 2 1 0
+  point 0 1 0
+  point 0 0 0
+  corner 1
+  area const 0.35
+  degree 2
+  elements 4
+endpipe
+pipe P6
+  point 2 0 0
+  point 2.5 0 0
+  area const 0.1
+  degree 2
+  elements 2
+endpipe
+volume V1 V=0.2 P5:end k_in=0.3 P1:start k_out=0.5
+junction J P1:end P2:start k=0.2 P3:start k_in=0.4 k_out=0.7
+volume V2 V=0.3 P2:end P4:start P6:start
+volume V3 V=0.25 P3:end P4:end k=1.1 P5:start
+wall W P6:end
+)";
+
+// Open network with gravity and every component: reservoir open end, massflow inlet, pump
+// placeholder, direct junction, volume nodes at offset elevations, critical-flow junction.
+const char* open_net = R"(stdg-net 1
+gravity 0 0 -9.80665
+pipe A
+  point 0 0 0
+  point 1 0 0.5
+  area const 0.5
+  degree 2
+  elements 2
+endpipe
+pipe B
+  point 1 0 0.5
+  point 2 0 0.5
+  area const 0.3
+  degree 2
+  elements 2
+endpipe
+pipe C
+  point 2 0 0.5
+  point 3 0 0.5
+  area const 0.3
+  degree 2
+  elements 2
+endpipe
+pipe D
+  point 3 0 0.5
+  point 3 0 -0.5
+  area const 0.25
+  degree 2
+  elements 2
+endpipe
+pipe F
+  point 3 0 0.5
+  point 4 0 0.5
+  area const 0.2
+  degree 2
+  elements 2
+endpipe
+pipe G
+  point 0 1 0
+  point 0 0 0
+  area const 0.15
+  degree 2
+  elements 2
+endpipe
+reservoir R A:start p=1.02e5 T=300
+volume V1 V=0.2 z=0.6 A:end k_in=0.3 B:start k_out=0.5 G:end
+pump PU B:end C:start dp=2000
+junction J C:end D:start k=0.2 F:start
+massflow M D:end mdot=-0.3 T=290
+volume V2 V=0.3 z=0.4 F:end
+massflow M2 G:start mdot=3 T=310
+)";
+
+real rho_of_T(real p, real T) { return p / (287.0 * T); }
+
+/// A smooth state with flow, plus random coefficient noise; node and star unknowns near it.
+std::vector<real> random_state(Net& nt, unsigned seed, real noise, bool vary_by_pipe = true) {
+  std::mt19937 gen(seed);
+  std::uniform_real_distribution<real> U(-1, 1);
+  const euler::ideal_gas eos{1.4};
+  nt.set_initial(
+      [&](std::size_t pipe, real s, const dg::svec<2>& a) {
+        const real p = vary_by_pipe ? static_cast<real>(pipe) : 0;
+        const real rho = 1.2 * (1 + 0.05 * std::sin(2 * s + p));
+        // Flow along +s everywhere, |u| >= 17 m/s: no port velocity near the upwind switch
+        // u* = 0 within the difference steps of jacobian_error (the residual has a kink there).
+        const real u = 25 + 8 * std::cos(s + 0.3 * p);
+        const real pr = 1e5 * (1 + 0.02 * std::cos(3 * s + p));
+        return euler::to_conservative(eos, rho, u, pr, a[0]);
+      },
+      [&](std::size_t j) { return std::array<real, 2>{1.18 + 0.01 * static_cast<real>(j), 1.01e5}; });
+  std::vector<real> X(nt.size()), M(nt.size());
+  nt.set_dt(2e-3);
+  nt.initial_guess(X);
+  nt.magnitude(M);
+  for (std::size_t i = 0; i < X.size(); ++i) X[i] += noise * U(gen) * (std::abs(X[i]) > 0 ? std::abs(X[i]) : M[i]) * 0.1;
+  return X;
+}
+
+std::vector<std::size_t> all_columns(std::size_t n) {
+  std::vector<std::size_t> c(n);
+  for (std::size_t i = 0; i < n; ++i) c[i] = i;
+  return c;
+}
+
+}  // namespace
+
+STDG_TEST(jacobian_closed_network) {
+  const auto net = build(closed_net);
+  Net nt(net, euler::ideal_gas{1.4});
+  const auto X = random_state(nt, 1, 0.05);
+  std::vector<real> M(nt.size());
+  nt.magnitude(M);
+  const real e = jacobian_error(nt, X, all_columns(nt.size()), M);
+  std::printf("  closed network (%zu unknowns): |J - D| / uncertainty(D) %.2e\n", nt.size(), e);
+  STDG_CHECK(e <= 1);
+}
+
+STDG_TEST(jacobian_open_network_all_components) {
+  const auto net = build(open_net);
+  jct::NetworkOptions opt;
+  opt.density_from_temperature = rho_of_T;
+  opt.massflow_density = [](real T) { return rho_of_T(1e5, T); };
+  auto gc = std::make_shared<jct::ChebyshevSurface>(jct::ChebyshevSurface::interpolate(
+      [](real p0, real h0) {
+        const real g = 1.4, rho0 = g * p0 / ((g - 1) * h0), c0 = std::sqrt((g - 1) * h0);
+        return rho0 * c0 * std::pow(2 / (g + 1), (g + 1) / (2 * (g - 1)));
+      },
+      5e4, 2e5, 2e5, 5e5, 10, 10));
+  opt.critical_flow.push_back({"V2", 0.01, 0.7, gc, [](real) { return 0.5e5; }, [](real) { return 1.0; }});
+  Net nt(net, euler::ideal_gas{1.4}, opt);
+  STDG_CHECK(nt.node(nt.node_index("PU")).model == jct::NodeModel::pump);
+  STDG_CHECK(nt.node(nt.node_index("J")).model == jct::NodeModel::direct);
+  STDG_CHECK(nt.node(nt.node_index("R")).model == jct::NodeModel::open_end);
+  auto X = random_state(nt, 2, 0.05);
+  // Mass flux of the critical-flow junction away from its donor switch at g = 0.
+  const auto& v2 = nt.node(nt.node_index("V2"));
+  for (std::size_t k = 0; k < Net::n1; ++k) X[v2.offset + v2.cfj[0].off + k] = 100.0 + 10.0 * static_cast<real>(k);
+  std::vector<real> M(nt.size());
+  nt.magnitude(M);
+  const real e = jacobian_error(nt, X, all_columns(nt.size()), M);
+  std::printf("  open network (%zu unknowns, gravity, pump, open end, massflow, critical flow): %.2e\n", nt.size(), e);
+  STDG_CHECK(e <= 1);
+  // Open-end sonic branch and reverse flow: reservoir far below and above.
+}
+
+STDG_TEST(conservation_closed_network) {
+  const auto net = build(closed_net);
+  Net nt(net, euler::ideal_gas{1.4});
+  // Round-off bound of the totals (D17): gamma_n with n the operation count of a residual entry.
+  const real gamma = solver::rounding_bound(static_cast<long>(Net::operation_count()));
+  for (unsigned seed = 3; seed < 6; ++seed) {
+    const auto X = random_state(nt, seed, 0.1);
+    std::vector<real> R(nt.size());
+    nt.residual(X, R);
+    const auto rt = nt.residual_totals(X, R);
+    const auto before = nt.totals();
+    nt.accept(X);
+    const auto after = nt.totals();
+    const real dm = after[0] - before[0] - rt[0], de = after[1] - before[1] - rt[1];
+    std::printf("  seed %u: mass defect %.2e (of %.3e), energy defect %.2e (of %.3e); dmass %.2e\n", seed, dm,
+                before[0], de, before[1], after[0] - before[0]);
+    STDG_CHECK(std::abs(dm) <= gamma * before[0]);
+    STDG_CHECK(std::abs(de) <= gamma * before[1]);
+  }
+}
+
+STDG_TEST(conservation_open_network_mass) {
+  const auto net = build(open_net);
+  jct::NetworkOptions opt;
+  opt.density_from_temperature = rho_of_T;
+  opt.massflow_density = [](real T) { return rho_of_T(1e5, T); };
+  auto gc = std::make_shared<jct::ChebyshevSurface>(
+      jct::ChebyshevSurface::interpolate([](real p0, real) { return 1e-3 * p0; }, 5e4, 2e5, 2e5, 5e5, 4, 4));
+  opt.critical_flow.push_back({"V2", 0.01, 0.7, gc, [](real) { return 0.5e5; }, [](real) { return 1.0; }});
+  Net nt(net, euler::ideal_gas{1.4}, opt);
+  const real gamma = solver::rounding_bound(static_cast<long>(Net::operation_count()));
+  const auto X = random_state(nt, 7, 0.1);
+  std::vector<real> R(nt.size());
+  nt.residual(X, R);
+  const auto rt = nt.residual_totals(X, R);
+  const auto before = nt.totals();
+  nt.accept(X);
+  const auto after = nt.totals();
+  const real dm = after[0] - before[0] - rt[0];
+  std::printf("  open network with gravity: mass defect %.2e (of %.3e; change %.2e)\n", dm, before[0], after[0] - before[0]);
+  STDG_CHECK(std::abs(dm) <= gamma * before[0]);
+}
+
+STDG_TEST(inadmissible_state_is_reported) {
+  const auto net = build(closed_net);
+  Net nt(net, euler::ideal_gas{1.4});
+  auto X = random_state(nt, 8, 0.0);
+  const auto& v1 = nt.node(nt.node_index("V1"));
+  X[v1.offset] = -1.0;  // negative node density (D19)
+  std::vector<real> R(nt.size());
+  bool thrown = false;
+  try {
+    nt.residual(X, R);
+  } catch (const dg::InadmissibleState&) {
+    thrown = true;
+  }
+  STDG_CHECK(thrown);
+}
+
+// D33: exact d R / d K of a port loss coefficient against a difference in K.
+STDG_TEST(loss_coefficient_derivative) {
+  const auto net = build(closed_net);
+  Net nt(net, euler::ideal_gas{1.4});
+  const auto X = random_state(nt, 9, 0.05);
+  const auto& jn = nt.node(nt.node_index("J"));
+  const std::size_t conn = jn.ports[2].connection;  // P3:start k_in=0.4 k_out=0.7
+  std::vector<real> dkin(nt.size()), dkout(nt.size());
+  nt.loss_derivative(X, conn, dkin, dkout);
+  // Difference: rebuild with k_in and k_out moved by +-h.
+  auto with_k = [&](real ki, real ko) {
+    auto spec = net::parse_network(closed_net, "test");
+    for (auto& n : spec.nodes)
+      if (n.name == "J") {
+        n.connections[2].k_in = ki;
+        n.connections[2].k_out = ko;
+      }
+    const auto nw = net::build_network(spec);
+    Net n2(nw, euler::ideal_gas{1.4});
+    random_state(n2, 9, 0.05);
+    std::vector<real> R(n2.size());
+    n2.residual(X, R);
+    return R;
+  };
+  // Fourth-order difference in K with its uncertainty, as in jacobian_error: truncation
+  // estimate |D_h - D_2h| plus the stencil rounding 1.5 gamma_n T_i / h, T = |J| |U|.
+  const real h = std::pow(std::numeric_limits<real>::epsilon(), 0.2);
+  const auto r1 = with_k(0.4 + 2 * h, 0.7 + 2 * h), r2 = with_k(0.4 + h, 0.7 + h), r3 = with_k(0.4 - h, 0.7 - h),
+             r4 = with_k(0.4 - 2 * h, 0.7 - 2 * h), r0 = with_k(0.4 + 4 * h, 0.7 + 4 * h),
+             r5 = with_k(0.4 - 4 * h, 0.7 - 4 * h);
+  precond::NetworkMatrix J(nt.structure());
+  nt.jacobian(X, J);
+  std::vector<real> aX(X.size()), T(X.size());
+  for (std::size_t i = 0; i < X.size(); ++i) aX[i] = std::abs(X[i]);
+  J.abs_apply(aX, T);
+  const real gam = solver::rounding_bound(static_cast<long>(Net::operation_count()));
+  real worst = 0, ref = 0, nz = 0;
+  for (std::size_t i = 0; i < X.size(); ++i) {
+    const real d1 = (-r1[i] + 8 * r2[i] - 8 * r3[i] + r4[i]) / (12 * h);
+    const real d2 = (-r0[i] + 8 * r1[i] - 8 * r4[i] + r5[i]) / (24 * h);
+    const real exact = dkin[i] + dkout[i];
+    ref = std::max(ref, std::abs(exact));
+    if (exact != 0) ++nz;
+    const real err = std::abs(d1 - exact);
+    if (err > 0) worst = std::max(worst, err / (std::abs(d1 - d2) + 1.5 * gam * T[i] / h));
+  }
+  std::printf("  dR/dK: max |exact - D| / uncertainty(D) %.2e, max |dR/dK| %.2e, %g nonzero rows\n", worst, ref, nz);
+  STDG_CHECK(ref > 0 && worst <= 1);
+}
+
+// Issue #87: a bundle of n tubes by multiplicity gives the same residual as n explicit tubes
+// at the replicated state, row by row.
+STDG_TEST(multiplicity_equals_explicit_tubes) {
+  auto text = [](bool mult) {
+    std::string s = "stdg-net 1\ngravity 0 0 -9.80665\n";
+    const int n = mult ? 1 : 3;
+    for (int k = 0; k < n; ++k) {
+      s += "pipe T" + std::to_string(k) + "\n  point 0 0 0\n  point 0 0 2\n  point 1 0 2\n  corner 1\n";
+      s += "  area const 0.1\n  degree 2\n  elements 4\n";
+      if (mult) s += "  multiplicity 3\n";
+      s += "endpipe\n";
+    }
+    s += "pipe RET\n  point 1 0 2\n  point 1 0 0\n  point 0 0 0\n  corner 1\n  area const 0.4\n  degree 2\n  elements 3\nendpipe\n";
+    s += "volume VA V=0.3 z=0";
+    for (int k = 0; k < n; ++k) s += " T" + std::to_string(k) + ":start k_out=0.4";
+    s += " RET:end\nvolume VB V=0.2 z=2";
+    for (int k = 0; k < n; ++k) s += " T" + std::to_string(k) + ":end k_in=0.9";
+    s += " RET:start\n";
+    return s;
+  };
+  const auto nm = build(text(true)), ne = build(text(false));
+  Net M(nm, euler::ideal_gas{1.4}), E(ne, euler::ideal_gas{1.4});
+  auto XM = random_state(M, 11, 0.05, false);
+  random_state(E, 11, 0.0, false);
+  // Replicate: tube state x3, node states as they are.
+  std::vector<real> XE(E.size());
+  auto copy = [](std::span<const real> a, std::span<real> b) { std::copy(a.begin(), a.end(), b.begin()); };
+  for (std::size_t k = 0; k < 3; ++k) copy(M.of_pipe(XM, 0), std::span<real>(XE).subspan(E.pipe_offset(k), M.of_pipe(XM, 0).size()));
+  copy(M.of_pipe(XM, 1), std::span<real>(XE).subspan(E.pipe_offset(3), M.of_pipe(XM, 1).size()));
+  for (std::size_t j = 0; j < 2; ++j) {
+    const auto um = M.of_node(XM, j);
+    std::copy(um.begin(), um.end(), XE.begin() + static_cast<std::ptrdiff_t>(E.node(j).offset));
+  }
+  std::vector<real> RM(M.size()), RE(E.size());
+  M.residual(XM, RM);
+  E.residual(XE, RE);
+  real err = 0, ref = 0;
+  auto cmp = [&](std::span<const real> a, std::span<const real> b) {
+    for (std::size_t i = 0; i < a.size(); ++i) {
+      err = std::max(err, std::abs(a[i] - b[i]));
+      ref = std::max(ref, std::abs(a[i]));
+    }
+  };
+  for (std::size_t k = 0; k < 3; ++k) cmp(std::span<const real>(RM).subspan(M.pipe_offset(0), M.of_pipe(XM, 0).size()), std::span<const real>(RE).subspan(E.pipe_offset(k), M.of_pipe(XM, 0).size()));
+  for (std::size_t j = 0; j < 2; ++j)
+    cmp(std::span<const real>(RM).subspan(M.node(j).offset, M.node(j).size),
+        std::span<const real>(RE).subspan(E.node(j).offset, E.node(j).size));
+  std::printf("  multiplicity 3 vs 3 explicit tubes: max row difference %.2e (rows up to %.2e)\n", err, ref);
+  STDG_CHECK(err <= solver::rounding_bound(4) * ref);  // node sums over <= 4 ports
+}
+
+STDG_TEST(face_area_jump_is_rejected) {
+  const char* text = R"(stdg-net 1
+pipe P
+  point 0 0 0
+  point 2 0 0
+  area piece 0 1 const 0.5
+  area piece 1 end const 0.25
+  degree 2
+endpipe
+volume A V=0.1 P:start
+volume B V=0.1 P:end
+)";
+  const auto nw = build(text);
+  bool thrown = false;
+  try {
+    Net nt(nw, euler::ideal_gas{1.4});
+  } catch (const contract_violation&) {
+    thrown = true;
+  }
+  STDG_CHECK(thrown);
+  jct::NetworkOptions opt;
+  opt.allow_face_area_jumps = true;
+  Net nt(nw, euler::ideal_gas{1.4}, opt);
+  STDG_CHECK(nt.size() > 0);
+}
+
+int main() { return stdg::test::run_all(); }

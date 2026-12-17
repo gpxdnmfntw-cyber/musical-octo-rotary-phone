@@ -40,6 +40,10 @@ struct PipeSpec {
   std::size_t elements = 0;             ///< total elements (0: unspecified)
   real h_max = 0.0;                     ///< maximum element length (0: unspecified)
   real roughness = 0.0;                 ///< absolute wall roughness [m]
+  /// Number of identical parallel flow paths the pipe stands for (steam generator tubes, core
+  /// subchannels): the area law is that of ONE path and the fluxes at its ends are multiplied
+  /// by this count in the node balances (WP-JCT, issue #87). Default 1.
+  std::size_t multiplicity = 1;
   std::optional<real> hydraulic_diameter;  ///< constant D_h [m]; default sqrt(4 A/pi) (circular)
   std::vector<AreaPiece> area;          ///< pieces tiling [0, length]; one piece may use s1 < 0
 };

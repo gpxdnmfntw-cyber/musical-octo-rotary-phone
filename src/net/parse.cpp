@@ -427,6 +427,11 @@ private:
         if (v < 0) err("roughness must be >= 0");
         else pipe_.roughness = v;
       }
+    } else if (k == "multiplicity") {
+      if (need(t, 2, "count")) {
+        if (!to_size(t[1], n) || n < 1) err("multiplicity must be a positive integer");
+        else pipe_.multiplicity = n;
+      }
     } else if (k == "dh") {
       if (need(t, 2, "metres") && num(t[1], v, "dh")) {
         if (!(v > 0)) err("dh must be > 0");

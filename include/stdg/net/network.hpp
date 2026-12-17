@@ -59,6 +59,7 @@ struct Pipe {
   geom::Centerline centerline;
   PipeMesh mesh;
   real roughness = 0.0;
+  std::size_t multiplicity = 1;     ///< identical parallel paths (PipeSpec::multiplicity)
   std::vector<AreaPiece> area;      ///< resolved pieces (s1 filled in), tiling [0, length]
   std::size_t first_element = 0;    ///< global id of element 0
   std::size_t conn_start = npos;    ///< connection at s = 0

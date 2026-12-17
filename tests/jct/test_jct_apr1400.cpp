@@ -1,0 +1,111 @@
+// The APR1400 primary system net (app/apr1400/primary.net, WP-DATA) as an EulerNetwork
+// (WP-JCT, issue #87): every node statement of the file gets a junction model (volume
+// nodes, the direct junction JSURGE, the four RCPs as pump placeholders until PR #114),
+// the residual is finite at a flowing hydrostatic water state, the network conserves mass
+// to round-off (T6 Prop 4.2), and the exact Jacobian agrees with differences of the
+// residual on all node columns and on sampled pipe columns.
+//
+// Model limits of this test (see docs/jct.md): the file declares degree 6 for the SG tubes
+// and 4 elsewhere; SystemSlab ties the time degree to the space degree and all ports of a
+// node share one padded tau-grid, so the network is built with N = 4 throughout. Water is
+// the stiffened gas of L1-A (IF97 enters with L2); pipe friction (`dh`, `roughness`) is not
+// part of the L1-B Euler law and is ignored.
+
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+#include <vector>
+
+#include "jct_cases.hpp"
+#include "test_util.hpp"
+
+using namespace stdg;
+using namespace jct_test;
+
+namespace {
+
+constexpr std::size_t N = 4;
+using Net = jct::EulerNetwork<euler::stiffened_gas, N>;
+
+net::Network load_primary() {
+  std::ifstream f(std::string(STDG_SOURCE_DIR) + "/app/apr1400/primary.net");
+  std::stringstream ss;
+  ss << f.rdbuf();
+  auto spec = net::parse_network(ss.str(), "primary.net");
+  for (auto& p : spec.pipes) p.degree = static_cast<int>(N);
+  return net::build_network(spec);
+}
+
+}  // namespace
+
+STDG_TEST(apr1400_primary_network) {
+  const auto nw = load_primary();
+  const euler::stiffened_gas water{};
+  Net nt(nw, water);
+  std::size_t vol = 0, direct = 0, pump = 0;
+  for (const auto& nd : nt.nodes()) {
+    vol += nd.model == jct::NodeModel::volume;
+    direct += nd.model == jct::NodeModel::direct;
+    pump += nd.model == jct::NodeModel::pump;
+  }
+  std::printf("  %zu pipes, %zu nodes (%zu volume, %zu direct, %zu pump placeholder), %zu unknowns\n", nt.num_pipes(),
+              nt.nodes().size(), vol, direct, pump, nt.size());
+  STDG_CHECK(vol == 9 && direct == 1 && pump == 4);
+  // Hydrostatic water at 745 kg/m3 about 15.5 MPa, flowing at 5 m/s along every pipe.
+  const real rho = 745, p0 = 15.5e6;
+  nt.set_initial(
+      [&](std::size_t, real s, const dg::svec<2>& a) {
+        return euler::to_conservative(water, rho * (1 + 1e-3 * std::sin(s)), 5.0, p0 - rho * a[1], a[0]);
+      },
+      [&](std::size_t j) { return std::array<real, 2>{rho, p0 - rho * nt.node(j).phi}; });
+  nt.set_dt(0.01);
+  std::vector<real> U(nt.size()), R(nt.size()), M(nt.size());
+  nt.initial_guess(U);
+  nt.magnitude(M);
+  nt.residual(U, R);
+  real rmax = 0;
+  bool finite = true;
+  for (const real r : R) {
+    finite = finite && std::isfinite(r);
+    rmax = std::max(rmax, std::abs(r));
+  }
+  STDG_CHECK(finite);
+  // Mass through the nodes and pumps: totals change = residual totals, to round-off.
+  const auto rt = nt.residual_totals(U, R);
+  const auto before = nt.totals();
+  nt.accept(U);
+  const auto after = nt.totals();
+  const real dm = after[0] - before[0] - rt[0];
+  std::printf("  |R|_inf %.3e; mass %.6e kg, defect %.2e\n", rmax, before[0], dm);
+  STDG_CHECK(std::abs(dm) <= solver::rounding_bound(static_cast<long>(Net::operation_count())) * before[0]);
+  // Exact Jacobian: all node columns, and every 5th column of the end elements of each pipe.
+  Net nt2(nw, water);
+  nt2.set_initial(
+      [&](std::size_t, real s, const dg::svec<2>& a) {
+        return euler::to_conservative(water, rho * (1 + 1e-3 * std::sin(s)), 5.0, p0 - rho * a[1], a[0]);
+      },
+      [&](std::size_t j) { return std::array<real, 2>{rho, p0 - rho * nt2.node(j).phi}; });
+  nt2.set_dt(0.01);
+  nt2.initial_guess(U);
+  std::vector<std::size_t> cols;
+  for (std::size_t p = 0; p < nt2.num_pipes(); ++p) {
+    const std::size_t off = nt2.pipe_offset(p), ne = static_cast<std::size_t>(nt2.pipe(p).elements());
+    for (std::size_t i = 0; i < Net::nb; i += 5) {
+      cols.push_back(off + i);
+      cols.push_back(off + (ne - 1) * Net::nb + i);
+    }
+  }
+  for (std::size_t j = 0; j < nt2.nodes().size(); ++j)
+    for (std::size_t i = 0; i < nt2.node(j).size; ++i) cols.push_back(nt2.node(j).offset + i);
+  // Difference steps: the D17 magnitudes scaled so that a step moves the pressure by about
+  // eps^(1/5) p (rho c^2 is the bulk modulus of the stiffened gas at the state).
+  const real c2 = water.gamma * (p0 + water.p_inf) / rho;
+  std::vector<real> S(M.size());
+  for (std::size_t i = 0; i < M.size(); ++i) S[i] = M[i] * p0 / (rho * c2);
+  const real e = jacobian_error(nt2, U, cols, S, true);
+  std::printf("  exact Jacobian on %zu columns: max |J - D| / uncertainty(D) %.2e\n", cols.size(), e);
+  STDG_CHECK(e <= 1);
+}
+
+int main() { return stdg::test::run_all(); }
