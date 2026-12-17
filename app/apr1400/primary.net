@@ -7,20 +7,20 @@ stdg-net 1
 # What this is: two loops, each with one hot leg, one steam generator (one equivalent U-tube pipe
 # holding all 13,102 tubes), two suction legs, two RCPs and two discharge legs; the reactor vessel as
 # downcomer, lower plenum, core, ONE unheated bypass channel, outlet plenum and an upper-head stub;
-# the pressurizer on a surge line from the Loop 2 hot leg (nozzle at mid hot leg, assumed).
+# the surge line from the Loop 2 hot leg (nozzle at mid hot leg, assumed) to the pressurizer pressure boundary (M1).
 # Not included: secondary side, spray line, heaters, form losses (K values not public, no k=
 # attributes; bends and vessel losses are computed or calibrated by the solver, ADR 0023 s2).
 # D23 choices adopted:
 #   - U-tube: two straight legs of 7.98 m and a semicircle of radius 1.507 m (same 20.7 m length, apex 11.54 m).
 #   - Vessel volume not itemised in DCD T4.4-8 (65.28 m3) is spread over the three elevation gaps in
 #     proportion to height, as volume without resistance, minus the volume of the bypass pipe (part of it):
-#       gap lower plenum -> core (-6.28 .. -5.36 m): 12.05409 m3, in LP
-#       gap core -> outlet plenum (-1.55 .. -0.83 m): 9.433636 m3, in UP
-#       gap outlet plenum -> top head (0.58 .. 3.87 m): 43.106474 m3, in UH
+#       gap lower plenum -> core (-6.28 .. -5.36 m): 12.057823 m3, in LP
+#       gap core -> outlet plenum (-1.55 .. -0.83 m): 9.436557 m3, in UP
+#       gap outlet plenum -> top head (0.58 .. 3.87 m): 43.119823 m3, in UH
 #     Pipe volumes (A x L) not equal to the tabulated region volumes (downcomer, core) are carried by the
 #     adjoining node, so the vessel adds up to 164.48 m3 (tests/net checks this).
-#   - Bypass: one unheated channel LP -> UP in parallel with the core; flow area 0.18 m2 ASSUMED
-#     (equal velocity to the core at 3.0/97 of the core flow, ADR 0023 U6); length taken as the core length.
+#   - Bypass: one unheated channel LP -> UP in parallel with the core; flow area 0.17475 m2 ASSUMED
+#     (3 % of the core flow area 5.825 m2, assumption U6; ADR 0071 s1); length taken as the core length.
 #   - Roughness 0.05 mm on the reactor coolant pipes: ASSUMED (ADR 0023 U2). SG tubes, core and vessel
 #     channels carry none (hydraulically smooth).
 #   - All four 30 in elbows of each pump (1 x 50 deg, 2 x 90 deg, 1 x 44 deg 10 min, DCD T4.4-6) are on the
@@ -117,10 +117,14 @@ pipe TUBES1
   fit_tol 1e-5
   break_at 7.98
   break_at 12.71438
-  area const 2.944716
+  # equal-area pieces: their edges are element boundaries, and the ends of the heated length 19.391 m
+  # (ADR 0069 s3, U10; unheated 0.65169 m at each end) are where the wall term jumps
+  area piece 0 0.65169 const 2.944716
+  area piece 0.65169 20.04269 const 2.944716
+  area piece 20.04269 end const 2.944716
   dh 0.016916
-  degree 6
-  h_max 1.0
+  degree 4     # N = 4 for the whole network (ADR 0066, ADR 0071 s3)
+  h_max 0.6    # ADR 0071 s3 (ruling B6 on #89); the gate is judged at h_max/2 (T8 R12)
 endpipe
 # ---- steam generator 2: equivalent single U-tube, A = 13,102 x pi/4 (16.9164 mm)^2 = 2.944716 m2, L = 20.69438 m
 # (DCD flow path 20.7 m): tubesheet z = 2.05, legs 7.98 m, semicircle R = 1.507 m, apex 11.54 m (D23); smooth wall
@@ -173,10 +177,14 @@ pipe TUBES2
   fit_tol 1e-5
   break_at 7.98
   break_at 12.71438
-  area const 2.944716
+  # equal-area pieces: their edges are element boundaries, and the ends of the heated length 19.391 m
+  # (ADR 0069 s3, U10; unheated 0.65169 m at each end) are where the wall term jumps
+  area piece 0 0.65169 const 2.944716
+  area piece 0.65169 20.04269 const 2.944716
+  area piece 20.04269 end const 2.944716
   dh 0.016916
-  degree 6
-  h_max 1.0
+  degree 4     # N = 4 for the whole network (ADR 0066, ADR 0071 s3)
+  h_max 0.6    # ADR 0071 s3 (ruling B6 on #89); the gate is judged at h_max/2 (T8 R12)
 endpipe
 # ---- suction legs: 7.67 m, end z = -2.66 m is the centreline of the LOW RUN (not a pump nozzle elevation, not public);
 # carry the four 30 in elbows of the pump (not placed, see header)
@@ -282,15 +290,18 @@ pipe CORE
   degree 4
   h_max 0.95
 endpipe
-# bypass: ONE unheated channel in parallel with the core, area ASSUMED, no heat; 3.0 % of vessel flow is the target (calibrated K)
+# bypass: ONE unheated channel in parallel with the core, no heat; 3.0 % of vessel flow is the target (calibrated K,
+# uniform over BYP with the BYP area as reference; only K/A^2 is identified and reported). Area ASSUMED (U6):
+# 3 % of the core flow area, 0.03 x 5.825 = 0.17475 m2 (ADR 0071 s1, ruling B4 on #89)
 pipe BYP
   point 0 0 -5.36
   point 0 0 -1.55
-  area const 0.18
+  area const 0.17475
   degree 4
   h_max 0.95
 endpipe
-# outlet plenum to top head stub (dead end): flow area 0.72 m2 (T4.4-8 top head), 0.58 .. 3.87 m
+# outlet plenum to top head stub (dead end): flow area 0.72 m2 (T4.4-8 top head), 0.58 .. 3.87 m. UHP with UH carries
+# no flow in the steady state: declared stagnant branch at the DCD hot-leg temperature A5 (U35; ADR 0070 s2)
 pipe UHP
   point 0 0 0.58
   point 0 0 3.87
@@ -305,13 +316,13 @@ endpipe
 junction JSURGE V=0.95354 z=0.1 HL2A:end HL2B:start SURGE:start
 
 # ---- vessel nodes. RV_IN: 4 inlet nozzles 2.36 m3 + downcomer volume outside the 6.07 m flow path
-# (14.0702 m3); LP: lower plenum 12.3 + gap 12.05409; UP: outlet plenum 12.51, outlet nozzles 2 x 1.21
-# (+0.57/-0.57 m), DVI nozzles 4 x 0.03 (0.53 m long, 2.21/1.99 m), gap 9.433636, core volume beyond A x L (0.90675);
-# UH: top head 13.26 + gap 43.106474 minus the stub pipe (2.3688). Nothing else.
+# (14.0702 m3); LP: lower plenum 12.3 + gap 12.057823; UP: outlet plenum 12.51, outlet nozzles 2 x 1.21
+# (+0.57/-0.57 m), DVI nozzles 4 x 0.03 (0.53 m long, 2.21/1.99 m), gap 9.436557, core volume beyond A x L (0.90675);
+# UH: top head 13.26 + gap 43.119823 minus the stub pipe (2.3688). Nothing else.
 volume RV_IN V=16.4302 z=0 CL1A:end CL1B:end CL2A:end CL2B:end DC:start
-volume LP V=24.35409 z=-6.625 DC:end CORE:start BYP:start
-volume UP V=25.390386 z=-0.125 CORE:end BYP:end UHP:start HL1:start HL2A:start
-volume UH V=53.997674 z=4.97 UHP:end
+volume LP V=24.357823 z=-6.625 DC:end CORE:start BYP:start
+volume UP V=25.393307 z=-0.125 CORE:end BYP:end UHP:start HL1:start HL2A:start
+volume UH V=54.011023 z=4.97 UHP:end
 
 # ---- steam generator plenums: V = (86.81 - tube pipe volume 60.939072) / 2 = 12.935464 m3 each (D23: the 1.39 m3
 # missing from the DCD plenum value 12.31 goes to the plenums), mid-height z = 0.945 of the -0.16 .. 2.05 envelope
@@ -333,5 +344,14 @@ pump P1B V=3.26 SL1B:end CL1B:start dp=8.0136e5
 pump P2A V=3.26 SL2A:end CL2A:start dp=8.0136e5
 pump P2B V=3.26 SL2B:end CL2B:start dp=8.0136e5
 
-# ---- pressurizer: 67.96 m3, centre z = 14.41 (derived from level top 14.14 m, area 4.69 m2)
-volume PZR V=67.96 z=14.41 SURGE:end
+# ---- pressurizer: pressure boundary at the upper end of the surge line (ADR 0070 s1, ruling B3 on #89; U1).
+# The pressurizer (67.96 m3, DCD T5.1.1-3) is not a node of the M1 flow model; it stays in the class G
+# accounting as a component volume (G4, G8; app/apr1400/m1). Reservoir data:
+#   T = T_sat(A3) = T_sat(15.513 MPa) = 618.009096 K                                  (IF97 Eq. 31)
+#   p = p(A3) + rho_sat g (z_level - z_SURGE:end)
+#     = 15.513e6 + 594.116709 x 9.80665 x (14.14 - 6.08) = 15.513e6 + 46959.93 = 15559959.93 Pa
+# with rho_sat = 594.116709 kg/m3 the saturated-liquid density at T_sat(A3) (IF97 region 1 at p_s(T)),
+# z_level = 14.14 m the full-power liquid level (plant.kv pzr.liquid_level_top_elevation) and
+# z_SURGE:end = 6.08 m. The column between them is stagnant saturated liquid (U1). SURGE carries no flow in
+# the steady state and is a declared stagnant branch with the reservoir temperature (U34; ADR 0070 s2).
+reservoir PZR p=15559959.93 T=618.009096 SURGE:end

@@ -52,15 +52,15 @@ struct Sink {
   static constexpr std::size_t n_fields = 2;
   static constexpr std::size_t n_params = 0;
   static constexpr long operation_count = 10;
-  template <class X>
-  [[nodiscard]] X heat(const std::array<X, 3>& q, const dg::PipePoint&, const dg::svec<2>& f,
+  template <class E, class X>
+  [[nodiscard]] X heat(const E&, const std::array<X, 3>& q, const dg::PipePoint&, const dg::svec<2>& f,
                        const std::array<X, 0>&) const {
     const X u = q[1] / q[0];
     const X T = (q[2] / q[0] - 0.5 * u * u) / cv;
     return f[0] * (X(f[1]) - T);
   }
 };
-static_assert(dg::WallHeat<Sink>);
+static_assert(dg::WallHeat<Sink, euler::ideal_gas>);
 
 using Law = dg::EulerSourceLaw<euler::ideal_gas, euler::constant_viscosity, Sink>;
 

@@ -573,12 +573,23 @@ STDG_TEST(circular_bend_curvature_and_elevation) {
 
 STDG_TEST(apr1400_primary_sketch) {
   // app/apr1400/primary.net (WP-DATA, sketch 2, ADR 0023): 2 loops, 4 RCPs, vessel, surge line, pressurizer
+  // as the pressure boundary at the surge-line end (ADR 0070)
   const Network net = load_network_file(STDG_APR1400_NET);
   check_invariants(net);
-  check_geometry(net);
+  // The bounds of check_geometry (elevation 1e-7 m, int g.t 1e-9) are for degree 6 on the
+  // U-bends. M1 runs the tubes at degree 4 with h_max 0.6 (ADR 0066, ADR 0071 s3), where the
+  // series reproduces the bend elevation to 4e-7 m; the geometry machinery is checked here
+  // with the tubes at degree 6.
+  {
+    NetworkSpec spec = parse_network_file(STDG_APR1400_NET);
+    for (auto& p : spec.pipes)
+      if (p.name.rfind("TUBES", 0) == 0) p.degree = 6;
+    check_geometry(build_network(spec));
+  }
   STDG_CHECK(net.count_nodes(NodeKind::pump) == 4);
-  // volumes: RV_IN, LP, UP, UH, SG in/out (x2), PZR
-  STDG_CHECK(net.count_nodes(NodeKind::volume) == 9);
+  // volumes: RV_IN, LP, UP, UH, SG in/out (x2); PZR is a reservoir
+  STDG_CHECK(net.count_nodes(NodeKind::volume) == 8);
+  STDG_CHECK(net.count_nodes(NodeKind::reservoir) == 1);
   STDG_CHECK(net.pipes.size() == 18);
   // tube pipe: DCD flow-path length 20.7 m (two legs of 7.98 m + semicircle R = 1.507 m = 20.694 m), net rise 0
   const Pipe& tube = net.pipes[net.pipe_index("TUBES1")];
@@ -619,7 +630,12 @@ STDG_TEST(apr1400_primary_sketch) {
   const Network n4 = load_network_file(STDG_APR1400_NET, BuildOptions{.degree = 4});
   STDG_CHECK(n4.degree == 4);
   for (const Pipe& p : n4.pipes) STDG_CHECK(p.mesh.degree == 4);
-  STDG_CHECK(!n4.notes.empty() && contains(n4.notes[0], "pipe 'TUBES1': degree 6 ignored, network degree 4 (run input)"));
+  // every pipe of primary.net is written at degree 4 (ADR 0071 s3), so a degree-4 run has no
+  // notes; a degree-2 run notes the first pipe
+  STDG_CHECK(n4.notes.empty());
+  const Network n2 = load_network_file(STDG_APR1400_NET, BuildOptions{.degree = 2});
+  STDG_CHECK(n2.degree == 2 && n2.notes.size() == n2.pipes.size());
+  STDG_CHECK(contains(n2.notes[0], "pipe 'HL1': degree 4 ignored, network degree 2 (run input)"));
 }
 
 int main() { return stdg::test::run_all(); }

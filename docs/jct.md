@@ -60,7 +60,7 @@ run (`net::BuildOptions::degree`): with it every pipe is meshed at that degree, 
 keys are ignored and `Network::notes` says which; without it the pipes must agree, and
 `EulerNetwork` rejects two that do not, naming both. The network must then have the degree N
 of `EulerNetwork<E, N>`. The APR1400 test gives N = 4 as the run input (`primary.net`
-declares TUBES degree 6; PR #153 changes the file).
+declares degree 4 for every pipe, ADR 0071 §3).
 
 **Area changes.** A flowing area change is a two-port node (T6 §2.3, §8.1): an area jump at a
 face inside a pipe beyond the rounding of the two area evaluations is rejected
@@ -243,7 +243,7 @@ The L1-E preconditioner tests (`tests/precond`) are unchanged and pass.
 `dg::EulerSourceLaw<E, V, W>` (`include/stdg/dg/euler_source_law.hpp`) is `EulerLaw<E>` plus
 pointwise sources, all explicit or counted loops (ADR 0052/0053):
 
-S(q, a) = (0, F_w(q; D_h, eps) + F_K(q; kappa, A), m q' + W.heat(q, point, f, theta)),  m = multiplier of the parameter `heat` (1 without)
+S(q, a) = (0, F_w(q; D_h, eps) + F_K(q; kappa, A), m q' + W.heat(eos, q, point, f, theta)),  m = multiplier of the parameter `heat` (1 without)
 
 - wall friction: `euler::wall_friction` of WP-FRIC (#119), Colebrook loop of at most 200
   monotone steps, `InadmissibleState` when it fails; viscosity `V` (`constant_viscosity`);
@@ -251,8 +251,10 @@ S(q, a) = (0, F_w(q; D_h, eps) + F_K(q; kappa, A), m q' + W.heat(q, point, f, th
   local area (`DistributedLoss`: K over [s0, s1], kappa = K/(s1-s0) (A/A_ref)^2, s0 and s1
   must be element breaks, `check_loss_breaks`);
 - prescribed heat rate q' (W/m), the core heat of D69;
-- one wall-heat slot `W` (concept `WallHeat`: `n_fields`, `n_params`, `operation_count`,
-  `heat(q, PipePoint, f, theta)` for real and `dual<3>`); `NoWallHeat` by default. A series
+- one wall-heat slot `W` (concept `WallHeat<W, E>`: `n_fields`, `n_params`, `operation_count`,
+  `heat(eos, q, PipePoint, f, theta)` for real, `dual<3>`, `dual<1>` and `std::complex<real>`, with
+  `eos` the law's own EOS (`EulerLaw::eos`), so one instance serves the pipe and the slot;
+  review of #178, point for #153 B2); `NoWallHeat` by default. A series
   wall (D69 B2) is a closed-form slot; WP-HSI provides a coupled one later.
 
 The auxiliary fields are (A, phi, D_h, eps, kappa, q', wall fields...) (`SourceField`); they

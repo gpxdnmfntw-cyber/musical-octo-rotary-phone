@@ -5,10 +5,12 @@
 // a flowing hydrostatic water state, the network conserves mass to round-off (T6 Prop 4.2),
 // the exact Jacobian agrees with differences of the residual on all node columns and on
 // sampled pipe columns, and the first slab from rest converges in a few Krylov iterations
-// (PR #150 review, B2).
+// (PR #150 review, B2). The pressurizer is the pressure boundary of gate M1, a reservoir at the
+// upper end of the surge line (ADR 0070, PR #153); the stiffened gas takes its density from
+// NetworkOptions::density_from_temperature, here the constant 745 kg/m3 of the test water.
 //
-// Model limits of this test (see docs/jct.md): the file declares degree 6 for the SG tubes
-// and 4 elsewhere; one degree per network solve, so the network degree N = 4 is given as a run
+// Model limits of this test (see docs/jct.md): the file declares degree 4 for every pipe
+// (ADR 0071 s3); one degree per network solve, so the network degree N = 4 is given as a run
 // input (net::BuildOptions::degree) and the degree keys are ignored. Water is
 // the stiffened gas of L1-A (IF97 enters with L2); pipe friction (`dh`, `roughness`) is not
 // part of the L1-B Euler law and is ignored.
@@ -31,6 +33,13 @@ namespace {
 constexpr std::size_t N = 4;
 using Net = jct::EulerNetwork<euler::stiffened_gas, N>;
 
+/// The stiffened gas has no temperature: the reservoir PZR gets the density of the test water.
+jct::NetworkOptions options() {
+  jct::NetworkOptions o;
+  o.density_from_temperature = [](real, real) { return 745.0; };
+  return o;
+}
+
 net::Network load_primary(bool pumps_off = false) {
   std::ifstream f(std::string(STDG_SOURCE_DIR) + "/app/apr1400/primary.net");
   std::stringstream ss;
@@ -39,8 +48,8 @@ net::Network load_primary(bool pumps_off = false) {
   if (pumps_off)
     for (auto& n : spec.nodes)
       if (n.kind == net::NodeKind::pump) n.params["dp"] = net::TimeSeries::constant(0.0);
-  // The network degree is a run input (ruling on #87, item 6): the file's degree keys
-  // (TUBES 6) are ignored and Network::notes says so.
+  // The network degree is a run input (ruling on #87, item 6). Every pipe of primary.net is
+  // written at degree 4 (ADR 0071 s3), so a degree-4 run ignores no degree key and has no notes.
   return net::build_network(spec, net::BuildOptions{.degree = static_cast<int>(N)});
 }
 
@@ -48,9 +57,9 @@ net::Network load_primary(bool pumps_off = false) {
 
 STDG_TEST(apr1400_primary_network) {
   const auto nw = load_primary();
-  STDG_CHECK(nw.degree == static_cast<int>(N) && !nw.notes.empty());
+  STDG_CHECK(nw.degree == static_cast<int>(N) && nw.notes.empty());
   const euler::stiffened_gas water{};
-  Net nt(nw, water);
+  Net nt(nw, water, options());
   std::size_t vol = 0, direct = 0, pump = 0;
   for (const auto& nd : nt.nodes()) {
     vol += nd.model == jct::NodeModel::volume;
@@ -59,7 +68,7 @@ STDG_TEST(apr1400_primary_network) {
   }
   std::printf("  %zu pipes, %zu nodes (%zu volume, %zu direct, %zu pump placeholder), %zu unknowns\n", nt.num_pipes(),
               nt.nodes().size(), vol, direct, pump, nt.size());
-  STDG_CHECK(vol == 10 && direct == 0 && pump == 4);  // JSURGE is a volume node
+  STDG_CHECK(vol == 9 && direct == 0 && pump == 4);  // JSURGE is a volume node; PZR a reservoir
   STDG_CHECK_CLOSE(nt.node(nt.node_index("P1A")).volume, 3.26, 0.0);
   // Hydrostatic water at 745 kg/m3 about 15.5 MPa, flowing at 5 m/s along every pipe.
   const real rho = 745, p0 = 15.5e6;
@@ -89,7 +98,7 @@ STDG_TEST(apr1400_primary_network) {
   std::printf("  |R|_inf %.3e; mass %.6e kg, defect %.2e\n", rmax, before[0], dm);
   STDG_CHECK(std::abs(dm) <= solver::rounding_bound(static_cast<long>(Net::operation_count())) * before[0]);
   // Exact Jacobian: all node columns, and every 5th column of the end elements of each pipe.
-  Net nt2(nw, water);
+  Net nt2(nw, water, options());
   nt2.set_initial(
       [&](std::size_t, real s, const dg::svec<2>& a) {
         return euler::to_conservative(water, rho * (1 + 1e-3 * std::sin(s)), 5.0, p0 - rho * a[1], a[0]);
@@ -118,20 +127,20 @@ STDG_TEST(apr1400_primary_network) {
 }
 
 // Start-up from rest (PR #150 review, B2): water at hydrostatic rest, pumps off (dp = 0), the
-// pressurizer 1 bar above hydrostatic, one slab of 0.05 s. A simulator meets zero throughput
+// pressurizer reservoir of primary.net (15.56 MPa at z = 6.08 m) about 1 bar above the
+// hydrostatic pressure there, one slab of 0.05 s. A simulator meets zero throughput
 // at every start-up, pump trip and coast-down. With the RCPs and JSURGE as V = 0 nodes the
 // Schur block was nearly singular at rest and this slab took 6 Newton and 902 Krylov
 // iterations; as volume nodes (T6 §8.4) it takes a few.
 STDG_TEST(apr1400_first_slab_from_rest) {
   const auto nw = load_primary(true);
   const euler::stiffened_gas water{};
-  Net nt(nw, water);
-  const real rho = 745, p0 = 15.5e6, dp_pzr = 1e5;
-  const std::size_t pzr = nt.node_index("PZR");
+  Net nt(nw, water, options());
+  const real rho = 745, p0 = 15.5e6;
   nt.set_initial(
       [&](std::size_t, real, const dg::svec<2>& a) { return euler::to_conservative(water, rho, 0.0, p0 - rho * a[1], a[0]); },
       [&](std::size_t j) {
-        return std::array<real, 2>{rho, p0 - rho * nt.node(j).phi + (j == pzr ? dp_pzr : 0.0)};
+        return std::array<real, 2>{rho, p0 - rho * nt.node(j).phi};
       });
   solver::Context ctx;
   jct::NetworkStepper<Net> st(ctx, nt);

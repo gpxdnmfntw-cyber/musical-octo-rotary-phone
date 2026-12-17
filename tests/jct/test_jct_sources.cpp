@@ -53,16 +53,16 @@ struct SeriesWall {
   static constexpr std::size_t n_params = 1;
   static constexpr long operation_count = 24;
   real h_film = 2e4;
-  template <class X>
-  [[nodiscard]] X heat(const std::array<X, 3>& q, const dg::PipePoint& g, const dg::svec<2>& f,
-                       const std::array<X, 1>& th) const {
+  template <class E, class X>
+  [[nodiscard]] X heat(const E& /*eos: the law's own (stiffened gas above)*/, const std::array<X, 3>& q,
+                       const dg::PipePoint& g, const dg::svec<2>& f, const std::array<X, 1>& th) const {
     const X rho = q[0] / g.area, u = q[1] / q[0];
     const X e = q[2] / q[0] - 0.5 * u * u;
     const X T = (e - water.q - water.p_inf / rho) / cv;
     return f[0] * (X(f[1]) - T) / (X(1.0 / h_film) + X(1.0) / th[0]);
   }
 };
-static_assert(dg::WallHeat<SeriesWall>);
+static_assert(dg::WallHeat<SeriesWall, euler::stiffened_gas>);
 
 using Law = dg::EulerSourceLaw<euler::stiffened_gas, euler::constant_viscosity, SeriesWall>;
 using Net = jct::EulerNetwork<euler::stiffened_gas, N, Law>;
