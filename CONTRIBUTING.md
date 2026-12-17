@@ -58,6 +58,13 @@ PR head with the current integration branch merged in), and its summary must be 
 as a comment on the PR. The `gcc` and `clang` legs may be skipped for documentation-only PRs
 (no C++ or CMake changes); the posted summary lists the legs that were not run.
 
+The rule is decision D37 (ADR 0037, `docs/decisions/0037-local-verification-ci-of-record.md`),
+which defines the legs, the verified commit and the posted evidence. Beyond the legs of the
+script it requires, for a PR that changes C++, a `ctest` run under ASan and UBSan, and it
+requires the summary to name every expected-failure, skipped or disabled test. Until the
+script does both, run the sanitizer leg by hand and add both items to the posted comment.
+An expected-failure marker is allowed only under the rule of D40 (ADR 0040 §2).
+
 ## README sync check
 
 `tools/ci/check_readme_sync.py` (CI job `readme-sync`, run by `tools/ci/local_ci.sh`) fails if `README.md` does not mention

@@ -20,9 +20,9 @@ Per layer (layer definitions and gates: PLAN.md §3). "Merged" means merged into
 | L5b Two-phase closures | In progress (WP-CLOS, issue #92) | The closure set of T9 as pointwise kernels with exact derivatives (`stdg::closures`, `docs/closures.md`): wall heat partition into the three channels of T9-D1 (Gorenflo, Thom, Jens–Lottes behind a named input; saturation cap), wall evaporation process, two-phase wall friction with Φ (D36), interfacial drag, interphase heat and mass transfer in the T2 form, two-pressure saturation temperature, D19 admissibility and the D30 status of every source. Not yet: the hookup into the Baer–Nunziato slab (with WP-L3) and the steady boiling channel |
 | L5b and later | Not started | No code |
 
-Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and critical flow) and T7 (analytic Jacobians and Chebyshev-structured preconditioners) are under review in open pull requests. Decision D17 (solver scaling) is adopted (PLAN.md §1, ADR 0017) and implemented in `stdg::solver` (`scaling.hpp`, PTC mass, initial-guess counter), `stdg::euler` (`magnitude`), `stdg::precond` (`SlabScaling`) and `stdg::dg` (`SlabSystem`); the L1-B system slab adopts it after #67. Decision D24 (what a converged KINSOL solve is, recovery after a failed slab, steady-state certificate) is adopted (ADR 0024); its convergence rule ( `KIN_STEP_LT_STPTOL` is converged only if KINSOL's residual test holds at the returned iterate, otherwise `step_tolerance` or `stalled`) is implemented in the KINSOL wrapper. Decision D19 (admissibility, `in_table`/`extended`/`invalid` semantics, $\alpha_{\min}$) is adopted (ADR 0019).
+Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and critical flow) and T7 (analytic Jacobians and Chebyshev-structured preconditioners) are under review in open pull requests. Decision D17 (solver scaling) is adopted (PLAN.md §1, ADR 0017) and implemented in `stdg::solver` (`scaling.hpp`, PTC mass, initial-guess counter), `stdg::euler` (`magnitude`), `stdg::precond` (`SlabScaling`) and `stdg::dg` (`SlabSystem`); the L1-B system slab adopts it after #67. The convergence rule of D24 (ADR 0024: `KIN_STEP_LT_STPTOL` is converged only if KINSOL's residual test holds at the returned iterate, otherwise `step_tolerance` or `stalled`) is implemented in the KINSOL wrapper. Decision D19 (admissibility, `in_table`/`extended`/`invalid` semantics, $\alpha_{\min}$) is adopted (ADR 0019). Decision D24 (what a converged KINSOL solve is, recovery after a failed slab, steady-state certificate) is adopted (ADR 0024).
 
-First application goal: the APR1400 full-power steady state within 1 % of the DCD, as defined in `app/apr1400/validation/steady-state.md`; the path to it is in `docs/roadmap-dcd-steady.md`. No plant model exists yet. Design decisions are taken and recorded by the decision authority (PLAN.md D20–D36, ADRs 0020–0036).
+First application goal: the APR1400 full-power steady state within 1 % of the DCD, as defined in `app/apr1400/validation/steady-state.md`; the path to it is in `docs/roadmap-dcd-steady.md`. No plant model exists yet. Design decisions are taken and recorded by the decision authority (PLAN.md D20–D40, ADRs 0020–0040).
 
 ## Repository layout
 
@@ -120,9 +120,9 @@ result of a PR, and its summary must be posted on the PR before merging. See
 
 ## Documentation
 
-- [PLAN.md](PLAN.md): design decisions D1–D36, governing equations, layered roadmap, mathematics track, open benchmark items.
+- [PLAN.md](PLAN.md): design decisions D1–D40, governing equations, layered roadmap, mathematics track, open benchmark items.
 - [CONTRIBUTING.md](CONTRIBUTING.md): issue, branch, pull request, CI and gate workflow, code rules.
-- [docs/decisions/](docs/decisions/README.md): architecture decision records 0001–0036.
+- [docs/decisions/](docs/decisions/README.md): architecture decision records 0001–0040.
 - [docs/theory/](docs/theory/README.md): theory manual, the mathematical reference the code is reviewed against.
   - [T1 space-time DG](docs/theory/T1-spacetime-dg.md)
   - [T2 n-phase Baer–Nunziato model](docs/theory/T2-nphase-bn.md)
