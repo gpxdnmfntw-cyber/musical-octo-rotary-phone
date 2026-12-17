@@ -12,7 +12,7 @@ Per layer (layer definitions and gates: PLAN.md §3). "Merged" means merged into
 |---|---|---|
 | L0 Foundations | Complete; gate report pending (`docs/gates/L0.md` not yet written) | Chebyshev algebra (`stdg::cheb`, 1D/2D/3D tensors, typed coefficient/nodal API), centerline curves from 3D points (`stdg::geom`), SUNDIALS/KINSOL integration and Newton–Krylov wrapper (`stdg::solver`), implicit space-time DG for scalar conservation laws (advection, Burgers; `stdg::dg`), Python reference prototype (`prototypes/python/`) |
 | L1 Single-phase Euler | Partly merged | Merged: quasi-1D Euler kernels (`stdg::euler`), network format and topology (`stdg::net`), network preconditioner (`stdg::precond`), verification suite and gate definitions (`stdg::verify`, `docs/verification/L1.md`). In progress: the space-time slab for systems with non-conservative products (L1-B) and the robustness work (troubled-cell detection and positivity-preserving subcell fallback, L1-D) |
-| L2 Water/steam EOS | Partly merged | Merged: reference IAPWS-IF97 (`stdg::eos::if97`), runtime candidate (A) surrogate `s(rho,e)` (`stdg::eos::surrogate_a`) with its Euler adapter, and the neutral EOS benchmark harness (`benchmarks/eos/`, protocol in `docs/eos/benchmark-protocol.md`). Candidate (B) `f(rho,T)` is not yet merged and no candidate has been chosen |
+| L2 Water/steam EOS | Partly merged | Merged: reference IAPWS-IF97 (`stdg::eos::if97`), runtime candidate (A) surrogate `s(rho,e)` (`stdg::eos::surrogate_a`) with its Euler adapter, and the neutral EOS benchmark harness (`benchmarks/eos/`, protocol in `docs/eos/benchmark-protocol.md`). Candidate (B) `f(rho,T)` is not yet merged and no candidate has been chosen. In review (#72): IF97 surrogate fitting pipeline for both candidates (`tools/eos_fit/`), table format v1 (`docs/eos/table-format.md`), generated tables (`data/eos/`) and the header-only table reader (`include/stdg/eos/table/`) |
 | L2b Kinetics and decay heat | Partly merged | Merged: decay-heat data from ENDF/B-VIII.0 summation (`data/decay_heat/`, `tools/decay_heat/`). In progress: point kinetics, decay heat and poisoning in space-time DG |
 | L3 and later | Not started | No code |
 
@@ -35,6 +35,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `include/stdg/precond/` | Network preconditioner: block-line LU with low-rank couplings, junction Schur complement, reuse, D17 per-slab scaling (`slab_scaling.hpp`) |
 | `include/stdg/eos/if97/` | Reference IAPWS-IF97 and thermodynamic potentials (under `include/stdg/eos/`) |
 | `include/stdg/eos/surrogate_a/` | Candidate (A) Chebyshev EOS surrogate `s(rho,e)`, tables, jets, Euler adapter |
+| `include/stdg/eos/table/` | Header-only reader, validation and reference evaluator of the IF97 surrogate tables (format v1, both candidates), SHA-256 |
 | `include/stdg/verify/` | Exact and manufactured reference solutions and gate helpers for L1 |
 | `src/dg/` | Compiled part of `stdg::dg` (slab system, block-tridiagonal) |
 | `src/eos/` | IF97 reference implementation, coefficient tables, inverse solves |
@@ -48,14 +49,16 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `tools/ci/` | `local_ci.sh`, the definition of the CI legs (run by the hosted workflow, optional locally); `merge_ready.sh`, the steward's merge loop; `preflight.py`, the author self-check; checks `check_chebyshev_only.py` (D15), `check_readme_sync.py` (README entries), `gen_decision_index.py` (decision index) |
 | `tools/decay_heat/` | Generator for the decay-heat data files (see its README) |
 | `tools/if97/` | IF97 coefficient check, cross-check against independent implementations, reference evaluator |
+| `tools/eos_fit/` | Generator of the IF97 surrogate tables of both candidates (fit, extension, blends, verification, convergence study), with pinned `requirements.txt` (see its README) |
 | `tools/verification/` | Symbolic manufactured-solution generator and checker, with pinned `requirements.txt` |
 | `data/decay_heat/` | Public decay-heat data (ENDF/B-VIII.0 summation), fit and validation reports; provenance in its README |
+| `data/eos/` | Generated IF97 surrogate tables `if97_surrogate_{A,B}.txt` (format v1), build and convergence reports; error table in its README |
 | `prototypes/python/` | P0 Python reference prototype of the space-time DG and its recorded results |
 | `docs/` | Documentation; see the index below |
 | `docs/decisions/` | Architecture decision records |
 | `docs/theory/` | Theory manual T1–T5 and `checks/`, the Python scripts that check the derivations |
 | `docs/verification/` | Verification case definitions (`L1.md`) |
-| `docs/eos/` | EOS benchmark protocol |
+| `docs/eos/` | EOS benchmark protocol; surrogate table format v1 (`table-format.md`) |
 | `docs/examples/` | Example input files (`docs/examples/net/`: networks) |
 | `app/apr1400/` | APR1400 application: plant inputs and data, steady-state driver, validation targets. So far only `app/apr1400/validation/steady-state.md` (DCD steady-state target values and the 1 % acceptance metric) |
 | `.github/` | CI workflow (the CI of record; its jobs call `tools/ci/local_ci.sh`), decision-index workflow and pull request template |
@@ -138,6 +141,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md#ci-of-record-and-the-merge-rule).
 - [docs/precond.md](docs/precond.md): network preconditioner (L1-E).
 - [docs/verification/L1.md](docs/verification/L1.md): L1 verification cases, norms and orders.
 - [docs/eos/benchmark-protocol.md](docs/eos/benchmark-protocol.md): EOS benchmark protocol.
+- [docs/eos/table-format.md](docs/eos/table-format.md): IF97 surrogate table format v1 (normative for the L2 runtime evaluators); [data/eos/README.md](data/eos/README.md) and [tools/eos_fit/README.md](tools/eos_fit/README.md): the generated tables and their generator.
 - [data/decay_heat/README.md](data/decay_heat/README.md) and [tools/decay_heat/README.md](tools/decay_heat/README.md): decay-heat data and its generator.
 - [prototypes/python/RESULTS.md](prototypes/python/RESULTS.md): Python prototype results.
 
