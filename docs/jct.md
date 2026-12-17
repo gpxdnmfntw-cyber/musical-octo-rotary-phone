@@ -122,12 +122,13 @@ defaults keep the D17 meaning of every quantity:
 | Option | Values | Effect |
 |---|---|---|
 | `jv` | `tangent` (default), `assembled` | J v: `tangent` linearizes the ports once per iterate (`EulerNetwork::linearize_ports`) and applies the pipe tangents and the port couplings matrix-free (`jacobian_times_vector`); `assembled` assembles J at the iterate and multiplies. Both are the exact J v. |
-| `scaling_source` | `recompute` (default), `held` | Source of T in D17: `recompute` assembles J at the slab predictor; `held` reuses the last assembled J (ruling pending on #91). |
+| `scaling_source` | `recompute` (default), `held` | Source of T in D17: `recompute` assembles J at the slab predictor; `held` reuses the last assembled J. A held T changes `f_scale` and so the acceptance test: not a path parameter (D24 §2), pending the ruling on #91. |
 
 The scaling and the preconditioner set-up share one assembly when they are at the same iterate
 (`StepperStats::setup_shared`). With `KinsolOptions::reuse` (see `docs/solver.md`) the
-factorized L1-E preconditioner is held across Newton iterations and slabs; a change of dt
-invalidates it. `StepperStats` counts assemblies, shared uses and port linearizations.
+factorized L1-E preconditioner is held across Newton iterations and slabs.
+`NetworkStepper::invalidate()` drops it with every kept linearization (call it when the network
+changes between solves); a change of dt calls it. `StepperStats` counts assemblies, shared uses and port linearizations.
 `tests/jct/test_jct_kinsol.cpp` checks the matrix-free J v against the assembled J on the loop
 network (bound gamma_n |J| |V|) and the counts of the four modes on the natural-circulation loop.
 

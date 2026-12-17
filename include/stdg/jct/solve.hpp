@@ -8,12 +8,14 @@
 // returned to KINSOL as CallbackStatus::inadmissible.
 //
 // Linearizations (WP-PERF, issue #154): one assembly of J at the predictor u0 is shared by the
-// D17 T, KINSOL's first preconditioner setup (at bitwise the same u0) and J v at u0; J v
-// assembles again only when the iterate changes bitwise (not at every new linear solve at the
-// same iterate). The factorization may be held across slabs with KinsolOptions::reuse
-// (docs/solver.md); a change of the slab time step invalidates it. StepperOptions::scaling_source
-// selects where T comes from (dg::SlabSystem::ScalingSource; `held` is pending the ruling on
-// #91). Converged results do not depend on these choices beyond KINSOL's stopping test.
+// D17 T and KINSOL's first preconditioner setup (at bitwise the same u0). J v is matrix-free by
+// default (StepperOptions::jv = tangent: the ports are linearized once per iterate); with
+// JvMode::assembled it uses an assembly at the iterate. The factorization may be held across
+// slabs with KinsolOptions::reuse (docs/solver.md); invalidate() drops it together with every
+// kept linearization, and a change of the slab time step calls it. StepperOptions::scaling_source
+// selects where T comes from (dg::SlabSystem::ScalingSource). A held T changes f_scale and so
+// KINSOL's stopping test: it is not a path parameter (D24 §2) and is pending the ruling on #91.
+// The held preconditioner and the J v mode are path parameters.
 
 #include <algorithm>
 #include <cstring>
@@ -39,7 +41,8 @@ enum class JvMode {
 
 struct StepperOptions {
   /// Source of T in the D17 scaling (recompute at every predictor: default, PLAN.md D17; held:
-  /// the unscaled Jacobian of the last preconditioner setup, pending the ruling on #91).
+  /// the unscaled Jacobian of the last preconditioner setup). Not a path parameter: a held T
+  /// changes f_scale and with it the acceptance test; pending the ruling on #91.
   dg::SlabSystem::ScalingSource scaling_source = dg::SlabSystem::ScalingSource::recompute;
   /// How J v is formed. Both are the exact J v of jacobian(); `tangent` needs no assembly.
   JvMode jv = JvMode::tangent;
@@ -53,6 +56,7 @@ struct StepperStats {
   long port_linearizations = 0; ///< EulerNetwork::linearize_ports calls (JvMode::tangent)
   long scaling_recomputed = 0;  ///< slabs with T from an assembly at u0
   long scaling_held = 0;        ///< slabs with T from the held linearization
+  long invalidations = 0;       ///< invalidate() calls (explicit or by a change of dt)
 };
 
 template <class Net>
@@ -170,7 +174,7 @@ public:
   /// Solve the slab [t, t + dt] from the canonical predictor; U holds the solution. Does not
   /// accept it.
   solver::SolveResult solve(real dt, std::vector<real>& U) {
-    if (dt != dt_) kin_->invalidate_preconditioner();  // J depends on dt
+    if (dt != dt_) invalidate();  // J depends on dt
     dt_ = dt;
     net_.set_dt(dt);
     predict(U);
@@ -184,6 +188,15 @@ public:
     auto r = solve(dt, U);
     if (r.converged()) net_.accept(U);
     return r;
+  }
+  /// The system changes between solves (time step, topology, boundary or junction model): drop
+  /// the held factorization (KinsolSolver::invalidate_preconditioner) and every kept
+  /// linearization, so the next solve assembles J, and a held T, at its own predictor.
+  void invalidate() noexcept {
+    kin_->invalidate_preconditioner();
+    lin_valid_ = held_valid_ = jv_valid_ = false;
+    jv_mat_ = nullptr;
+    ++st_.invalidations;
   }
   [[nodiscard]] const precond::SlabScaling& scaling() const noexcept { return sc_; }
   [[nodiscard]] precond::NetworkPreconditioner& preconditioner() noexcept { return *pre_; }

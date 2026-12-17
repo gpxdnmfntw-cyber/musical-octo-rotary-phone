@@ -300,6 +300,18 @@ STDG_TEST(natural_circulation_loop_linearization_reuse) {
       STDG_CHECK(sts.scaling_recomputed == 1);
       STDG_CHECK(sts.scaling_held == slabs - 1);
     }
+    STDG_CHECK(sts.invalidations == 1);  // the first solve sets dt
+    if (m.hold) {
+      // PR #162 review B1: a change of dt invalidates the held factorization and the held
+      // linearization; the next solve starts from a fresh setup with T at its own predictor.
+      const jct::StepperStats before = sts;
+      const auto r = st.solve(0.01, U);
+      STDG_CHECK(r.converged());
+      STDG_CHECK(r.stats.held_starts == 0);
+      STDG_CHECK(st.stats().invalidations == before.invalidations + 1);
+      STDG_CHECK(st.stats().scaling_recomputed == before.scaling_recomputed + 1);
+      STDG_CHECK(st.stats().scaling_held == before.scaling_held);
+    }
   }
 }
 
