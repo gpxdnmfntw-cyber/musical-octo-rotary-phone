@@ -160,6 +160,9 @@ struct StarStatistics {
   long iterations = 0;      ///< Newton iterations over all solves
   long max_iterations = 0;  ///< largest count of one solve
   long at_limit = 0;        ///< solves that ended at star_max_iterations without passing the test
+  long evaluations = 0;     ///< port kernel evaluations of the solves (start, accepted steps and rejected trials)
+  long rejected = 0;        ///< trial points that did not lower the residual or were inadmissible
+  long after_accept = 0;    ///< evaluations made after an iterate had passed the round-off test (0 since J1)
   long failed = 0;          ///< solves without an admissible star state (port inadmissible)
   long sign_changes = 0;    ///< ports whose slab-end u* changed sign at accept() (item 12)
   [[nodiscard]] real mean_iterations() const noexcept {
@@ -898,6 +901,7 @@ private:
     bool ok = false;
     int iterations = 0;
     bool at_limit = false;
+    long evaluations = 0, rejected = 0, after_accept = 0;  ///< counters (StarStatistics)
   };
   [[nodiscard]] StarSolve solve_star(const PortData& pd, const NodeSide<real>& Jr, const std::array<real, 3>& q,
                                      real dp, bool open, const std::array<real, 2>& start,
@@ -907,7 +911,11 @@ private:
     const std::array<D2, 3> qd{D2(q[0]), D2(q[1]), D2(q[2])};
     std::array<real, 4> jm{};
     real rise = dp;  // pressure rise of row (M) at the current iterate
+    long evals = 0, rejected = 0, after = 0;
+    bool passed = false;  // an iterate has passed the round-off test (counter only)
     auto eval = [&](real us, real ps, std::array<real, 4>& jn, bool& ok) {
+      ++evals;
+      after += passed ? 1 : 0;
       const auto r = port_point<D2>(th_, pd, J, D2::variable(us, 0), D2::variable(ps, 1), qd, dp, open, work, omega);
       ok = r.valid;
       if (!ok) return std::array<real, 2>{0.0, 0.0};
@@ -930,8 +938,19 @@ private:
       f = eval(us, ps, jm, ok);
       if (!ok) return {};
     }
+    const real kmax = std::max(pd.loss.k_in * detail::ratio2(pd, pd.loss.area_ref_in),
+                               pd.loss.k_out * detail::ratio2(pd, pd.loss.area_ref_out));
+    const real gamma_n = solver::rounding_bound(operation_count());
+    // The round-off test of rows (C) and (M) at an iterate (us, ps) with residual `res` and pump rise `rs`.
+    auto accepted = [&](real usv, real psv, real res, real rs) {
+      const real level = std::abs(psv) + std::abs(p) + std::abs(Jr.p) + std::abs(Jr.rho * pd.dphi) + std::abs(rs) +
+                         rho * c * (std::abs(usv) + std::abs(u) + c) + (1 + kmax) * rho * usv * usv;
+      const real work_level = work != nullptr ? solver::rounding_bound(work->operation_count()) * std::abs(rs) : 0.0;
+      return res <= gamma_n * level + work_level;
+    };
     real best = std::abs(f[0]) + std::abs(f[1]);
     real best_rise = rise;
+    passed = accepted(us, ps, best, best_rise);
     int it = 0;
     for (; it < opt_.star_max_iterations && best > 0; ++it) {
       const real det = jm[0] * jm[3] - jm[1] * jm[2];
@@ -945,8 +964,12 @@ private:
         std::array<real, 4> jn{};
         bool okn = false;
         const auto fn = eval(un, pn, jn, okn);
-        if (!okn) continue;
+        if (!okn) {
+          ++rejected;
+          continue;
+        }
         const real nr = std::abs(fn[0]) + std::abs(fn[1]);
+        if (nr >= best) ++rejected;
         if (nr < best) {
           us = un;
           ps = pn;
@@ -954,23 +977,22 @@ private:
           jm = jn;
           best = nr;
           best_rise = rise;
+          passed = accepted(us, ps, best, best_rise);
           improved = true;
           break;
         }
       }
       if (!improved) break;
     }
-    const real kmax = std::max(pd.loss.k_in * detail::ratio2(pd, pd.loss.area_ref_in),
-                               pd.loss.k_out * detail::ratio2(pd, pd.loss.area_ref_out));
-    const real level = std::abs(ps) + std::abs(p) + std::abs(Jr.p) + std::abs(Jr.rho * pd.dphi) + std::abs(best_rise) +
-                       rho * c * (std::abs(us) + std::abs(u) + c) + (1 + kmax) * rho * us * us;
-    const real work_level = work != nullptr ? solver::rounding_bound(work->operation_count()) * std::abs(best_rise) : 0.0;
     StarSolve r;
     r.u = us;
     r.p = ps;
-    r.ok = best <= solver::rounding_bound(operation_count()) * level + work_level;
+    r.ok = accepted(us, ps, best, best_rise);
     r.iterations = it;
     r.at_limit = !r.ok && it >= opt_.star_max_iterations;
+    r.evaluations = evals;
+    r.rejected = rejected;
+    r.after_accept = after;
     return r;
   }
 
@@ -1058,6 +1080,9 @@ private:
         stats_.iterations += st.iterations;
         stats_.max_iterations = std::max(stats_.max_iterations, static_cast<long>(st.iterations));
         stats_.at_limit += st.at_limit ? 1 : 0;
+        stats_.evaluations += st.evaluations;
+        stats_.rejected += st.rejected;
+        stats_.after_accept += st.after_accept;
         stats_.failed += st.ok ? 0 : 1;
         if (!st.ok) throw dg::InadmissibleState("EulerNetwork: no admissible star state at a port of '" + nd.name + "'");
         L.star[i][k] = {st.u, st.p};
