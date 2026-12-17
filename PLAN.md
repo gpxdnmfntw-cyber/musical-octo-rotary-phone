@@ -4,6 +4,8 @@ Status: **L0 in progress.** The lead maintains this document and it is binding f
 
 ## 1. Agreed decisions
 
+This table is closed at D40. Later decisions are one record file each in [docs/decisions/](docs/decisions/README.md), whose generated index carries their summary rows (D44).
+
 | # | Topic | Decision |
 |---|---|---|
 | D1 | Model | Area-averaged (quasi-1D along a centerline) **n-phase Baer–Nunziato**: phase 1 = liquid water, phase 2 = steam, phases 3..n = non-condensable gases, **each a separate BN phase** ($\alpha_k,\rho_k,u_k,p_k,E_k$). |

@@ -1,33 +1,31 @@
 #!/usr/bin/env bash
-# Local CI: the CI of record for this repository (no GitHub Actions; PLAN.md D37, ADR 0037).
-# Tiers, legs and the merge train are defined by D42 (ADR 0042).
+# The single definition of the verification legs (PLAN.md D42, ADR 0042).
+# The jobs of .github/workflows/ci.yml call this script, one leg per hosted runner. That hosted
+# run on the pull-request head is the only merge evidence. Nobody has to run this script
+# locally; it is there for an author or a reviewer who wants the same legs while developing.
 #
 # Legs:
 #   checks  chebyshev-only   python3 tools/ci/check_chebyshev_only.py
 #           readme-sync      python3 tools/ci/check_readme_sync.py .
-#           decision-index   python3 tools/ci/gen_decision_index.py --check
-#                            (fast tier: record headers only; the steward regenerates the index)
-#   gcc     g++-13,     RelWithDebInfo, -DSTDG_WERROR=ON, full build, ctest
+#           decision-records python3 tools/ci/gen_decision_index.py --check --records-only
+#   gcc     g++-13,     RelWithDebInfo, -DSTDG_WERROR=ON, full build, ctest (C++ and Python tests)
 #   clang   clang++-18, same configuration
-#   san     clang++-18, Debug, -fsanitize=address,undefined -fno-sanitize-recover=all, ctest
+#   san     g++-13, Debug, -fsanitize=address,undefined -fno-sanitize-recover=all, ctest
+#           without the tests labelled `slow` (ADR 0042 section 2)
 # Tiers (--tier):
-#   checks  the checks leg. Enough for a pull request that changes Markdown only.
-#   fast    checks + gcc, ctest without the tests labelled `slow`. For iteration by authors and
-#           reviewers. NOT evidence for a merge.
-#   merge   checks + gcc + clang + san, all tests. Evidence for a merge when run on the train
-#           commit (default tier).
+#   checks  the checks leg
+#   fast    checks + gcc, without the tests labelled `slow`
+#   full    checks + gcc + clang + san, all tests (default)
 #
-# Usage: tools/ci/local_ci.sh [--tier T] [--legs a,b] [--labels x,y] [--base SHA] [--keep-build]
-#   --legs    run only these legs of the tier (the legs of one train commit may be run by
-#             different sessions, e.g. "--legs checks,gcc" and "--legs clang,san")
-#   --labels  ctest labels to run (a test's labels are its tests/<dir> name plus any LABELS);
-#             fast tier only
-#   --base    merge tier: the verified integration tip the train was built on. Tests labelled
-#             `slow` whose inputs did not change since SHA are skipped (tools/ci/slow_tests.py)
-#             and named in the summary. Without --base every test runs.
+# Usage: tools/ci/local_ci.sh [--tier T] [--legs a,b] [--labels x,y] [--slow M] [--keep-build]
+#   --legs    run only these legs of the tier
+#   --labels  ctest labels to run (a test's labels are its tests/<dir> name plus any LABELS)
+#   --slow    run | skip | only: what to do with the tests labelled `slow` in the gcc and clang
+#             legs (default: skip in the fast tier, run in the full tier). `only` runs just
+#             those tests; the hosted workflow uses it for its slow-test jobs.
 #   --keep-build  keep the build directories (default: removed after a passing leg)
 # Environment:
-#   STDG_CI_JOBS        parallel build jobs (default 2)
+#   STDG_CI_JOBS        parallel build jobs (default 2; the hosted jobs use all CPUs)
 #   STDG_CI_TEST_JOBS   parallel ctest jobs (default STDG_CI_JOBS)
 #   STDG_CI_CCACHE      0 = do not use ccache even if it is installed
 #   STDG_CI_CACHE       cache directory: venv, SUNDIALS source, ccache
@@ -35,18 +33,17 @@
 #   STDG_CI_FRESH_DEPS  1 = let FetchContent clone SUNDIALS itself (no source cache)
 #   STDG_CI_BUILD_ROOT  where build directories and logs go
 #                       (default ${TMPDIR:-/tmp}/stdg-local-ci-<sha12>)
-# Run it from a clean checkout of the exact commit to be verified. Exit status is non-zero if
-# any leg fails. The summary printed at the end is posted, unedited, on the pull request.
+# Exit status is non-zero if any leg fails. On a hosted runner the summary goes to the job summary.
 set -u -o pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$ROOT"
 
-TIER=merge
+TIER=full
 LEGS=""
 LABELS=""
-BASE=""
 KEEP_BUILD=0
+SLOW=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --tier) TIER="$2"; shift 2 ;;
@@ -55,28 +52,25 @@ while [ $# -gt 0 ]; do
     --legs=*) LEGS="${1#--legs=}"; shift ;;
     --labels) LABELS="$2"; shift 2 ;;
     --labels=*) LABELS="${1#--labels=}"; shift ;;
-    --base) BASE="$2"; shift 2 ;;
-    --base=*) BASE="${1#--base=}"; shift ;;
+    --slow) SLOW="$2"; shift 2 ;;
+    --slow=*) SLOW="${1#--slow=}"; shift ;;
     --keep-build) KEEP_BUILD=1; shift ;;
-    -h|--help) sed -n '2,41p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 case "$TIER" in
   checks) TIER_LEGS="checks" ;;
   fast) TIER_LEGS="checks,gcc" ;;
-  merge) TIER_LEGS="checks,gcc,clang,san" ;;
-  *) echo "unknown tier: $TIER (checks, fast, merge)" >&2; exit 2 ;;
+  full) TIER_LEGS="checks,gcc,clang,san" ;;
+  *) echo "unknown tier: $TIER (checks, fast, full)" >&2; exit 2 ;;
 esac
 [ -n "$LEGS" ] || LEGS=$TIER_LEGS
 for l in ${LEGS//,/ }; do
   case ",$TIER_LEGS," in *",$l,"*) ;; *) echo "leg '$l' is not part of tier '$TIER' ($TIER_LEGS)" >&2; exit 2 ;; esac
 done
-if [ -n "$LABELS" ] && [ "$TIER" != fast ]; then echo "--labels is for the fast tier only" >&2; exit 2; fi
-if [ -n "$BASE" ]; then
-  [ "$TIER" = merge ] || { echo "--base is for the merge tier only" >&2; exit 2; }
-  BASE=$(git rev-parse --verify -q "$BASE^{commit}") || { echo "--base: not a commit" >&2; exit 2; }
-fi
+if [ -z "$SLOW" ]; then if [ "$TIER" = fast ]; then SLOW=skip; else SLOW=run; fi; fi
+case "$SLOW" in run|skip|only) ;; *) echo "--slow: run, skip or only" >&2; exit 2 ;; esac
 
 JOBS=${STDG_CI_JOBS:-2}
 TEST_JOBS=${STDG_CI_TEST_JOBS:-$JOBS}
@@ -89,7 +83,7 @@ mkdir -p "$CACHE" "$LOGDIR"
 export OMP_NUM_THREADS=1
 
 DIRTY=""
-if [ -n "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then DIRTY=" (dirty working tree: not evidence)"; fi
+if [ -n "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then DIRTY=" (dirty working tree)"; fi
 
 # ccache: a hit returns the object of an identical preprocessed source, compiler and flags.
 # It cannot change what passes; whether it was used is stated in the summary.
@@ -113,9 +107,8 @@ ver() { "$@" 2>/dev/null | head -n1 || echo "not found"; }
 step() { local log=$1; shift; echo "+ $*" >>"$log"; "$@" >>"$log" 2>&1; }
 
 if want checks; then
-  IDX="tools/ci/gen_decision_index.py --check"
-  [ "$TIER" = merge ] || IDX="$IDX --records-only"
-  for chk in "chebyshev-only:tools/ci/check_chebyshev_only.py" "readme-sync:tools/ci/check_readme_sync.py ." "decision-index:$IDX"; do
+  IDX="tools/ci/gen_decision_index.py --check --records-only"
+  for chk in "chebyshev-only:tools/ci/check_chebyshev_only.py" "readme-sync:tools/ci/check_readme_sync.py ." "decision-records:$IDX"; do
     name=${chk%%:*}; cmd=${chk#*:}; log=$LOGDIR/$name.log; : >"$log"
     t0=$SECONDS
     # shellcheck disable=SC2086
@@ -174,27 +167,23 @@ run_build_leg() {
   tb=$((SECONDS-t0))
 
   # Test selection.
-  local sel=() skipped=""
-  if [ "$TIER" = fast ]; then
-    sel+=(-LE '^slow$')
-    [ -z "$LABELS" ] || sel+=(-L "^(${LABELS//,/|})\$")
-    skipped=$(python3 - "$bdir" <<'PY'
+  local sel=() skipped="" mode=$SLOW slowlist
+  [ "$leg" != san ] || mode=skip
+  slowlist=$(python3 - "$bdir" <<'PY'
 import json, subprocess, sys
 ts = json.loads(subprocess.run(["ctest", "--test-dir", sys.argv[1], "--show-only=json-v1"], capture_output=True, text=True).stdout)["tests"]
 print(" ".join(t["name"] for t in ts if "slow" in next((p["value"] for p in t.get("properties", []) if p["name"] == "LABELS"), [])))
 PY
 )
-    [ -z "$skipped" ] || SPECIAL="$SPECIAL; $leg: slow tests not run in the fast tier: $skipped"
-  elif [ -n "$BASE" ]; then
-    python3 tools/ci/slow_tests.py "$bdir" "$BASE" . >"$LOGDIR/$leg.slow" 2>>"$log" || true
-    cat "$LOGDIR/$leg.slow" >>"$log"
-    skipped=$(awk '$1=="SKIP"{print $2}' "$LOGDIR/$leg.slow" | tr '\n' ' ')
-    if [ -n "${skipped// /}" ]; then
-      sel+=(-E "^($(echo $skipped | tr ' ' '|'))\$")
-      SPECIAL="$SPECIAL; $leg: slow tests skipped, inputs unchanged since ${BASE:0:12}: $skipped"
-    fi
+  [ -z "$LABELS" ] || sel+=(-L "^(${LABELS//,/|})\$")
+  if [ "$mode" = only ]; then
+    if [ -z "$slowlist" ]; then record "$name (slow tests)" PASS $((SECONDS-t0)) "no test is labelled slow"; return; fi
+    sel+=(-L '^slow$')
+  elif [ "$mode" = skip ]; then
+    sel+=(-LE '^slow$')
+    [ -z "$slowlist" ] || SPECIAL="$SPECIAL; $leg: slow tests not run in this leg: $slowlist"
   fi
-  # Expected-failure and disabled tests are named in the summary (ADR 0037 §4, ADR 0040 §2).
+  # Expected-failure and disabled tests are named in the summary (ADR 0040 section 2).
   local marked
   marked=$(python3 - "$bdir" <<'PY'
 import json, subprocess, sys
@@ -229,9 +218,8 @@ SAN_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-fram
 if want gcc; then run_build_leg gcc g++-13 gcc-13 RelWithDebInfo 600; echo "[local-ci] ${R_NAME[-1]}: ${R_STATUS[-1]}"; fi
 if want clang; then run_build_leg clang clang++-18 clang-18 RelWithDebInfo 600; echo "[local-ci] ${R_NAME[-1]}: ${R_STATUS[-1]}"; fi
 if want san; then
-  export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=1} UBSAN_OPTIONS=${UBSAN_OPTIONS:-print_stacktrace=1}
-  run_build_leg san clang++-18 clang-18 Debug 3600 "-DCMAKE_CXX_FLAGS=$SAN_FLAGS" "-DCMAKE_C_FLAGS=$SAN_FLAGS" \
-    "-DCMAKE_EXE_LINKER_FLAGS=$SAN_FLAGS"
+  export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=1:abort_on_error=1} UBSAN_OPTIONS=${UBSAN_OPTIONS:-print_stacktrace=1:halt_on_error=1}
+  run_build_leg san g++-13 gcc-13 Debug 1800 "-DCMAKE_CXX_FLAGS=$SAN_FLAGS" "-DCMAKE_EXE_LINKER_FLAGS=$SAN_FLAGS"
   echo "[local-ci] ${R_NAME[-1]}: ${R_STATUS[-1]}"
 fi
 
@@ -244,13 +232,13 @@ PARENTS=$(git rev-list --parents -n1 HEAD 2>/dev/null | cut -d' ' -f2- || true)
   echo "### Local CI (tools/ci/local_ci.sh), tier \`$TIER\`"
   echo
   echo "- Verified commit: \`$SHA\`$DIRTY"
-  echo "- Parents: \`${PARENTS:-none}\`${BASE:+; train base (previous verified integration tip): \`$BASE\`}"
+  echo "- Parents: \`${PARENTS:-none}\`"
   echo "- Host: $(uname -srm), $(getconf _NPROCESSORS_ONLN) CPUs, build jobs=$JOBS, ctest jobs=$TEST_JOBS, OMP_NUM_THREADS=$OMP_NUM_THREADS, load $(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null)"
   echo "- Tools: $(ver g++-13 --version) | $(ver clang++-18 --version) | $(ver cmake --version) | ninja $(ver ninja --version) | $(ver python3 --version) | ccache: $CCACHE_NOTE"
   [ -n "$NOTRUN" ] && echo "- Legs not run here:$NOTRUN"
-  [ "$TIER" = merge ] || echo "- Tier \`$TIER\` is not evidence for a merge (ADR 0042 §2)."
   [ -n "$LABELS" ] && echo "- ctest labels: $LABELS"
   SPECIAL=${SPECIAL#; }
+  [ "$SLOW" = run ] || echo "- Tests labelled \`slow\`: $SLOW (gcc and clang legs)"
   echo "- Expected-failure, disabled, skipped tests: ${SPECIAL:-none}"
   echo
   echo "| Leg | Result | Time (s) | Notes |"
@@ -261,5 +249,6 @@ PARENTS=$(git rev-list --parents -n1 HEAD 2>/dev/null | cut -d' ' -f2- || true)
   echo
   if [ $FAIL -eq 0 ]; then echo "**Overall: PASS**"; else echo "**Overall: FAIL** (logs: $LOGDIR)"; fi
 } | tee "$LOGDIR/summary.md"
+[ -z "${GITHUB_STEP_SUMMARY:-}" ] || cat "$LOGDIR/summary.md" >>"$GITHUB_STEP_SUMMARY"
 
 exit $FAIL

@@ -78,7 +78,7 @@ if mt.returncode == 1:
     conf = conf[:conf.index("")] if "" in conf else conf
     row("merge", "FAIL", f"conflicts with the integration tip in {short(conf)}: merge `{A.base}` into the branch")
 elif behind:
-    row("merge", "PASS", f"{behind} commits behind the integration tip, merges cleanly (the train verifies the merge result)")
+    row("merge", "PASS", f"{behind} commits behind the integration tip, merges cleanly")
 else:
     row("merge", "PASS", "contains the integration tip")
 
@@ -86,7 +86,7 @@ else:
 others = []
 for l in git("for-each-ref", "--format=%(refname:short) %(objectname)", "refs/remotes/origin").splitlines():
     name, sha = l.split()
-    if sha in (head, base) or name in (A.base, "origin/HEAD") or name.startswith("origin/claude/train-"):
+    if sha in (head, base) or name in (A.base, "origin/HEAD") :
         continue
     if subprocess.run(["git", "-C", str(ROOT), "merge-base", "--is-ancestor", sha, head]).returncode == 0 and \
        subprocess.run(["git", "-C", str(ROOT), "merge-base", "--is-ancestor", sha, base]).returncode != 0:
@@ -104,7 +104,7 @@ else:
 if any(re.match(r"\| D\d+ \|", t) for _, t in added.get("PLAN.md", [])):
     row("D44", "FAIL", "adds a row to the PLAN.md §1 table: the table is closed at D40; a decision is its record file")
 if "docs/decisions/README.md" in files and not any(f.endswith("gen_decision_index.py") for f in files):
-    row("D44", "FAIL", "edits `docs/decisions/README.md`: it is generated; the steward regenerates it on the train")
+    row("D44", "FAIL", "edits `docs/decisions/README.md`: it is generated on the integration branch after the merge")
 if removed.get("README.md"):
     row("D44", "NOTE", f"changes {len(removed['README.md'])} existing lines of `README.md`: add lines only where possible "
         "(added lines merge by union; changed lines conflict with every other pull request that changes them). "
@@ -143,7 +143,8 @@ if hits:
 hits = [f"{f}:{n}" for f in added if LIB(f) or TEST(f) for n, t in added[f]
         if re.search(r"\benum\s+(class\s+)?\w*[Ss]tatus\b", code(t))]
 if hits:
-    row("D19", "FAIL", f"new status enum at {short(hits)}: status is `stdg::euler::eos_status` everywhere (D19, D34)")
+    row("D19", "NOTE", f"new status enum at {short(hits)}: EOS status is `stdg::euler::eos_status` everywhere (D19, D34); "
+        "say why this one is not an EOS status, or remove it")
 hits = [f"{f}:{n}" for f in added if LIB(f) for n, t in added[f]
         if re.search(r"invalid", t) and re.search(r"\bp\w*\)?\s*(<=?|>)\s*0(\.0?)?\b", code(t))]
 if hits:
@@ -187,7 +188,10 @@ unreg = []
 for f in files:
     if status.get(f) == "A" and re.match(r"tests/[^/]+/test_\w+\.(cpp|py)$", f):
         cm = ROOT / pathlib.Path(f).parent / "CMakeLists.txt"
-        if not cm.is_file() or pathlib.Path(f).name not in cm.read_text():
+        stem = pathlib.Path(f).stem
+        mod = pathlib.Path(f).parent.name
+        keys = {pathlib.Path(f).name, stem, stem.removeprefix("test_"), stem.removeprefix(f"test_{mod}_")}
+        if not cm.is_file() or not any(k in cm.read_text() for k in keys):
             unreg.append(f)
 if newmods or unreg:
     row("tests", "FAIL", (f"modules without `tests/<module>/`: {short(newmods)}. " if newmods else "") +
