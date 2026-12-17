@@ -3,7 +3,7 @@
 
 Checks existence only (literal substring), no thresholds or heuristics. Required mentions:
   include/stdg/<module>/ and include/stdg/*.hpp, src/<module>/, benchmarks/<subdir>/,
-  docs/*.md, docs/<subdir>/, docs/gates/L*.md, and each CMake option(STDG_...) in
+  app/<name>/, docs/*.md, docs/<subdir>/, docs/gates/L*.md, and each CMake option(STDG_...) in
   CMakeLists.txt and cmake/*.cmake.
 Usage: python3 tools/ci/check_readme_sync.py [repo_root]
 Exit status 1, one line per missing item, if anything is not mentioned.
@@ -33,6 +33,7 @@ required += [f"include/stdg/{d}/" for d in dirs("include/stdg")]
 required += [f"include/stdg/{f}" for f in files("include/stdg", "*.hpp")]
 required += [f"src/{d}/" for d in dirs("src")]
 required += [f"benchmarks/{d}/" for d in dirs("benchmarks")]
+required += [f"app/{d}/" for d in dirs("app")]
 required += [f"docs/{f}" for f in files("docs", "*.md")]
 required += [f"docs/{d}/" for d in dirs("docs")]
 required += [f"docs/gates/{f}" for f in files("docs/gates", "L*.md")]
