@@ -54,6 +54,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `src/steady/` | Steady-state driver and results-file writer |
 | `tests/` | Test harness (`tests/test_util.hpp`) and one directory of tests per module (`tests/<module>/`; the directory name is the `ctest` label), including `tests/bn/` |
 | `benchmarks/eos/` | EOS benchmark harness (`bench_eos`) and report script |
+| `benchmarks/perf/` | WP-PERF harness (`bench_perf`): unit costs per element and slab costs with and without preconditioner reuse; run by the workflow `perf.yml`, which reports and never gates |
 | `cmake/Sundials.cmake` | Fetches and builds the pinned SUNDIALS; defines `stdg::sundials` |
 | `tools/ci/` | `local_ci.sh`, the definition of the CI legs (run by the hosted workflow, optional locally); `merge_ready.sh`, the steward's merge loop; `preflight.py`, the author self-check; checks `check_chebyshev_only.py` (D15), `check_readme_sync.py` (README entries), `gen_decision_index.py` (decision index) |
 | `tools/decay_heat/` | Generator for the decay-heat data files (see its README) |
