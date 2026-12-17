@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D19, issue #65
+
 ## Context
 
 Four questions were open after L1-A (#41), T2 (#22), T3 (#20), L2-A (PR #72) and L1-D (PR #75):

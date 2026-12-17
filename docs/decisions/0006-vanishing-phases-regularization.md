@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D6
+
 ## Context
 
 A phase can nearly disappear (its volume fraction $\alpha_k\to 0$). The scheme must stay positivity-preserving and entropy-satisfying in that regime, and the Newton solve (ADR 0002) must keep positivity.
