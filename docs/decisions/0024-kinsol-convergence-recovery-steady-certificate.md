@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D24, PRs #99 and #110, issue #101
+
 ## Context
 
 ADR 0016 fixes the KINSOL tolerances at their defaults and ADR 0017 fixes the scaling. Three sources left questions open on how the wrapper reads KINSOL's outcome and what happens around a solve:
