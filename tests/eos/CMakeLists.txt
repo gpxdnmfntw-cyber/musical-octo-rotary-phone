@@ -12,3 +12,5 @@ if(EXISTS ${PROJECT_SOURCE_DIR}/include/stdg/euler/eos.hpp)
 endif()
 # Transport properties (WP-FRIC #85); the (rho, e) adapter uses the Euler friction concept.
 stdg_add_test(test_transport SOURCES test_transport.cpp LIBS stdg_if97 LABELS eos)
+stdg_add_test(test_eos_table SOURCES test_eos_table.cpp LABELS eos)
+target_compile_definitions(test_eos_table PRIVATE STDG_EOS_TABLE_DIR="${PROJECT_SOURCE_DIR}/data/eos")

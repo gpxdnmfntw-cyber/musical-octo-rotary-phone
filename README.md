@@ -11,16 +11,18 @@ Per layer (layer definitions and gates: PLAN.md §3). "Merged" means merged into
 | Layer | State | What exists |
 |---|---|---|
 | L0 Foundations | Complete; gate report pending (`docs/gates/L0.md` not yet written) | Chebyshev algebra (`stdg::cheb`, 1D/2D/3D tensors, typed coefficient/nodal API), centerline curves from 3D points (`stdg::geom`), SUNDIALS/KINSOL integration and Newton–Krylov wrapper (`stdg::solver`), implicit space-time DG for scalar conservation laws (advection, Burgers; `stdg::dg`), Python reference prototype (`prototypes/python/`) |
-| L1 Single-phase Euler | Partly merged | Merged: quasi-1D Euler kernels (`stdg::euler`), network format and topology (`stdg::net`), network preconditioner (`stdg::precond`), verification suite and gate definitions (`stdg::verify`, `docs/verification/L1.md`). In progress: the space-time slab for systems with non-conservative products (L1-B) and the robustness work (troubled-cell detection and positivity-preserving subcell fallback, L1-D) |
-| L2 Water/steam EOS | Partly merged | Merged: reference IAPWS-IF97 (`stdg::eos::if97`), runtime candidate (A) surrogate `s(rho,e)` (`stdg::eos::surrogate_a`) with its Euler adapter, and the neutral EOS benchmark harness (`benchmarks/eos/`, protocol in `docs/eos/benchmark-protocol.md`). Candidate (B) `f(rho,T)` is not yet merged and no candidate has been chosen |
+| L1 Single-phase Euler | Partly merged | Merged: quasi-1D Euler kernels (`stdg::euler`), network format and topology (`stdg::net`), network preconditioner (`stdg::precond`), verification suite and gate definitions (`stdg::verify`, `docs/verification/L1.md`), troubled-cell detection and positivity-preserving implicit subcell fallback for scalar laws (L1-D; Euler in the Python prototype only). In progress: the space-time slab for systems with non-conservative products (L1-B) |
+| L2 Water/steam EOS | Partly merged | Merged: reference IAPWS-IF97 (`stdg::eos::if97`), runtime candidate (A) surrogate `s(rho,e)` (`stdg::eos::surrogate_a`) with its Euler adapter, and the neutral EOS benchmark harness (`benchmarks/eos/`, protocol in `docs/eos/benchmark-protocol.md`). Candidate (B) `f(rho,T)` is not yet merged and no candidate has been chosen. In review (#72): IF97 surrogate fitting pipeline for both candidates (`tools/eos_fit/`), table format v1 (`docs/eos/table-format.md`), generated tables (`data/eos/`) and the header-only table reader (`include/stdg/eos/table/`) |
 | L2b Kinetics and decay heat | Partly merged | Merged: decay-heat data from ENDF/B-VIII.0 summation (`data/decay_heat/`, `tools/decay_heat/`). In progress: point kinetics, decay heat and poisoning in space-time DG |
 | L3 Two-phase BN | Not started | No code |
 | L4 n-phase BN | Kernels merged | n-phase Baer–Nunziato kernels (`stdg::bn`, `docs/bn.md`): per-phase EOS concept, closure C1, Dalton forces, path-conservative fluctuations with closed-form path integrals, relaxation sources with trace-liquid lock, exact Jacobians; written as a `SystemLaw` for the L1-B slab. No slab driver, boundary conditions or closure correlations yet |
 | L5a Heat structures | In progress (WP-HS, issue #96) | Radial conduction in space-time Chebyshev DG as a slab component (`stdg::heat`): rod, pipe wall and multi-layer fuel/gap/clad with exact Jacobian blocks; padded time collocation (order 2N_t + 1 with time-dependent data); material series (UO₂, Zircaloy, SS304/316, alloy 690); single-phase liquid wall heat transfer on the EOS surrogate A with the shared water transport properties (`stdg::eos::transport`) and a named Nusselt correlation (exported `nusselt(Re, Pr, options)`); fluid coupling interface at the padded time nodes (`docs/heat.md`). Depends on WP-FRIC (#119). Not yet: coupling to the Baer–Nunziato slab, kinetics power and Doppler feedback |
 | L5b Two-phase closures | In progress (WP-CLOS, issue #92) | The closure set of T9 as pointwise kernels with exact derivatives (`stdg::closures`, `docs/closures.md`): wall heat partition into the three channels of T9-D1 (Gorenflo, Thom, Jens–Lottes behind a named input; saturation cap), wall evaporation process, two-phase wall friction with Φ (D36), interfacial drag, interphase heat and mass transfer in the T2 form, two-pressure saturation temperature, D19 admissibility and the D30 status of every source. Not yet: the hookup into the Baer–Nunziato slab (with WP-L3) and the steady boiling channel |
-| L5b and later | Not started | No code |
+| L6 | Not started | No code |
+| L7 Components | Started early | Merged: the reactor coolant pump (`stdg::pump`): homologous head and torque curves as Chebyshev series in Suter form, shaft dynamics in the time-DG slab, the pump volume node of T6 §8.4 for single-phase stiffened-gas fluid; the generic PWR pump set (INAC 2015, not APR1400 data) is read from a user-supplied file (D30, D31; instructions in `data/pump/`). Not yet coupled to the DG pipes (needs the port-flux face of L1-B). Pressurizer, steam generators, safety injection tanks, valves, trips: not started |
+| L8 and later | Not started | No code |
 
-Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and critical flow) and T7 (analytic Jacobians and Chebyshev-structured preconditioners) are under review in open pull requests. Decision D17 (solver scaling) is adopted (PLAN.md §1, ADR 0017) and implemented in `stdg::solver` (`scaling.hpp`, PTC mass, initial-guess counter), `stdg::euler` (`magnitude`), `stdg::precond` (`SlabScaling`) and `stdg::dg` (`SlabSystem`); the L1-B system slab adopts it after #67. The convergence rule of D24 (ADR 0024: `KIN_STEP_LT_STPTOL` is converged only if KINSOL's residual test holds at the returned iterate, otherwise `step_tolerance` or `stalled`) is implemented in the KINSOL wrapper. Decision D19 (admissibility, `in_table`/`extended`/`invalid` semantics, $\alpha_{\min}$) is adopted (ADR 0019). Decision D24 (what a converged KINSOL solve is, recovery after a failed slab, steady-state certificate) is adopted (ADR 0024).
+Theory manual (`docs/theory/`): chapters T1–T8 are merged (T6 junctions and critical flow, T7 analytic Jacobians and Chebyshev-structured preconditioners, T8 steady states, pseudo-transient continuation, calibration equations). Decision D17 (solver scaling) is adopted (PLAN.md §1, ADR 0017) and implemented in `stdg::solver` (`scaling.hpp`, PTC mass, initial-guess counter), `stdg::euler` (`magnitude`), `stdg::precond` (`SlabScaling`) and `stdg::dg` (`SlabSystem`); the L1-B system slab adopts it after #67. The convergence rule of D24 (ADR 0024: `KIN_STEP_LT_STPTOL` is converged only if KINSOL's residual test holds at the returned iterate, otherwise `step_tolerance` or `stalled`) is implemented in the KINSOL wrapper. Decision D19 (admissibility, `in_table`/`extended`/`invalid` semantics, $\alpha_{\min}$) is adopted (ADR 0019). Decision D24 (what a converged KINSOL solve is, recovery after a failed slab, steady-state certificate) is adopted (ADR 0024).
 
 First application goal: the APR1400 full-power steady state within 1 % of the DCD, as defined in `app/apr1400/validation/steady-state.md`; the path to it is in `docs/roadmap-dcd-steady.md`. No plant model exists yet. Design decisions are taken and recorded by the decision authority (PLAN.md D20, `docs/decisions/`).
 
@@ -29,18 +31,21 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | Path | Contents |
 |---|---|
 | `include/stdg/core.hpp` | Common definitions |
-| `include/stdg/cheb/` | Chebyshev algebra: basis, calculus, products, projection, tensors, Legendre-test lifting, typed `coeffs`/`nodal` API, runtime-degree kernels |
+| `include/stdg/cheb/` | Chebyshev algebra: basis, calculus, products, projection, tensors, Legendre-test lifting, typed `coeffs`/`nodal` API, runtime-degree kernels, range certificates (`bounds.hpp`), CGL subcell objects (`subcell.hpp`) |
 | `include/stdg/la/` | Small dense linear algebra |
 | `include/stdg/geom/` | Pipe centerline curves from 3D point sets (arc length, tangent, curvature) |
-| `include/stdg/dg/` | Implicit space-time DG for scalar laws and for systems with non-conservative products (quasi-1D Euler on pipes, open-end boundary conditions), slab system, block-tridiagonal solve, time marching |
+| `include/stdg/dg/` | Implicit space-time DG for scalar laws and for systems with non-conservative products (quasi-1D Euler on pipes, open-end boundary conditions), slab system, block-tridiagonal solve, time marching, admissibility detection and scaling limiter (`troubled.hpp`), subcell FV fallback slab and a-posteriori march (`subcell_slab.hpp`) |
 | `include/stdg/solver/` | KINSOL wrapper, vector adapter, block-Jacobi and dense-LU preconditioning, D17 scaling helper (`scaling.hpp`) |
 | `include/stdg/euler/` | Quasi-1D single-phase Euler kernels: state, EOS concept, fluctuations, element residual, dual numbers; wall friction and form losses (`friction.hpp`, `source_kernel.hpp`) |
 | `include/stdg/bn/` | n-phase Baer–Nunziato kernels: state, per-phase EOS concept, fluctuations, relaxation sources, law, element residual, monitors, surrogate adapter |
 | `include/stdg/net/` | Pipe network input format, topology, components, boundary conditions, time series |
 | `include/stdg/precond/` | Network preconditioner: block-line LU with low-rank couplings, junction Schur complement, reuse, D17 per-slab scaling (`slab_scaling.hpp`) |
+| `include/stdg/pump/` | Pump component: homologous Chebyshev curves (`homologous.hpp`), pump model and shaft time-DG rows (`pump.hpp`), pump volume node `PumpNode<Nt>` (`node.hpp`), input report (`input_report.hpp`), scalar helpers for exact Jacobians and complex step (`scalar.hpp`) |
+| `include/stdg/steady/` | Steady-state driver (WP-SS): steady residual of a slab (`slab_steady.hpp`), pseudo-transient continuation, D24 certificate, staged calibration and rank check (`driver.hpp`), null transient (`null_transient.hpp`), WP-ACC results file (`evidence.hpp`) |
 | `include/stdg/eos/if97/` | Reference IAPWS-IF97 and thermodynamic potentials (under `include/stdg/eos/`) |
 | `include/stdg/eos/surrogate_a/` | Candidate (A) Chebyshev EOS surrogate `s(rho,e)`, tables, jets, Euler adapter |
 | `include/stdg/eos/transport/` | Transport properties of water (`stdg::eos::transport`): IAPWS 2008 viscosity and IAPWS 2011 thermal conductivity, their Chebyshev surrogates, viscosity in the EOS variables `(rho,e)`; shared by friction and heat transfer |
+| `include/stdg/eos/table/` | Header-only reader, validation and reference evaluator of the IF97 surrogate tables (format v1, both candidates), SHA-256 |
 | `include/stdg/verify/` | Exact and manufactured reference solutions and gate helpers for L1 |
 | `include/stdg/closures/` | Two-phase closures of T9: wall boiling and heat partition, two-phase wall friction, interfacial drag, interphase heat and mass transfer, saturation point (IF97 pair in `if97_pair.hpp`) |
 | `include/stdg/heat/` | Heat structures: radial conduction slab component, materials, wall heat-transfer closures and the Nusselt function, fluid coupling interface |
@@ -49,25 +54,31 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `src/geom/` | Centerline curves and mesh |
 | `src/net/` | Network parsing, build, layout, time series |
 | `src/precond/` | Network preconditioner kernels |
+| `src/pump/` | Homologous tables, reader and Chebyshev fit; input report; port data from a built network |
 | `src/solver/` | KINSOL wrapper, block-Jacobi, dense LU, solver context |
-| `tests/` | Test harness (`tests/test_util.hpp`) and one directory of tests per module (`tests/<module>/`; the directory name is the `ctest` label) |
+| `src/steady/` | Steady-state driver and results-file writer |
+| `tests/` | Test harness (`tests/test_util.hpp`) and one directory of tests per module (`tests/<module>/`; the directory name is the `ctest` label), including `tests/bn/` |
 | `benchmarks/eos/` | EOS benchmark harness (`bench_eos`) and report script |
 | `cmake/Sundials.cmake` | Fetches and builds the pinned SUNDIALS; defines `stdg::sundials` |
 | `tools/ci/` | `local_ci.sh`, the definition of the CI legs (run by the hosted workflow, optional locally); `merge_ready.sh`, the steward's merge loop; `preflight.py`, the author self-check; checks `check_chebyshev_only.py` (D15), `check_readme_sync.py` (README entries), `gen_decision_index.py` (decision index) |
 | `tools/decay_heat/` | Generator for the decay-heat data files (see its README) |
 | `tools/closures/` | Reference values of the closure tests from the T9 reference implementation (`t9_reference.py`) |
 | `tools/friction/` | High-precision Colebrook reference values for the friction tests |
+| `tools/pump/` | Normalization, SHA-256 check and low-order fit of a user-supplied homologous pump table |
 | `tools/if97/` | IF97 coefficient check, cross-check against independent implementations, reference evaluator |
+| `tools/eos_fit/` | Generator of the IF97 surrogate tables of both candidates (fit, extension, blends, verification, convergence study), with pinned `requirements.txt` (see its README) |
 | `tools/verification/` | Symbolic manufactured-solution generator and checker, with pinned `requirements.txt` |
+| `app/apr1400/` | APR1400 application: public plant data (`plant.kv`, provenance in its README), the first primary-loop network `primary.net` (`stdg-net 1`), and validation targets (so far only `app/apr1400/validation/steady-state.md`: DCD steady-state target values and the 1 % acceptance metric); no plant model or steady-state driver yet |
 | `data/decay_heat/` | Public decay-heat data (ENDF/B-VIII.0 summation), fit and validation reports; provenance in its README |
+| `data/pump/` | No data file: citation, transcription instructions, file format and SHA-256 of the user-supplied homologous pump tables (D30, D31) |
+| `data/eos/` | Generated IF97 surrogate tables `if97_surrogate_{A,B}.txt` (format v1), build and convergence reports; error table in its README |
 | `prototypes/python/` | P0 Python reference prototype of the space-time DG and its recorded results |
 | `docs/` | Documentation; see the index below |
 | `docs/decisions/` | Architecture decision records |
-| `docs/theory/` | Theory manual T1–T5 and `checks/`, the Python scripts that check the derivations |
+| `docs/theory/` | Theory manual T1–T5, T8, the L1-D design note `L1D-robustness.md`, and `checks/`, the Python scripts that check the derivations |
 | `docs/verification/` | Verification case definitions (`L1.md`) |
-| `docs/eos/` | EOS benchmark protocol |
+| `docs/eos/` | EOS benchmark protocol; surrogate table format v1 (`table-format.md`) |
 | `docs/examples/` | Example input files (`docs/examples/net/`: networks) |
-| `app/apr1400/` | APR1400 application: plant inputs and data, steady-state driver, validation targets. So far only `app/apr1400/validation/steady-state.md` (DCD steady-state target values and the 1 % acceptance metric) |
 | `.github/` | CI workflow (the CI of record; its jobs call `tools/ci/local_ci.sh`), decision-index workflow and pull request template |
 
 ## Build and test
@@ -104,6 +115,7 @@ Theory checks (not part of the C++ build or of ctest):
 ```sh
 python3 -m venv .venv && .venv/bin/pip install sympy numpy mpmath scipy
 .venv/bin/python docs/theory/checks/t5_run_all.py
+.venv/bin/python docs/theory/checks/t8_run_all.py
 ```
 
 Some scripts import further packages (for example `iapws` in the T3 checks); install what a script reports as missing. See [docs/theory/README.md](docs/theory/README.md).
@@ -137,11 +149,14 @@ See [CONTRIBUTING.md](CONTRIBUTING.md#ci-of-record-and-the-merge-rule).
   - [T3 IF97 Chebyshev surrogates](docs/theory/T3-if97-surrogates.md)
   - [T4 point kinetics, decay heat, poisoning](docs/theory/T4-point-kinetics.md)
   - [T5 radial conduction](docs/theory/T5-radial-conduction.md)
+  - [T8 steady states, pseudo-transient continuation, calibration equations](docs/theory/T8-steady-state.md)
+  - [L1-D troubled-cell detection and subcell fallback](docs/theory/L1D-robustness.md) (design note with proofs)
 - [docs/roadmap-dcd-steady.md](docs/roadmap-dcd-steady.md): roadmap to the APR1400 DCD steady state (gates M1 and M2, work packages, dependencies); decisions D21 and D22.
 - [app/apr1400/validation/steady-state.md](app/apr1400/validation/steady-state.md): DCD full-power steady-state target values with sources, the acceptance metric, and the assumptions for unpublished data (D23, D31, D32, D36).
 - [docs/dg.md](docs/dg.md): implicit space-time DG slab for scalar conservation laws (L0-D).
 - [docs/dg-systems.md](docs/dg-systems.md): space-time DG slab for systems with non-conservative products; quasi-1D Euler on pipes with open ends (L1-B).
 - [docs/solver.md](docs/solver.md): KINSOL backend and Newton–Krylov wrapper (L0-C).
+- [docs/kinsol-best-practices.md](docs/kinsol-best-practices.md): KINSOL 7.9.0 best practices (globalization, scaling, stopping, forcing terms, preconditioner reuse, PTC) with source-line citations, and the audit of the stdg wrapper and call sites.
 - [docs/euler.md](docs/euler.md): quasi-1D Euler kernels (L1-A).
 - [docs/bn.md](docs/bn.md): n-phase Baer–Nunziato kernels (WP-BN), with the D27 rulings.
 - [docs/friction.md](docs/friction.md): single-phase wall friction, form losses and water transport properties (WP-FRIC).
@@ -149,8 +164,12 @@ See [CONTRIBUTING.md](CONTRIBUTING.md#ci-of-record-and-the-merge-rule).
 - [docs/precond.md](docs/precond.md): network preconditioner (L1-E).
 - [docs/heat.md](docs/heat.md): heat structures, materials and wall heat transfer (L5a, WP-HS).
 - [docs/closures.md](docs/closures.md): two-phase closures of T9 (WP-CLOS): wall boiling, two-phase friction, drag, interphase heat and mass transfer; D30 status of the sources.
+- [docs/pump.md](docs/pump.md): pump component (WP-PUMP): homologous curves, shaft, pump volume node, adapter requirements.
+- [docs/steady.md](docs/steady.md): steady-state driver: continuation to the steady root, certificate, staged calibration, null transient, results file (WP-SS).
 - [docs/verification/L1.md](docs/verification/L1.md): L1 verification cases, norms and orders.
 - [docs/eos/benchmark-protocol.md](docs/eos/benchmark-protocol.md): EOS benchmark protocol.
+- [data/pump/README.md](data/pump/README.md): homologous pump data: source, transcription, format, SHA-256.
+- [docs/eos/table-format.md](docs/eos/table-format.md): IF97 surrogate table format v1 (normative for the L2 runtime evaluators); [data/eos/README.md](data/eos/README.md) and [tools/eos_fit/README.md](tools/eos_fit/README.md): the generated tables and their generator.
 - [data/decay_heat/README.md](data/decay_heat/README.md) and [tools/decay_heat/README.md](tools/decay_heat/README.md): decay-heat data and its generator.
 - [prototypes/python/RESULTS.md](prototypes/python/RESULTS.md): Python prototype results.
 

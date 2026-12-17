@@ -547,4 +547,41 @@ STDG_TEST(circular_bend_curvature_and_elevation) {
   check_geometry(m);
 }
 
+STDG_TEST(apr1400_primary_sketch) {
+  // app/apr1400/primary.net (WP-DATA, sketch 2, ADR 0023): 2 loops, 4 RCPs, vessel, surge line, pressurizer
+  const Network net = load_network_file(STDG_APR1400_NET);
+  check_invariants(net);
+  check_geometry(net);
+  STDG_CHECK(net.count_nodes(NodeKind::pump) == 4);
+  // volumes: RV_IN, LP, UP, UH, SG in/out (x2), PZR
+  STDG_CHECK(net.count_nodes(NodeKind::volume) == 9);
+  STDG_CHECK(net.pipes.size() == 18);
+  // tube pipe: DCD flow-path length 20.7 m (two legs of 7.98 m + semicircle R = 1.507 m = 20.694 m), net rise 0
+  const Pipe& tube = net.pipes[net.pipe_index("TUBES1")];
+  STDG_CHECK_CLOSE(tube.length(), 20.7, 0.01);  // 2 x 7.98 + pi x 1.507 = 20.694
+  STDG_CHECK_CLOSE(tube.elevation_change(), 0.0, 1e-6);
+  // surge line: DCD length 22.45 m, area 0.0520 m2 -> 1.17 m3 (DCD T5.1.1-3)
+  const Pipe& surge = net.pipes[net.pipe_index("SURGE")];
+  STDG_CHECK_CLOSE(surge.length(), 22.45, 1e-3);
+  STDG_CHECK_CLOSE(surge.length() * surge.mesh.area.front(), 1.17, 5e-3);
+  // hydraulic volume of the pipes against the DCD (hot leg 3.84 m3, suction leg 3.53 m3)
+  STDG_CHECK_CLOSE(net.pipes[net.pipe_index("HL1")].length() * 0.893832, 3.84, 0.02);
+  // volume budgets (pipes have constant area): vessel 164.48 m3 and steam generator 86.81 m3 (D5 T5.1.1-3)
+  auto pipe_volume = [&](const char* name) {
+    const Pipe& p = net.pipes[net.pipe_index(name)];
+    return p.length() * p.mesh.area.front();
+  };
+  auto node_volume = [&](const char* name) { return net.nodes[net.node_index(name)].volume; };
+  const real vessel = node_volume("RV_IN") + node_volume("LP") + node_volume("UP") + node_volume("UH") +
+                      pipe_volume("DC") + pipe_volume("CORE") + pipe_volume("BYP") + pipe_volume("UHP");
+  STDG_CHECK_CLOSE(vessel, 164.48, 1e-4);
+  const real sg1 = node_volume("SG1_IN") + node_volume("SG1_OUT") + pipe_volume("TUBES1");
+  const real sg2 = node_volume("SG2_IN") + node_volume("SG2_OUT") + pipe_volume("TUBES2");
+  STDG_CHECK_CLOSE(sg1, 86.81, 1e-4);
+  STDG_CHECK_CLOSE(sg2, 86.81, 1e-4);
+  // assumed roughness 0.05 mm on the reactor coolant pipes, none in the tubes
+  STDG_CHECK_CLOSE(net.pipes[net.pipe_index("SL1A")].roughness, 5e-5, 1e-9);
+  STDG_CHECK(net.pipes[net.pipe_index("TUBES1")].roughness == 0.0);
+}
+
 int main() { return stdg::test::run_all(); }
