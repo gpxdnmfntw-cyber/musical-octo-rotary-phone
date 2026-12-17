@@ -9,7 +9,7 @@ if(TARGET stdg::sundials)
   stdg_add_test(test_bn_system_slab SOURCES test_bn_system_slab.cpp LIBS stdg::dg LABELS bn)
   # WP-L3 gate tests (issue #91, docs/gates/L3.md): BN in the slab with relaxation, the subcell
   # fallback (PAD) and the status channel.
-  foreach(t IN ITEMS test_l3_subcell)
+  foreach(t IN ITEMS test_l3_subcell test_l3_balance test_l3_relaxation)
     stdg_add_test(${t} SOURCES ${t}.cpp LIBS stdg::dg LABELS bn l3)
   endforeach()
 endif()

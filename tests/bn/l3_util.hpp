@@ -63,11 +63,11 @@ public:
   }
 };
 
-/// D17 rounding bound of every residual entry: gamma_n T_i, T = |J| U with J the line
-/// Jacobian (element and coupling blocks) and U the D17 magnitudes of the slab (ADR 0017).
-/// Returns max_i |R_i| / (gamma_n T_i) over the entries with T_i > 0.
+/// Term magnitudes of every residual entry, T = |J| U with J the line Jacobian (element and
+/// coupling blocks) and U the D17 magnitudes of the slab (ADR 0017): the first-order size of
+/// the terms summed in R_i, whose rounding bound is gamma_n T_i.
 template <class Slab>
-real rounding_ratio(const Slab& s, std::span<const real> U, std::span<const real> R) {
+std::vector<real> term_magnitudes(const Slab& s, std::span<const real> U) {
   constexpr std::size_t nb = Slab::nb;
   const auto K = static_cast<std::size_t>(s.elements());
   std::vector<real> mag(U.size());
@@ -85,6 +85,14 @@ real rounding_ratio(const Slab& s, std::span<const real> U, std::span<const real
       for (std::size_t r = 0; r < nb; ++r)
         for (std::size_t c = 0; c < nb; ++c) T[e * nb + r] += std::abs(B[r * nb + c]) * mag[col * nb + c];
     }
+  return T;
+}
+
+/// max_i |R_i| / (gamma_n T_i) over the entries with T_i > 0: the residual against its
+/// rounding bound.
+template <class Slab>
+real rounding_ratio(const Slab& s, std::span<const real> U, std::span<const real> R) {
+  const auto T = term_magnitudes(s, U);
   const real g = gamma_n(Slab::slab_operation_count);
   real worst = 0;
   for (std::size_t i = 0; i < U.size(); ++i)
