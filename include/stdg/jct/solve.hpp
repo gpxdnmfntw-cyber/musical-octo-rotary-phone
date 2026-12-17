@@ -14,6 +14,7 @@
 
 #include "stdg/core.hpp"
 #include "stdg/dg/slab_system.hpp"
+#include "stdg/jct/network.hpp"
 #include "stdg/precond/network.hpp"
 #include "stdg/precond/network_preconditioner.hpp"
 #include "stdg/precond/slab_scaling.hpp"
@@ -67,9 +68,16 @@ public:
     p.scaling = [this](std::span<const real> u0, std::span<real> us, std::span<real> fs) {
       const auto n = u0.size();
       std::vector<real> r0(n), U(n);
-      net_.residual(u0, r0);
-      net_.jacobian(u0, J0_);
       net_.magnitude(U);
+      try {
+        net_.residual(u0, r0);
+        net_.jacobian(u0, J0_);
+      } catch (const dg::InadmissibleState&) {
+        // D19: an inadmissible predictor is reported by the residual callback that follows
+        // (CallbackStatus::inadmissible); no exception leaves the solve. Scales from U alone.
+        for (std::size_t i = 0; i < n; ++i) us[i] = 1 / U[i];
+        return;
+      }
       sc_.compute(J0_, U, r0, groups_, Net::operation_count());
       sc_.apply(us, fs);
     };
@@ -86,12 +94,15 @@ public:
   /// accept it.
   solver::SolveResult solve(real dt, std::vector<real>& U) {
     net_.set_dt(dt);
+    net_.reset_star_statistics();
     U.assign(net_.size(), 0.0);
     net_.initial_guess(U);
     jv_valid_ = false;
     pre_->begin_solve(dt);
     return kin_->solve(U);
   }
+  /// Star-solve counters of the last solve() (and step()'s accept), ruling on #87 item 1.
+  [[nodiscard]] const StarStatistics& star_statistics() const noexcept { return net_.star_statistics(); }
   /// solve() and, if converged, accept.
   solver::SolveResult step(real dt, std::vector<real>& U) {
     auto r = solve(dt, U);

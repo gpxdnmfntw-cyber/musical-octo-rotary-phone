@@ -258,6 +258,17 @@ $u_0=0$: plain Newton cycles $0\leftrightarrow1$ (`KIN_MAXITER_REACHED`), the li
 search stalls at the local minimum of $|F|$ (`KIN_LINSOLV_NO_RECOVERY`), PTC
 reaches the root $-1.7693$ in 9 accepted steps.
 
+### Path parameters of components
+
+Iteration limits inside residual evaluations are path parameters in the sense of D24 §2:
+they cannot change which iterate is accepted, every use is reported, and no test asserts a
+tuned value.
+
+| Component | Parameter | Value | At the limit |
+|---|---|---|---|
+| `jct::EulerNetwork` local star solve (`solve_star`, D63) | `NetworkOptions::star_max_iterations` | 200 Newton iterations | the port is inadmissible (D19): `CallbackStatus::inadmissible` in the residual, `recoverable` in J and J v; counted in `StarStatistics::at_limit` |
+| | `NetworkOptions::star_max_halvings` | 64 step halvings per iteration | the iteration stops; the round-off test of the star rows decides |
+
 ### Preconditioner and scaling hooks
 
 - **User preconditioner**: `prec_setup`/`prec_setup_shifted` + `prec_solve`

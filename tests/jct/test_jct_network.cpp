@@ -394,7 +394,72 @@ STDG_TEST(node_energy_magnitude_is_rho_c2) {
                 eos.q, rc2, worst, rows);
     STDG_CHECK(rows > 0 && worst <= 1e-12);
   }
+  // No magnitude contains e or h (D64): the whole vector is unchanged by the shift of q.
   STDG_CHECK(M[0].size() == M[1].size());
+  real dmax = 0;
+  for (std::size_t i = 0; i < M[0].size(); ++i) dmax = std::max(dmax, std::abs(M[0][i] - M[1][i]) / M[0][i]);
+  std::printf("  all %zu magnitudes, q = 0 vs shifted: max relative difference %.1e\n", M[0].size(), dmax);
+  STDG_CHECK(dmax <= 1e-12);
+}
+
+// One degree per network solve (ruling on #87, item 6): pipes that disagree are an error naming
+// both; the network degree as a run input overrides the degree keys.
+STDG_TEST(network_degree_is_one_per_solve) {
+  const std::string text = R"(stdg-net 1
+gravity 0 0 0
+pipe A
+  point 0 0 0
+  point 1 0 0
+  area const 0.1
+  degree 2
+  elements 2
+endpipe
+pipe B
+  point 1 0 0
+  point 2 0 0
+  area const 0.1
+  degree 3
+  elements 2
+endpipe
+volume V1 V=0.1 A:start
+junction J V=0.05 A:end B:start
+volume V2 V=0.1 B:end
+)";
+  std::string msg;
+  try {
+    Net nt(build(text), euler::ideal_gas{1.4});
+  } catch (const contract_violation& e) {
+    msg = e.what();
+  }
+  std::printf("  mixed degrees: %s\n", msg.c_str());
+  STDG_CHECK(msg.find("pipes 'A' (degree 2) and 'B' (degree 3) disagree") != std::string::npos);
+  const auto nw = net::build_network(net::parse_network(text, "test"), net::BuildOptions{.degree = static_cast<int>(N)});
+  STDG_CHECK(nw.notes.size() == 1);
+  Net nt(nw, euler::ideal_gas{1.4});
+  STDG_CHECK(nt.pipe(1).elements() >= 1);
+}
+
+// A junction or pump without V= is an input error (D65); the V = 0 junction only through the
+// explicit test option NetworkOptions::direct_junctions.
+STDG_TEST(junction_and_pump_need_a_volume) {
+  const std::string pipes = "stdg-net 1\ngravity 0 0 0\npipe A\n point 0 0 0\n point 1 0 0\n area const 0.1\n degree 2\n elements 2\nendpipe\n"
+                            "pipe B\n point 1 0 0\n point 2 0 0\n area const 0.1\n degree 2\n elements 2\nendpipe\n"
+                            "volume V1 V=0.1 A:start\nvolume V2 V=0.1 B:end\n";
+  auto error = [](const std::string& t, jct::NetworkOptions o = {}) {
+    try {
+      Net nt(build(t), euler::ideal_gas{1.4}, std::move(o));
+    } catch (const contract_violation& e) {
+      return std::string(e.what());
+    }
+    return std::string();
+  };
+  STDG_CHECK(error(pipes + "junction J A:end B:start\n").find("junction 'J' needs V=") != std::string::npos);
+  STDG_CHECK(error(pipes + "pump P A:end B:start dp=100\n").find("pump 'P' needs V=") != std::string::npos);
+  STDG_CHECK(error(pipes + "junction J V=0.05 A:end B:start\n").empty());
+  STDG_CHECK(error(pipes + "pump P V=0.05 A:end B:start dp=100\n").empty());
+  jct::NetworkOptions o;
+  o.direct_junctions = true;
+  STDG_CHECK(error(pipes + "junction J A:end B:start\n", o).empty());
 }
 
 STDG_TEST(face_area_jump_is_rejected) {
