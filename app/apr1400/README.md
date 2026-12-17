@@ -19,6 +19,8 @@ not repeated here; they are in `app/apr1400/validation/steady-state.md`.
   DCD's kg/cm2A, kcal, L/min and US units to SI are not marked as derived.
 - DCD pressures are kg/cm2A, 1 kg/cm2 = 98066.5 Pa.
 
+**Terms:** The data are transcribed from U.S. NRC public documents (APR1400 Design Control Document, NRC ADAMS). U.S. government documents published by the NRC are publicly available. The DCD was authored by KHNP/KEPCO, not the U.S. government, so no public-domain status is claimed for its text. Only facts (numbers) were transcribed; no text is copied.
+
 ## Sources
 
 All are in ADAMS (https://adamswebsearch2.nrc.gov/webSearch2/main.jsp?AccessionNumber=...).
