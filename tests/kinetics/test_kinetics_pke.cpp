@@ -273,4 +273,123 @@ STDG_TEST(d17_steady_slab_accepted_at_initial_guess) {
   }
 }
 
+// Hand-over from a prescribed phase to a solved phase (D39, ADR 0039 section 2). In a prescribed
+// cooling phase (n held at 1e-3 of full power, T4 Prop. 4.1(3)) no row reads the precursors, so by default they are not
+// enforced. At odd N a long slab ends with a negative precursor (R_1(z) < 0 for z < -3, here
+// lambda_6 h = 30). A solved phase that starts from it is an input error (D19): refused, with no
+// halving and no clipping. The same history is admissible with the opt-in switch (the slab is
+// halved until the fastest group is resolved) and with N = 2 (no real zero of the numerator).
+namespace {
+struct handover_result {
+  bool presc_ok = false, solved_ok = false;
+  FailureKind kind = FailureKind::none;
+  std::string failure;
+  int neg_groups = 0, deepest_halving = 0, presc_slabs = 0;
+  real most_negative = 0, t_after = 0;
+  std::vector<real> y_start, y_end;
+  real solved_h = 0;
+};
+
+template <std::size_t N>
+handover_result cool_then_solve(const KineticsModel& m, bool enforce_precursors, real T_cool, real h_solved) {
+  handover_result out;
+  solver::Context ctx;
+  KineticsSlab<N> s(m, [](real) { return 0.0; });
+  s.set_prescribed_amplitude([](real) { return 1e-3; });  // held at 1e-3 of the full-power level
+  MarchOptions o;
+  o.enforce_precursors_prescribed = enforce_precursors;
+  PointKineticsMarch<N> mar(ctx, std::move(s), o);
+  mar.set_state(0, m.steady_state(1.0));
+  out.presc_ok = mar.advance(T_cool);
+  if (!out.presc_ok) {
+    out.failure = mar.last_failure();
+    return out;
+  }
+  for (const auto& r : mar.records()) {
+    out.neg_groups = std::max(out.neg_groups, r.precursors_negative);
+    out.most_negative = std::min(out.most_negative, r.precursor_most_negative);
+    out.deepest_halving = std::max(out.deepest_halving, r.halvings);
+  }
+  out.presc_slabs = static_cast<int>(mar.records().size());
+  out.y_start = mar.state();
+  mar.slab().set_prescribed_amplitude({});  // hand over to the solved phase at a slab boundary
+  out.solved_h = h_solved;
+  const real t_before = mar.time();
+  out.solved_ok = mar.advance(h_solved);
+  out.kind = mar.last_failure_kind();
+  out.failure = mar.last_failure();
+  out.t_after = mar.time() - t_before;
+  out.y_end = mar.state();
+  return out;
+}
+}  // namespace
+
+STDG_TEST(handover_carry_over_of_negative_precursor_is_refused) {
+  KineticsModel m;
+  m.dn = keepin(1e-3);  // prompt mode resolved by the solved slab
+  const real T_cool = 10.0, h = 0.05;
+  const auto r = cool_then_solve<1>(m, false, T_cool, h);
+  std::printf("  N=1 prescribed cooling, one slab of %g s: %d precursor groups negative at the slab end, most negative "
+              "%.3e of its D17 magnitude\n", T_cool, r.neg_groups, r.most_negative);
+  std::printf("  solved phase: %s\n", r.failure.c_str());
+  STDG_CHECK(r.presc_ok);  // the prescribed phase is accepted: no row reads the precursors
+  STDG_CHECK(r.neg_groups >= 1 && r.most_negative < 0);
+  STDG_CHECK(!r.solved_ok);
+  STDG_CHECK(r.kind == FailureKind::negative_start_state);
+  STDG_CHECK(r.failure.find("input error (D19)") != std::string::npos);
+  STDG_CHECK(r.failure.find("precursor d_") != std::string::npos);
+  STDG_CHECK(r.t_after == 0);        // no slab was taken: no halving
+  STDG_CHECK(r.y_end == r.y_start);  // and nothing was clipped or repaired
+}
+
+STDG_TEST(handover_same_history_admissible_with_switch_or_even_degree) {
+  KineticsModel m;
+  m.dn = keepin(1e-3);  // prompt mode resolved by the solved slab
+  const real T_cool = 10.0, h = 0.05;
+  auto reference_error = [&](const handover_result& r) {
+    const ref::Vec ex = expm_apply(m, 0.0, h, r.y_start);
+    real worst = 0;
+    for (std::size_t i = 0; i < r.y_end.size(); ++i)
+      worst = std::max(worst, static_cast<real>(std::abs(r.y_end[i] - ex[i]) / std::abs(ex[i])));
+    return worst;
+  };
+  // N = 1 with the switch on: the cooling slab is halved until the fastest group is resolved.
+  const auto a = cool_then_solve<1>(m, true, T_cool, h);
+  if (!a.solved_ok) std::printf("  N=1 switch on, solved phase failed: %s\n", a.failure.c_str());
+  std::printf("  N=1 switch on: %d prescribed slabs (deepest halving %d), solved phase vs matrix exponential %.2e\n",
+              a.presc_slabs, a.deepest_halving, a.solved_ok ? reference_error(a) : -1.0);
+  STDG_CHECK(a.presc_ok && a.solved_ok);
+  STDG_CHECK(a.deepest_halving >= 1 && a.deepest_halving <= PointKineticsMarch<1>::kMaxHalvings);
+  STDG_CHECK(a.neg_groups == 0);
+  for (std::size_t v = 0; v < a.y_start.size(); ++v) STDG_CHECK(a.y_start[v] >= 0);
+  if (a.solved_ok) STDG_CHECK(reference_error(a) < 1e-2);
+  // N = 2, default options: the numerator of R_2 has no real zero, nothing negative.
+  const auto b = cool_then_solve<2>(m, false, T_cool, h);
+  if (!b.solved_ok) std::printf("  N=2 default, solved phase failed: %s\n", b.failure.c_str());
+  std::printf("  N=2 default: %d prescribed slab(s), negative precursor groups %d, solved phase vs matrix exponential %.2e\n",
+              b.presc_slabs, b.neg_groups, b.solved_ok ? reference_error(b) : -1.0);
+  STDG_CHECK(b.presc_ok && b.solved_ok);
+  STDG_CHECK(b.neg_groups == 0 && b.presc_slabs == 1);
+  for (std::size_t v = 0; v < b.y_start.size(); ++v) STDG_CHECK(b.y_start[v] >= 0);
+  if (b.solved_ok) STDG_CHECK(reference_error(b) < 1e-5);
+}
+
+STDG_TEST(handover_negative_set_state_is_refused) {
+  KineticsModel m;
+  m.dn = keepin(2e-5);
+  for (const index_t v : {index_t(0), index_t(2)}) {  // n, then precursor d_2
+    solver::Context ctx;
+    KineticsSlab<2> s(m, [](real) { return 0.0; });
+    PointKineticsMarch<2> mar(ctx, std::move(s));
+    auto y = m.steady_state(1.0);
+    y[static_cast<std::size_t>(v)] = -1e-3;
+    mar.set_state(0, y);
+    STDG_CHECK(!mar.advance(0.1));
+    STDG_CHECK(mar.last_failure_kind() == FailureKind::negative_start_state);
+    std::printf("  set_state with a negative value: %s\n", mar.last_failure().c_str());
+    STDG_CHECK(mar.last_failure().find(v == 0 ? "n =" : "precursor d_2") != std::string::npos);
+    STDG_CHECK(mar.time() == 0 && mar.state() == y && mar.records().empty());
+  }
+}
+
 int main() { return stdg::test::run_all(); }

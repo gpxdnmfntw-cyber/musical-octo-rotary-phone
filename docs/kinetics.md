@@ -82,7 +82,8 @@ observables.
   - `Coupling<N>` is the border interface for a monolithic coupled system [X | Y]. It provides
     observables, residual and Jacobian blocks.
   - `SlabRecord` holds per-slab output: the slab-end values and power, Newton and Krylov counts,
-    ω, the number of sign-test halvings, and the Bernstein positivity report.
+    ω, the number of sign-test halvings, the Bernstein positivity report, and the prescribed-mode
+    precursor report (`precursors_negative`, `precursor_most_negative`).
 - `lumped_fuel.hpp`: `LumpedFuel<N>`, with θ' = a(P/P0 − 1) − bθ. It is a toy coupling for
   verification only, not a plant model.
 
@@ -142,35 +143,79 @@ supplies:
 - The slab-end recovery of T4 §5.3 is left out. Its selection criterion (z_min = 10) is not
   derived, so the output is the slab-end value u(t_{n+1}^-) (T4 §5.4 default).
 - The interior positivity test of T4 §5.6 (reject a slab whose interior minimum is below −τ
-  times its maximum) is not implemented: see "Open D16 conflict" below. Bernstein bounds of
-  the interior are reported per slab only.
+  times its maximum) is not implemented: τ = 10⁻³ is a chosen tolerance in a library default
+  (D16). The ruling D39 (ADR 0039 §3) closes the earlier D16 conflict: the Bernstein enclosure
+  stays a reported indicator, and T4 §5.6 and §8 item 3 are amended by the theory track. See
+  "Interior test" below.
 
-**Positivity: slab-end sign test (T4 §5.6, §10 item 3).** After a slab converges, the slab-end
-values of n, of every precursor d_i and of every poison (ι, χ, π, σ) are tested for a negative
-sign. This is an exact test on computed values, with no tolerance, which D16 and D19 allow. If
-one is negative, the slab is not accepted: it is halved, and the two halves are solved in turn,
-recursively, at most 5 times (h/32). Beyond that the march returns a failure with the variable,
-the time and the slab size. With a prescribed amplitude (T4 Prop. 4.1(3)) n is an input and
-the precursors are read by no other row (the n row is replaced; poisons and decay heat are fed
-by n), so only the poisons are tested. Without this, every long cooling slab at odd N would be
-refused: R_N has a real zero on the negative axis (R_1(z) < 0 for z < −3), so a precursor group
-with λh beyond it ends the slab negative, and λ_6 = 3/s would need h < 1 s. (Precursors that end
-a prescribed phase negative are carried into a following solved phase; that case is not
-tested.) The bound of 5 is KINSOL's own for the analogous case: after a
-recoverable residual failure KINSOL halves the Newton step and retries at most MAX_RECVR = 5
-times. `MarchOptions::sign_halving` (default on) turns the test off only to show the raw DG
-slab in tests. Regression: a −15β scram at N = 1 and h = 1.5 ms gave n = −2.93e-2 at the slab
-end; with the test, n stays positive (`default_march_scram_minus_15_beta_stays_positive`).
+**Positivity (T4 §5.6; D39, ADR 0039).** The rule: a slab-end value is sign-tested and enforced
+if and only if something reads it, that is another row of the slab residual in the current mode
+or a coupled component.
 
-**Open D16 conflict (for the lead / an ADR).** T4 §5.6 specifies, besides the sign of the slab
-end, a test of the slab interior relative to a tolerance τ: a slab is rejected if the interior
-minimum of n (or of a precursor) is below −τ times its maximum. That τ has no derivation, and
-D16 forbids a chosen tolerance. The interior can go far negative while the slab end is
-positive: at a −15β scram with h = 1.5 ms the Bernstein ratio of n is −0.357 (N = 2) and
+| Value at the slab end | Solved amplitude | Prescribed amplitude |
+|---|---|---|
+| n | enforced | input |
+| precursors d_i | enforced | reported (enforced with `MarchOptions::enforce_precursors_prescribed`) |
+| poisons ι, χ, π, σ | enforced | enforced |
+| total decay power | enforced | enforced |
+| single decay-heat groups, actinides | reported | reported |
+
+*Slab-end sign test.* After a slab converges, the enforced values are tested for a negative sign.
+This is an exact test on computed values, with no tolerance, which D16 and D19 allow. If one is
+negative, the slab is not accepted: it is halved, and the two halves are solved in turn,
+recursively, at most 5 times (h/32). Beyond that the march returns a failure
+(`FailureKind::negative_slab_end`) with the variable, its value, the time and the slab size.
+The bound of 5 is KINSOL's own for the analogous case: after a recoverable residual failure
+KINSOL halves the Newton step and retries at most MAX_RECVR = 5 times.
+
+*Why the precursors are reported in the prescribed mode.* With a prescribed amplitude
+(T4 Prop. 4.1(3)) n is an input and no row reads the precursors (the n row is replaced; poisons
+and decay heat are fed by n). For odd N, R_N has a real zero on the negative axis (R_1(z) < 0 for
+z < −3, T4 Prop. 5.10), so a precursor group with λh beyond it ends the slab negative, and
+λ_6 = 3/s needs h < 1 s, which a cooling slab of minutes or hours cannot resolve. A "strict test
+that the tests switch off" is rejected (ADR 0039 §1): the prescribed mode exists for long
+irradiation and cooling histories, and a default that those must disable is untested and unusable
+at odd N. `SlabRecord::precursors_negative` and `precursor_most_negative` report, per slab, the
+number of precursor groups that end negative in that mode and the most negative one relative to
+its D17 magnitude.
+
+*Total decay power.* It is what leaves the module as a heat source (T4 §5.6 lists it), so it is
+enforced in both modes. T4's own count says a test on the total flags no cooling slab. If it
+rejects a slab, the case is reported with its figures; the test is not switched off.
+
+*Hand-over to a solved phase.* The start state of every solved slab (n, precursors, poisons) is
+tested for sign at the start of `advance()`: after `set_state`, and after a prescribed phase. A
+negative value is an input error (D19): `advance()` returns false with
+`FailureKind::negative_start_state` and a message naming the variable, its value and the time.
+No halving (it cannot repair a start value) and no built-in repair: a negative precursor is not
+clipped to zero. Two documented ways keep a prescribed phase admissible before a hand-over:
+
+- `MarchOptions::enforce_precursors_prescribed = true` (default off): the precursors are enforced
+  in the prescribed mode too. The slab size must then resolve the fastest group, or the slab fails
+  after 5 halvings.
+- An even time degree for the cooling phase: for N = 2 the Padé numerator 1 + 2z/5 + z²/20 has no
+  real zero.
+
+Tests: `handover_carry_over_of_negative_precursor_is_refused` (N = 1, prescribed cooling until a
+precursor is negative, then a solved phase: refused with the start-state failure),
+`handover_same_history_admissible_with_switch_or_even_degree` (the same history with the switch on
+and with N = 2 runs, and the solved phase is compared with the matrix exponential),
+`handover_negative_set_state_is_refused`, `total_decay_power_is_enforced_in_both_modes`.
+`MarchOptions::sign_halving` (default on) turns the whole sign enforcement (slab end and start
+state) off only to show the raw DG slab; no other test switches it off. Regression: a −15β scram
+at N = 1 and h = 1.5 ms gave n = −2.93e-2 at the slab end; with the test, n stays positive
+(`default_march_scram_minus_15_beta_stays_positive`).
+
+**Interior test (T4 §5.6): not implemented (D39, ADR 0039 §3).** T4 §5.6 specifies, besides the
+sign of the slab end, a test of the slab interior relative to a tolerance τ: a slab is rejected if
+the interior minimum of n (or of a precursor) is below −τ times its maximum. τ = 10⁻³ is a chosen
+tolerance in a library default (D16), so the test is not implemented, and the **D16 conflict that
+this section used to call open is closed**. The interior can go far negative while the slab end
+is positive: at a −15β scram with h = 1.5 ms the Bernstein ratio of n is −0.357 (N = 2) and
 −0.470 (N = 3), so the heat source ∫n·v over the slab goes negative by 36–47 % of its maximum.
-Until the lead rules (a derived τ, an exact interior criterion such as min_j b_j ≥ 0, or no
-interior test), the interior is reported per slab (`SlabRecord::bernstein_ratio`) and not
-enforced.
+The Bernstein enclosure stays a reported indicator (`SlabRecord::bernstein_ratio`). T4 §5.6 and
+§8 item 3 are amended by the theory track, together with the erratum in #132. Not decided here:
+the odd-N guard margin and moving the scale floors into ADR 0017 (#133).
 
 **Step guard.** Before each slab, ω is computed at the upwind state for the largest ρ_ext over
 the padded nodes, with the feedback frozen at the upwind observables. The slab is split if
@@ -184,8 +229,8 @@ the non-negative side. No margin factor is applied, because:
 - the guard is a statement about the scalar mode only; it bounds neither the interior of the
   full system nor the coupled thermal-hydraulic modes, so a margin would not make it rigorous;
 - a factor (z*_N/2, say) would be a number without derivation (D16);
-- the slab-end sign is now enforced exactly by the sign test above, and the interior is the
-  open D16 conflict above.
+- the slab-end sign is enforced exactly by the sign test above, and the interior test is not
+  implemented (D39, "Interior test" above).
 A margin can follow from a T4 amendment.
 
 ## Driver

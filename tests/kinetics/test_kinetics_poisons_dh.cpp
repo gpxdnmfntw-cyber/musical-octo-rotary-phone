@@ -267,6 +267,45 @@ STDG_TEST(decay_heat_vs_summation_table) {
   STDG_CHECK(checked >= 20);
 }
 
+// D39: the total decay power is enforced at the slab end in both modes. A start state whose
+// decay-heat groups are negative (single groups are reported, not tested) has a negative total
+// decay power at the end of every slab that is too short to repair it: the slab is halved five
+// times and the march fails, naming the total decay power. With the sign enforcement off the
+// same slab is accepted (the raw DG slab).
+STDG_TEST(total_decay_power_is_enforced_in_both_modes) {
+  const DecayHeatData d = load_decay_heat(kDir + "endfb80_U235_thermal.txt");
+  KineticsModel m;
+  m.dn = keepin(2e-5);
+  DecayHeatOptions o;
+  o.P0 = 1e9;
+  o.fission_fractions = {{"U235", 1.0}};
+  m.decay_heat = make_decay_heat_model(d, o);
+  const Layout L = m.layout();
+  auto y0 = m.steady_state(1.0);
+  for (index_t j = 0; j < L.J; ++j) y0[static_cast<std::size_t>(L.group(j))] *= -10.0;
+  for (const bool presc : {false, true}) {
+    for (const bool halving : {true, false}) {
+      solver::Context ctx;
+      KineticsSlab<2> s(m, [](real) { return 0.0; });
+      if (presc) s.set_prescribed_amplitude([](real) { return 1.0; });
+      MarchOptions mo;
+      mo.sign_halving = halving;
+      PointKineticsMarch<2> mar(ctx, std::move(s), mo);
+      mar.set_state(0, y0);
+      const bool ok = mar.advance(1e-3);
+      std::printf("  %s amplitude, sign enforcement %s: %s%s\n", presc ? "prescribed" : "solved", halving ? "on" : "off",
+                  ok ? "slab accepted" : "refused: ", ok ? "" : mar.last_failure().c_str());
+      if (halving) {
+        STDG_CHECK(!ok);
+        STDG_CHECK(mar.last_failure_kind() == FailureKind::negative_slab_end);
+        STDG_CHECK(mar.last_failure().find("total decay power") != std::string::npos);
+      } else {
+        STDG_CHECK(ok);
+      }
+    }
+  }
+}
+
 // Decay heat after a finite irradiation (T4 3.5): DG with prescribed n against the closed form of
 // the fitted groups, slab-end order 2N+1 (geometric slabs, refinement by halving every slab).
 STDG_TEST(decay_heat_finite_irradiation_order) {
