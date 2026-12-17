@@ -10,6 +10,7 @@
 
 #include <cmath>
 #include <limits>
+#include <numbers>
 
 #include "stdg/closures/properties.hpp"
 #include "stdg/closures/scalar.hpp"
@@ -129,19 +130,24 @@ template <class S>
 /// Model of the onset superheat delta of psi_delta. Named input: the formula is a D30 item.
 enum class onset_model {
   unset,          ///< rejected by validate()
-  davis_anderson  ///< delta = 8 sigma T_s h_c1 / (lambda_1 h_fg rho_2); source NOT READ (D30 blocker)
+  davis_anderson  ///< delta = 8 sigma T_s (1 + cos theta) h_c1 / (lambda_1 h_fg rho_2): read as printed in
+                  ///< Forrest et al., OSTI 1259849, eq. (17) (T9 §7.5, ADR 0074 §1); Davis-Anderson not read
 };
 
 [[nodiscard]] inline const char* to_string(onset_model m) noexcept {
-  return m == onset_model::davis_anderson ? "Davis-Anderson (not read)" : "unset";
+  return m == onset_model::davis_anderson ? "Davis-Anderson (as printed in OSTI 1259849 eq. (17))" : "unset";
 }
 
-/// delta [K] of the named onset model.
+/// delta [K] of the named onset model, with the contact angle theta [degrees] a named input
+/// (ADR 0074 §1: no library default; the M2 configuration sets 90 degrees, where 1 + cos theta
+/// rounds to 1 and delta is T9's form 8 sigma T_s h_c1 / (lambda_1 h_fg rho_2)). Options are
+/// validated before (0 <= theta < 180 degrees, so 1 + cos theta > 0 and delta > 0).
 template <class S>
-[[nodiscard]] S onset_superheat(onset_model model, const S& sigma, const S& Ts, const S& hc1, const S& lambda1,
-                                const S& hfg, const S& rho2) {
+[[nodiscard]] S onset_superheat(onset_model model, real contact_angle_deg, const S& sigma, const S& Ts, const S& hc1,
+                                const S& lambda1, const S& hfg, const S& rho2) {
   expects(model == onset_model::davis_anderson, "closures::onset_superheat: onset model not named");
-  return sigma * Ts * hc1 * 8.0 / (lambda1 * hfg * rho2);
+  const real wet = 1.0 + std::cos(contact_angle_deg * (std::numbers::pi / 180.0));
+  return sigma * Ts * hc1 * (8.0 * wet) / (lambda1 * hfg * rho2);
 }
 
 /// psi_delta(x) = x_+^2 / (x_+ + delta): C^1, 0 <= psi <= x_+, derivative Lipschitz with

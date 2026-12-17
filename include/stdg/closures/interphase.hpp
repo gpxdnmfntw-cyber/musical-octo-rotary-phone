@@ -71,12 +71,14 @@ template <class S>
 /// Exterior Nusselt function of a particle. Named input: the formula is a D30 item.
 enum class interphase_nusselt {
   unset,                     ///< rejected by validate()
-  ranz_marshall_power_mean,  ///< Nu = (16 + (0.36 Pr^(2/3) Re)^2)^(1/4); Ranz-Marshall NOT READ (D30 blocker)
+  ranz_marshall_power_mean,  ///< Nu = (16 + (0.36 Pr^(2/3) Re)^2)^(1/4): power-4 mean of the limits 2 and
+                             ///< 0.6 Re^1/2 Pr^1/3, read as printed in INL/EXT-17-41653 eqs. (141), (144)
+                             ///< (T9 §7.5, ADR 0074 §1); Ranz-Marshall's original not read
 };
 
 [[nodiscard]] inline const char* to_string(interphase_nusselt m) noexcept {
-  return m == interphase_nusselt::ranz_marshall_power_mean ? "power-4 mean of 2 and 0.6 Re^1/2 Pr^1/3 (Ranz-Marshall form, not read)"
-                                                           : "unset";
+  if (m != interphase_nusselt::ranz_marshall_power_mean) return "unset";
+  return "power-4 mean of 2 and 0.6 Re^1/2 Pr^1/3 (as printed in INL/EXT-17-41653 eqs. (141), (144))";
 }
 
 /// Nusselt number inside a sphere in the conduction limit, 2 pi^2 / 3 (based on the diameter;

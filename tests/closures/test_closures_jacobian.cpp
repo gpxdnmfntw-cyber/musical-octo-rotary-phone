@@ -35,13 +35,14 @@ struct Case {
 };
 
 real check_case(const Case& c, const channel& ch) {
+  const closure_set cs(c.o);
   const auto x = pack(c.in);
   // dual
   using D = dual<n_in>;
   std::array<D, n_in> xd;
   for (std::size_t j = 0; j < n_in; ++j) xd[j] = D::variable(x[j], j);
   const auto in_d = unpack(xd);
-  const auto rd = evaluate(in_d.l, in_d.v, in_d.sat, in_d.Tw, ch, c.o);
+  const auto rd = evaluate(in_d.l, in_d.v, in_d.sat, in_d.Tw, ch, cs);
   STDG_CHECK(rd.status.status != euler::eos_status::invalid);
   const auto yd = outputs(rd);
   // complex step
@@ -52,7 +53,7 @@ real check_case(const Case& c, const channel& ch) {
     const real h = 1e-30 * (std::abs(x[j]) > 0 ? std::abs(x[j]) : 1.0);
     z[j] = cplx(x[j], h);
     const auto in_c = unpack(z);
-    const auto yc = outputs(evaluate(in_c.l, in_c.v, in_c.sat, in_c.Tw, ch, c.o));
+    const auto yc = outputs(evaluate(in_c.l, in_c.v, in_c.sat, in_c.Tw, ch, cs));
     for (std::size_t i = 0; i < n_out; ++i) C[i][j] = yc[i].imag() / h;
   }
   real worst = 0;
@@ -63,7 +64,7 @@ real check_case(const Case& c, const channel& ch) {
     for (std::size_t j = 0; j < n_in; ++j) worst = std::max(worst, std::abs((yd[i].d[j] - C[i][j]) * x[j]) / scale);
   }
   // the real part of the dual evaluation is the real evaluation
-  const auto yr = outputs(evaluate(c.in.l, c.in.v, c.in.sat, c.in.Tw, ch, c.o));
+  const auto yr = outputs(evaluate(c.in.l, c.in.v, c.in.sat, c.in.Tw, ch, cs));
   for (std::size_t i = 0; i < n_out; ++i) STDG_CHECK(yr[i] == yd[i].v);
   std::printf("  %-48s max |dual - complex step| / row scale = %.1e\n", c.name, worst);
   return worst;
@@ -161,7 +162,7 @@ STDG_TEST(wall_temperature_derivative) {
   id.v = lift(in.v);
   id.sat.T = in.sat.T; id.sat.h1 = in.sat.h1; id.sat.h2 = in.sat.h2; id.sat.sigma = in.sat.sigma;
   id.Tw = D::variable(in.Tw, 0);
-  const auto r = evaluate(id.l, id.v, id.sat, id.Tw, ch, o);
+  const auto r = evaluate(id.l, id.v, id.sat, id.Tw, ch, closure_set(o));
   const real x = in.Tw - Ts, dl = r.wall.delta.v;
   const real psip = x * (x + 2 * dl) / ((x + dl) * (x + dl));
   const auto c = nucleate_coefficients(o.law, in.v.p);

@@ -13,6 +13,7 @@
 // function with Lipschitz derivative meets it.
 
 #include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <random>
 
@@ -44,7 +45,7 @@ phase_point<D> lift(const phase_point<real>& p) {
 }
 
 /// Derivatives of the 12 outputs with respect to one input (index j of pack()) at x_j = b.
-std::array<real, n_out> derivative_at(inputs<real> in, std::size_t j, real b, const closure_options& o) {
+std::array<real, n_out> derivative_at(inputs<real> in, std::size_t j, real b, const closure_set& o) {
   auto x = pack(in);
   x[j] = b;
   std::array<D, n_in> xd;
@@ -89,7 +90,7 @@ real c1_ratio(F&& deriv, real b, real h0, bool print = true) {
 }
 
 /// One-sided derivative jumps of the closure outputs in input j across b.
-void check_c1(const char* what, const inputs<real>& in, std::size_t j, real b, real h0, const closure_options& o) {
+void check_c1(const char* what, const inputs<real>& in, std::size_t j, real b, real h0, const closure_set& o) {
   const real worst = c1_ratio<n_out>([&](real x) { return derivative_at(in, j, x, o); }, b, h0);
   std::printf("  %-44s max jump / bound = %.3f\n", what, worst);
   STDG_CHECK(worst <= 1.0);
@@ -102,7 +103,7 @@ void check_c1(const char* what, const inputs<real>& in, std::size_t j, real b, r
 STDG_TEST(c1_at_boiling_onset) {
   const real Ts = if97_saturation<real>(6.895e6, 6.895e6).T;
   for (const boiling_law law : {boiling_law::gorenflo, boiling_law::thom, boiling_law::jens_lottes}) {
-    const auto o = options(law);
+    const closure_set& o = set_of(law);
     const auto in = sg_state(0.3, Ts - 0.4, Ts + 0.2, 1.4, 1.9, Ts);
     char buf[64];
     std::snprintf(buf, sizeof buf, "T_w across T_s, %s", to_string(law));
@@ -114,7 +115,7 @@ STDG_TEST(c1_at_boiling_onset) {
 // re_laminar (dNu/dRe = 0), the drag |u_r| u_r is C^1 (T9 Prop. 4.2(c), 5.2(a)); h0 = 1 mm/s.
 STDG_TEST(c1_at_zero_velocity) {
   const real Ts = if97_saturation<real>(6.895e6, 6.895e6).T;
-  const auto o = options();
+  const closure_set& o = set_of();
   for (const std::size_t j : {std::size_t{2}, std::size_t{12}}) {  // u_1, u_2
     const auto in = sg_state(0.4, Ts - 0.3, Ts + 0.4, 0.0, 0.0, Ts + 2.0);
     check_c1(j == 2 ? "u_1 through 0 (u_2 = 0)" : "u_2 through 0 (u_1 = 0)", in, j, 0.0, 1e-3, o);
@@ -163,8 +164,8 @@ STDG_TEST(interphase_conductances_even_in_slip) {
 STDG_TEST(c1_at_nusselt_band_edges) {
   const real Ts = if97_saturation<real>(6.895e6, 6.895e6).T;
   const auto in = sg_state(0.4, Ts - 0.3, Ts + 0.4, 1.0, 1.0, Ts + 2.0);
-  const auto o = options();
-  for (const real Re_edge : {o.nusselt.re_laminar, o.nusselt.re_turbulent}) {
+  const closure_set& o = set_of();
+  for (const real Re_edge : {o.options().nusselt.re_laminar, o.options().nusselt.re_turbulent}) {
     const real u_edge = Re_edge * in.l.mu / (in.l.rho * CH.hydraulic_diameter);
     char buf[64];
     std::snprintf(buf, sizeof buf, "u_1 across Re_1 = %.0f", Re_edge);
@@ -198,7 +199,8 @@ STDG_TEST(c1_check_negative_controls) {
 // most 1 + 1e-2/alpha_dry, the exact limit of w_1/alpha_1 = 1/(alpha_1 + alpha_dry).
 STDG_TEST(vanishing_phase_bounded_per_alpha) {
   const real Ts = if97_saturation<real>(6.895e6, 6.895e6).T;
-  const auto o = options();
+  const closure_set& cs = set_of();
+  const closure_options& o = cs.options();
   const real alpha_dry = 4 * o.film_thickness / CH.hydraulic_diameter;
   std::vector<real> alphas;
   for (int e = 2; e <= 10; ++e) alphas.push_back(std::pow(10.0, -e));
@@ -210,14 +212,14 @@ STDG_TEST(vanishing_phase_bounded_per_alpha) {
     // trace liquid: what acts on the liquid, per alpha_1
     auto tl = sg_state(1 - a, Ts - 0.2, Ts + 3.0, 1.0, 5.0, Ts + 4.0);
     tl.l.alpha = a;  // exactly (1 - (1 - a) carries the rounding of 1 - a)
-    const auto rl = evaluate(tl.l, tl.v, tl.sat, tl.Tw, CH, o);
+    const auto rl = evaluate(tl.l, tl.v, tl.sat, tl.Tw, CH, cs);
     STDG_CHECK(rl.status.status == euler::eos_status::in_table);
     const std::array<real, 6> sl{rl.wall.flux.to_liquid / a, rl.gamma_wall / a, rl.tau_wall[0] / a,
                                  rl.drag_coeff / a, rl.H.H1 / a, rl.H.H2 / a};
     // trace vapour: what acts on the vapour, per alpha_2 (Gamma_w feeds it: bounded source)
     auto tv = sg_state(a, Ts - 0.2, Ts + 3.0, 1.0, 5.0, Ts + 4.0);
     tv.v.alpha = a;
-    const auto rv = evaluate(tv.l, tv.v, tv.sat, tv.Tw, CH, o);
+    const auto rv = evaluate(tv.l, tv.v, tv.sat, tv.Tw, CH, cs);
     const std::array<real, 6> sv{rv.wall.flux.to_vapour / a, rv.tau_wall[1] / a, rv.drag_coeff / a, rv.H.H1 / a,
                                  rv.H.H2 / a, rv.gamma_interphase / a};
     if (i == 0) {
@@ -255,7 +257,7 @@ STDG_TEST(balances_and_production) {
     const real Ts = if97_saturation<real>(p1, p2).T;
     const auto in = sg_state(alpha2, Ts + (U(rng) - 0.7) * 10, Ts + (U(rng) - 0.3) * 20, (U(rng) - 0.3) * 4,
                              (U(rng) - 0.3) * 8, Ts + (U(rng) - 0.3) * 12, p1, p2);
-    const auto o = options(k % 3 == 0 ? boiling_law::gorenflo : k % 3 == 1 ? boiling_law::thom : boiling_law::jens_lottes,
+    const closure_set& o = set_of(k % 3 == 0 ? boiling_law::gorenflo : k % 3 == 1 ? boiling_law::thom : boiling_law::jens_lottes,
                            k % 2 ? drift_model::bundle_bestion : drift_model::pipe_ishii);
     const auto r = evaluate(in.l, in.v, in.sat, in.Tw, CH, o);
     if (r.status.status == euler::eos_status::invalid) continue;
@@ -289,25 +291,26 @@ STDG_TEST(balances_and_production) {
 STDG_TEST(admissibility_and_options) {
   const real Ts = if97_saturation<real>(6.895e6, 6.895e6).T;
   const auto o = options();
+  const closure_set& cs = set_of();
   auto in = sg_state(0.4, Ts - 0.3, Ts + 0.4, 1.0, 1.5, Ts + 2.0);
-  STDG_CHECK(evaluate(in.l, in.v, in.sat, in.Tw, CH, o).status.status == euler::eos_status::in_table);
+  STDG_CHECK(evaluate(in.l, in.v, in.sat, in.Tw, CH, cs).status.status == euler::eos_status::in_table);
   auto bad = in;
   bad.l.alpha = 0.0;
-  STDG_CHECK(evaluate(bad.l, bad.v, bad.sat, bad.Tw, CH, o).status.status == euler::eos_status::invalid);
+  STDG_CHECK(evaluate(bad.l, bad.v, bad.sat, bad.Tw, CH, cs).status.status == euler::eos_status::invalid);
   bad = in;
   bad.l.h = in.sat.h2 + 1.0;
-  STDG_CHECK(evaluate(bad.l, bad.v, bad.sat, bad.Tw, CH, o).status.status == euler::eos_status::invalid);
+  STDG_CHECK(evaluate(bad.l, bad.v, bad.sat, bad.Tw, CH, cs).status.status == euler::eos_status::invalid);
   bad = in;
   bad.v.rho = in.l.rho;
-  STDG_CHECK(evaluate(bad.l, bad.v, bad.sat, bad.Tw, CH, o).status.status == euler::eos_status::invalid);
+  STDG_CHECK(evaluate(bad.l, bad.v, bad.sat, bad.Tw, CH, cs).status.status == euler::eos_status::invalid);
   bad = in;
   bad.Tw = std::numeric_limits<real>::quiet_NaN();
-  STDG_CHECK(evaluate(bad.l, bad.v, bad.sat, bad.Tw, CH, o).status.status == euler::eos_status::invalid);
+  STDG_CHECK(evaluate(bad.l, bad.v, bad.sat, bad.Tw, CH, cs).status.status == euler::eos_status::invalid);
   // Jens-Lottes outside 85-2500 psia while boiling: extended; not boiling: in_table
   const real p_hi = 2600 * boiling_constants::jl_psi;
   auto hp = sg_state(0.4, 600.0, 640.0, 1.0, 1.5, 660.0, p_hi, p_hi);
   hp.Tw = hp.sat.T + 2.0;
-  const auto oj = options(boiling_law::jens_lottes);
+  const closure_set& oj = set_of(boiling_law::jens_lottes);
   auto st = evaluate(hp.l, hp.v, hp.sat, hp.Tw, CH, oj).status;
   STDG_CHECK(st.status == euler::eos_status::extended && st.boiling_law_outside_data && st.pressure_outside_checked_range);
   hp.Tw = hp.sat.T - 2.0;
@@ -316,7 +319,7 @@ STDG_TEST(admissibility_and_options) {
   // options: every choice must be named
   auto throws = [&](closure_options oo) {
     try {
-      (void)evaluate(in.l, in.v, in.sat, in.Tw, CH, oo);
+      (void)closure_set(oo);
     } catch (const contract_violation&) {
       return true;
     }
@@ -340,15 +343,78 @@ STDG_TEST(admissibility_and_options) {
   o1 = o;
   o1.phi = -1;
   STDG_CHECK(throws(o1));
-  std::printf("  %s\n", o.report().c_str());
-  // D30: the gate-path items that were not read are the two blockers
+  o1 = o;
+  o1.contact_angle_deg = std::numeric_limits<real>::quiet_NaN();  // ADR 0074 §1: no default
+  STDG_CHECK(throws(o1));
+  o1 = o;
+  o1.contact_angle_deg = 180.0;
+  STDG_CHECK(throws(o1));
+  o1 = o;
+  o1.vapour_prandtl = prandtl_range{};  // ADR 0073 §5: computed, no default
+  STDG_CHECK(throws(o1));
+  o1 = o;
+  o1.nusselt = heat::NusseltOptions{};  // no default correlation (D32, ADR 0073 §2)
+  STDG_CHECK(throws(o1));
+  STDG_CHECK(closure_options{}.nusselt.correlation == heat::TurbulentCorrelation::unset);
+  std::printf("  %s\n", cs.report().c_str());
+  // ADR 0073 §5: the check ran over the vapour range from IF97 and the transport properties
+  const auto& mv = cs.vapour_monotonicity();
+  STDG_CHECK(mv.monotone && mv.pr_lo == o.vapour_prandtl.lo && mv.pr_hi == o.vapour_prandtl.hi);
+  STDG_CHECK(cs.liquid_monotonicity().monotone);
+  // D30 (T9 §7.5, ADR 0074 §1, ADR 0076): the only `not read` item on a gate path is the
+  // single-phase correlation (WP-HS), on the path of M1 and M2; Thom is `not read` and on no path
   int blockers = 0;
-  for (const auto& it : d30_items())
+  for (const auto& it : d30_items()) {
     if (it.on_m2_path && !it.read) {
       ++blockers;
-      std::printf("  D30 blocker: %s (%s)\n", it.item, it.source);
+      STDG_CHECK(it.on_m1_path);
+      std::printf("  D30 open gate item (M1, M2): %s (%s)\n", it.item, it.source);
     }
-  STDG_CHECK(blockers == 2);
+    if (std::strncmp(it.item, "Thom", 4) == 0) STDG_CHECK(!it.read && !it.on_m2_path && !it.on_m1_path);
+  }
+  STDG_CHECK(blockers == 1);
+}
+
+// ADR 0052 §5, ADR 0074 §2: evaluate() never throws. Every scalar input set to NaN, +-inf, 0,
+// a negative value and 1e300, and a degenerate channel: the result is a status (invalid where
+// a formula is undefined), never an exception.
+STDG_TEST(evaluate_never_throws) {
+  const real Ts = if97_saturation<real>(6.895e6, 6.895e6).T;
+  const auto in = sg_state(0.4, Ts - 0.3, Ts + 0.4, 1.0, 1.5, Ts + 2.0);
+  const real bad[] = {std::numeric_limits<real>::quiet_NaN(), std::numeric_limits<real>::infinity(),
+                      -std::numeric_limits<real>::infinity(), 0.0, -1.0, 1e300};
+  int calls = 0, thrown = 0, invalid = 0;
+  for (const boiling_law law : {boiling_law::gorenflo, boiling_law::thom, boiling_law::jens_lottes}) {
+    const closure_set& cs = set_of(law);
+    const auto x0 = pack(in);
+    for (std::size_t j = 0; j < n_in; ++j)
+      for (const real b : bad) {
+        auto x = x0;
+        x[j] = b;
+        const auto id = unpack(x);
+        try {
+          const auto r = evaluate(id.l, id.v, id.sat, id.Tw, CH, cs);
+          invalid += r.status.status == euler::eos_status::invalid;
+          // a non-finite input is always invalid (ADR 0074 §2)
+          if (!std::isfinite(b)) STDG_CHECK(r.status.status == euler::eos_status::invalid);
+        } catch (...) {
+          ++thrown;
+        }
+        ++calls;
+      }
+    for (const channel ch : {channel{0.0, 218.7}, channel{-1.0, 218.7}, channel{bad[0], 218.7}, channel{18.29e-3, -1.0},
+                             channel{18.29e-3, bad[1]}}) {
+      try {
+        STDG_CHECK(evaluate(in.l, in.v, in.sat, in.Tw, ch, cs).status.status == euler::eos_status::invalid);
+      } catch (...) {
+        ++thrown;
+      }
+      ++calls;
+    }
+  }
+  std::printf("  %d evaluations with non-finite, zero, negative or huge inputs: %d invalid, %d threw\n", calls,
+              invalid, thrown);
+  STDG_CHECK(thrown == 0);
 }
 
 int main() { return stdg::test::run_all(); }

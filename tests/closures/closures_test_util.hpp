@@ -19,49 +19,53 @@ namespace stdg::closures::test {
 using cplx = std::complex<real>;
 inline constexpr real eps = std::numeric_limits<real>::epsilon();
 
-/// The secondary-side single-phase correlation used by T9's checks: Dittus-Boelter with
-/// n = 0.4 (decision requested on #92; the stand-in of t9_common.nu_wall is its cubic power
-/// mean with 4.36, which differs from #118's blend only below Re ~ 1e4).
-inline heat::NusseltOptions secondary_nusselt() {
-  heat::NusseltOptions n;
-  n.correlation = heat::TurbulentCorrelation::dittus_boelter;
-  n.prandtl_exponent = 0.4;
-  return n;
+/// The secondary-side single-phase correlation of M2 (ADR 0073): the named option
+/// u31_secondary_side_nusselt(), Dittus-Boelter n = 0.4 (t9_common.nu_wall, the stand-in of
+/// T9's checks, is its cubic power mean with 4.36 and differs only below Re ~ 1e4).
+inline heat::NusseltOptions secondary_nusselt() { return u31_secondary_side_nusselt(); }
+
+/// The vapour Prandtl range of the M2 configuration (IF97 + stdg::eos::transport), computed once.
+inline prandtl_range vapour_prandtl() {
+  static const prandtl_range r = m2_vapour_prandtl_range();
+  return r;
 }
 
+/// The M2 configuration of T9 with the named law and drift model: U31 secondary-side Nusselt
+/// (ADR 0073), contact angle 90 degrees (ADR 0074 §1), vapour Prandtl range from IF97.
 inline closure_options options(boiling_law law = boiling_law::gorenflo, drift_model dm = drift_model::bundle_bestion) {
   closure_options o;
   o.law = law;
   o.nusselt = secondary_nusselt();
   o.onset = onset_model::davis_anderson;
+  o.contact_angle_deg = 90.0;
   o.interphase = interphase_nusselt::ranz_marshall_power_mean;
   o.drift = dm;
+  o.vapour_prandtl = vapour_prandtl();
   return o;
 }
 
+/// The validated closure set of options(law, dm), constructed once per combination.
+inline const closure_set& set_of(boiling_law law = boiling_law::gorenflo, drift_model dm = drift_model::bundle_bestion) {
+  static const closure_set sets[3][2] = {
+      {closure_set(options(boiling_law::gorenflo, drift_model::bundle_bestion)),
+       closure_set(options(boiling_law::gorenflo, drift_model::pipe_ishii))},
+      {closure_set(options(boiling_law::thom, drift_model::bundle_bestion)),
+       closure_set(options(boiling_law::thom, drift_model::pipe_ishii))},
+      {closure_set(options(boiling_law::jens_lottes, drift_model::bundle_bestion)),
+       closure_set(options(boiling_law::jens_lottes, drift_model::pipe_ishii))}};
+  const int i = law == boiling_law::gorenflo ? 0 : law == boiling_law::thom ? 1 : 2;
+  return sets[i][dm == drift_model::bundle_bestion ? 0 : 1];
+}
+
 /// Phase point from an IF97 basic equation at (p, T) with velocity u and fraction alpha;
-/// mu and lambda from stdg::eos::transport (through heat::WaterTransport). With
-/// enhancement = false, lambda is the background lambda_0 lambda_1 of IAPWS R15-11 without
-/// the critical enhancement lambda_2: this is what T9's checks use (t9_common.transport calls
-/// iapws._ThCond(rho, T) without the phase data, which sets lambda_2 = 0), so the T9 figures
-/// are reproduced with it; the closures themselves take lambda as an input.
+/// mu and lambda from stdg::eos::transport. With enhancement = true (default) this is
+/// if97_phase_point, the full R15-11 conductivity of the model and of T9 since ADR 0075. With
+/// enhancement = false, lambda is the background lambda_0 lambda_1 without the critical
+/// enhancement lambda_2, the conductivity of T9's checks before ADR 0075; it is printed for the
+/// record and no longer asserted.
 inline phase_point<real> if97_phase(bool liquid, real alpha, real p, real T, real u, bool enhancement = true) {
-  const eos::GibbsState gs = liquid ? eos::if97::region1_gibbs(p, T) : eos::if97::region2_gibbs(p, T);
-  const eos::Properties P = eos::properties(gs);
-  const heat::WaterTransport& w = heat::water_transport();
-  phase_point<real> ph;
-  ph.alpha = alpha;
-  ph.rho = P.rho;
-  ph.u = u;
-  ph.p = p;
-  ph.T = T;
-  ph.h = P.h;
-  ph.s = P.s;
-  ph.cp = P.cp;
-  ph.mu = w.viscosity(P.rho, T);
-  ph.lambda = enhancement ? w.conductivity(eos::transport::iapws::basic_thermo_inputs<real>{P.rho, T, P.cp, P.cv,
-                                                                                            1.0 / P.dpdrho_T, ph.mu})
-                          : eos::transport::iapws::conductivity_background(P.rho, T);
+  phase_point<real> ph = if97_phase_point(liquid, alpha, p, T, u);
+  if (!enhancement) ph.lambda = eos::transport::iapws::conductivity_background(ph.rho, T);
   return ph;
 }
 

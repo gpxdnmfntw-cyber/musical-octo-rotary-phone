@@ -1,22 +1,22 @@
 // WP-CLOS (issue #92): the evaporator resistance budget of T9 §7.2 and D36 at the SG design
 // state, re-derived with the C++ closures; consistency with the WP-HS Nusselt function (#118).
 //
-// T9-D3 / D36 figures, in 1e-6 m^2 K/W, referred to the outer tube surface:
-//   primary film 33.0, tube wall 65.4, DCD total 1/F12 132.6;
-//   boiling side 23.5 (Gorenflo), 23.4 (Thom), 32.6 (Jens-Lottes);
-//   fouling residual +10.7, +10.8, +1.6; U without fouling 8.20, 8.21, 7.63 kW/m^2K;
-//   D36: Gorenflo +8.9 with the Gnielinski tube-side film, +5.5 with the tube conductivity
-//   5 % lower as well; Jens-Lottes -0.2 and -3.6 in the same cases.
-// The comparison is to the rounding of the printed value (half a unit in its last digit); the
-// D36 figures are sums of rounded terms (+10.7 - 1.8 = +8.9, +8.9 - 3.4 = +5.5), so their
-// comparison allows the rounding of every term. Unrounded, they are +8.8, +5.4, -0.2, -3.7.
-// T9's checks evaluate the conductivity without the critical enhancement lambda_2 of R15-11
-// (closures_test_util.hpp); the budget is reproduced with that conductivity and printed again
-// with the full one (Gorenflo +10.9 instead of +10.7) for the record.
+// T9 figures (PR #120 at e1a0bac, regenerated with the full R15-11 conductivity and rounded
+// once, ADR 0075), in 1e-6 m^2 K/W referred to the outer tube surface:
+//   DCD total 1/F12 132.6; primary film 32.74; tube wall 65.40; Gnielinski - Dittus-Boelter
+//   primary film +1.97;
+//   boiling side 23.52 (Gorenflo), 23.36 (Thom), 32.57 (Jens-Lottes);
+//   fouling residual +10.95, +11.10, +1.90; U without fouling 8.22, 8.23, 7.65 kW/m^2K;
+//   D36 rows: Gorenflo +8.98 with the Gnielinski tube-side film, +5.54 with the tube
+//   conductivity 5 % lower as well; Jens-Lottes -0.07 and -3.51 (Thom +9.14, +5.70, printed).
+// They are asserted with the full conductivity (lambda_2 included), to half a unit in the last
+// printed digit; the sums are formed from unrounded terms in T9 now, so no rounding of terms
+// is allowed for. The lambda_0 lambda_1 set (T9 before ADR 0075) is printed for the record.
 // Inputs as in t9_sg_budget.py: DCD F1, F4, F12, tube geometry, primary T_hot/T_cold/flow,
 // the assumed tube conductivity 17.3 W/(m K) of the estimate (D36 item 5: the model uses the
 // alloy 690 series of stdg::heat; the residual with it is printed for the record), the
-// secondary liquid at 1.6 m/s (t9_channel, mid height) in the bundle subchannel of T9 §6.
+// secondary liquid at 1.6 m/s (t9_channel, mid height) in the bundle subchannel of T9 §6,
+// with the secondary-side correlation of ADR 0073 (U31).
 
 #include <cmath>
 #include <cstdio>
@@ -81,22 +81,22 @@ real boiling_superheat(const boiling_coefficients<real>& c, real hc, real q) {
   return x;
 }
 
-/// The budget with lambda with (enhancement) or without lambda_2. Without, it is the T9
-/// computation (closures_test_util.hpp) and is compared with the printed figures; with, it is
-/// printed for the record.
+/// The budget with the full R15-11 conductivity (enhancement: asserted against T9, ADR 0075)
+/// or with lambda_0 lambda_1 only (printed for the record, next to the figures T9 printed
+/// before ADR 0075).
 void budget(bool enhancement) {
-  const bool assert_ = !enhancement;
+  const bool assert_ = enhancement;
   auto chk = [&](const char* what, real a, real printed, real unit) {
     if (assert_) {
       STDG_CHECK(printed_ok(what, a, printed, unit));
     } else {
-      std::printf("  %-58s %+9.4f  (T9 with lambda_0 lambda_1 only: %+g)\n", what, a, printed);
+      std::printf("  %-58s %+9.4f  (T9 before ADR 0075: %+g)\n", what, a, printed);
     }
   };
-  std::printf(" %s\n", enhancement ? "--- with the full R15-11 conductivity (lambda_2 included), for the record"
-                                     : "--- as in T9 (lambda without lambda_2)");
+  std::printf(" %s\n", enhancement ? "--- full R15-11 conductivity (lambda_2 included), as in T9 since ADR 0075"
+                                     : "--- lambda_0 lambda_1 only (T9 before ADR 0075), for the record");
   const auto sat = if97_saturation<real>(F4, F4);
-  const auto L = if97_phase(true, 1.0, F4, sat.T, 1.6, enhancement);
+  const auto L = if97_phase(true, 1.0, F4, sat.T, 1.6, enhancement);  // secondary_nusselt(): ADR 0073
   const real hc = convective_htc(L, DH, secondary_nusselt());
   const real q = F1 / AREA;
   std::printf("  secondary: D_h %.5f m, T_s %.4f K, h_c(1.6 m/s) %.1f W/m2K, q %.1f W/m2\n", DH, sat.T, hc, q);
@@ -104,35 +104,44 @@ void budget(bool enhancement) {
   const real Rp = primary_resistance(heat::TurbulentCorrelation::dittus_boelter, enhancement);
   const real Rp_gn = primary_resistance(heat::TurbulentCorrelation::gnielinski, enhancement);
   const real Rw = wall_resistance(K_WALL);
+  const bool e = enhancement;
   chk("DCD total 1/F12 [1e-6 m2K/W]", 1e6 * Rtot, 132.6, 0.1);
-  chk("primary film, Dittus-Boelter n = 0.3", 1e6 * Rp, 33.0, 0.1);
-  chk("tube wall, k = 17.3 W/mK", 1e6 * Rw, 65.4, 0.1);
-  chk("Gnielinski - Dittus-Boelter primary film (D36)", 1e6 * (Rp_gn - Rp), 1.8, 0.1);
-  std::printf("  Gnielinski h lower by %.2f %% (D32: 5.1 %%)\n", 100 * (1 - Rp / Rp_gn));
+  chk("primary film, Dittus-Boelter n = 0.3", 1e6 * Rp, e ? 32.74 : 33.0, e ? 0.01 : 0.1);
+  chk("tube wall, k = 17.3 W/mK", 1e6 * Rw, e ? 65.40 : 65.4, e ? 0.01 : 0.1);
+  chk("Gnielinski - Dittus-Boelter primary film (D36)", 1e6 * (Rp_gn - Rp), e ? 1.97 : 1.8, e ? 0.01 : 0.1);
+  std::printf("  Gnielinski h lower by %.2f %% (T9 §7.2: 5.67 %%)\n", 100 * (1 - Rp / Rp_gn));
 
   struct Row {
     boiling_law law;
     real side, resid, U, resid_gn, resid_gn_k;
     bool d36;
   };
-  const Row rows[] = {{boiling_law::gorenflo, 23.5, 10.7, 8.20, 8.9, 5.5, true},
-                      {boiling_law::thom, 23.4, 10.8, 8.21, 0, 0, false},
-                      {boiling_law::jens_lottes, 32.6, 1.6, 7.63, -0.2, -3.6, true}};
+  // T9 since ADR 0075 (two decimals) and before it (one decimal; the D36 sums of rounded terms)
+  const Row rows_new[] = {{boiling_law::gorenflo, 23.52, 10.95, 8.22, 8.98, 5.54, true},
+                          {boiling_law::thom, 23.36, 11.10, 8.23, 9.14, 5.70, false},
+                          {boiling_law::jens_lottes, 32.57, 1.90, 7.65, -0.07, -3.51, true}};
+  const Row rows_old[] = {{boiling_law::gorenflo, 23.5, 10.7, 8.20, 8.9, 5.5, true},
+                          {boiling_law::thom, 23.4, 10.8, 8.21, 0, 0, false},
+                          {boiling_law::jens_lottes, 32.6, 1.6, 7.63, -0.2, -3.6, true}};
+  const real u = e ? 0.01 : 0.1;
   const real Rw95 = wall_resistance(0.95 * K_WALL);
-  for (const Row& r : rows) {
+  for (int i = 0; i < 3; ++i) {
+    const Row& r = e ? rows_new[i] : rows_old[i];
     const auto c = nucleate_coefficients(r.law, F4);
     const real dT = boiling_superheat(c, hc, q);
     const real Rs = dT / q;
     std::printf("  %s: wall superheat %.4f K\n", to_string(r.law), dT);
-    chk("  boiling side", 1e6 * Rs, r.side, 0.1);
-    chk("  fouling residual (T9 §7.2)", 1e6 * (Rtot - Rp - Rw - Rs), r.resid, 0.1);
+    chk("  boiling side", 1e6 * Rs, r.side, u);
+    chk("  fouling residual (T9 §7.2)", 1e6 * (Rtot - Rp - Rw - Rs), r.resid, u);
     chk("  U without fouling [kW/m2K]", 1e-3 / (Rp + Rw + Rs), r.U, 0.01);
     if (r.d36) {
-      // D36 composes these from rounded terms (residual - 1.8, then - 3.4): the comparison
-      // allows the rounding of each term, half a unit of 0.1 per term (2 and 3 terms).
-      chk("  residual, Gnielinski tube side (D36: 2 rounded terms)", 1e6 * (Rtot - Rp_gn - Rw - Rs), r.resid_gn, 0.2);
-      chk("  residual, Gnielinski and k - 5 % (D36: 3 rounded terms)", 1e6 * (Rtot - Rp_gn - Rw95 - Rs), r.resid_gn_k,
-          0.3);
+      // ADR 0075: T9 forms the D36 sums from unrounded terms and rounds once; before it, the
+      // sums were of rounded terms (half a unit of 0.1 per term, 2 and 3 terms).
+      chk("  residual, Gnielinski tube side (D36)", 1e6 * (Rtot - Rp_gn - Rw - Rs), r.resid_gn, e ? u : 0.2);
+      chk("  residual, Gnielinski and k - 5 % (D36)", 1e6 * (Rtot - Rp_gn - Rw95 - Rs), r.resid_gn_k, e ? u : 0.3);
+    } else if (e) {
+      std::printf("    D36 rows (Thom, `not read`, printed only): %+.4f, %+.4f (T9: %+g, %+g)\n",
+                  1e6 * (Rtot - Rp_gn - Rw - Rs), 1e6 * (Rtot - Rp_gn - Rw95 - Rs), r.resid_gn, r.resid_gn_k);
     }
     // the alloy 690 series of stdg::heat at the mean tube wall temperature (D36 item 5)
     const real Tw_mean = 0.5 * (0.5 * (T_HOT + T_COLD) + sat.T);
@@ -140,8 +149,9 @@ void budget(bool enhancement) {
     std::printf("    with alloy 690 (k(%.1f K) = %.3f W/mK): residual %+.2f\n", Tw_mean, k690,
                 1e6 * (Rtot - Rp - wall_resistance(k690) - Rs));
   }
-  // D36: Gorenflo is the law of the M2 gate and its residual is positive in every case;
-  // Jens-Lottes is not admissible for the gate (negative residual in the D36 cases).
+  // D36 (read with the figures of ADR 0075): Gorenflo is the law of the M2 gate and its
+  // residual is positive in every case; Jens-Lottes is not admissible for the gate (negative
+  // residual in the D36 cases).
   const real Rs_g = boiling_superheat(nucleate_coefficients(boiling_law::gorenflo, F4), hc, q) / q;
   const real Rs_j = boiling_superheat(nucleate_coefficients(boiling_law::jens_lottes, F4), hc, q) / q;
   std::printf("  worst D36 case: Gorenflo %+.2f, Jens-Lottes %+.2f\n", 1e6 * (Rtot - Rp_gn - Rw95 - Rs_g),
@@ -153,8 +163,8 @@ void budget(bool enhancement) {
 }  // namespace
 
 STDG_TEST(evaporator_resistance_budget) {
-  budget(false);
   budget(true);
+  budget(false);
 }
 
 // The wall closure uses #118's Nusselt function: for a liquid state of the EOS surrogate A,

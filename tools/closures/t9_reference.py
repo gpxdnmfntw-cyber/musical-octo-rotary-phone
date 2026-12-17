@@ -6,11 +6,12 @@ functions at fixed inputs and prints C++ initialisers that tests/closures/test_c
 pastes verbatim, so that the C++ kernels are compared with the reference formula by formula,
 with identical inputs (no property evaluation in between).  It also prints the T9 numbers
 the tests re-derive in C++ from IF97 and stdg::eos::transport (boiling coefficients, onset
-superheats, the SG resistance budget), at full precision, for the record.
+superheats, the SG resistance budget), at full precision, for the record.  Since ADR 0075 the
+conductivity of t9_common includes lambda_2 and its wall friction uses churchill_colebrook.
 
 Usage:  python3 tools/closures/t9_reference.py [--checks DIR]
 DIR defaults to docs/theory/checks (the T9 check directory once #120 is merged).  The values in
-the test were generated from #120 at dc8b634.  Needs numpy, scipy and the PyPI package iapws.
+the test were generated from #120 at e1a0bac.  Needs numpy, scipy and the PyPI package iapws.
 """
 import argparse
 import math
@@ -50,10 +51,10 @@ def main():
     out("w1", w[0]); out("w2", w[1]); out("delta", delta)
     out("q1", q1); out("q2", q2); out("qe", qe)
 
-    # friction (Churchill 1977 in t9_common), drag, conductances
+    # friction (churchill_colebrook, the D33 default, in t9_common since ADR 0075), drag, conductances
     rho, u, mu = (740.0, 36.0), (1.6, 2.3), (9.1e-5, 1.9e-5)
     tau = c.wall_friction(0.4, rho, u, mu, Dh, phi=1.3)
-    print("  // friction (churchill_1977) a1=0.4 rho=%r u=%r mu=%r Dh=%r phi=1.3" % (rho, u, mu, Dh))
+    print("  // friction (churchill_colebrook) a1=0.4 rho=%r u=%r mu=%r Dh=%r phi=1.3" % (rho, u, mu, Dh))
     out("tau1", tau[0]); out("tau2", tau[1])
     for bundle in (True, False):
         Ci = c.drag_coeff(0.6, rho[0], rho[1], sig, Dh, bundle=bundle)

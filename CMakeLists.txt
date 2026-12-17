@@ -43,6 +43,7 @@ endforeach()
 
 # Benchmark harnesses (WP L2-BM).
 add_subdirectory(${PROJECT_SOURCE_DIR}/benchmarks/eos)
+add_subdirectory(${PROJECT_SOURCE_DIR}/benchmarks/closures)
 
 if(STDG_BUILD_TESTS)
   enable_testing()
