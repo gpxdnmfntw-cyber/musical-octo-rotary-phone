@@ -997,6 +997,12 @@ bool jacobi_svd(std::span<const real> a, index_t rows, index_t cols, std::vector
   for (sz i = 0; i < m; ++i)
     for (sz j = 0; j < n; ++j) C[j * m + i] = a[i * n + j];
   for (sz j = 0; j < n; ++j) W[j * n + j] = 1;
+  // A pair is orthogonal when |a_i . a_j| <= pair_tol |a_i| |a_j|: eps sqrt(m), the size of the rounding error of
+  // an inner product of m terms. Below that level a rotation cannot lower the computed value, and a
+  // threshold of eps alone leaves the sweeps rotating at the noise of the matrix until the cap (the
+  // bordered ring of test_network_steady, n = 78, whose Jacobian carries round-off from the star
+  // solves, ADR 0088 §2.1). Ruling: ADR 0090.
+  const real pair_tol = eps * std::sqrt(static_cast<real>(m));
   // Resource limit (D49, a path parameter): at most jacobi_max_sweeps sweeps.
   bool converged = false;
   for (int sweep = 0; sweep < jacobi_max_sweeps && !converged; ++sweep) {
@@ -1009,7 +1015,7 @@ bool jacobi_svd(std::span<const real> a, index_t rows, index_t cols, std::vector
           be += C[j * m + k] * C[j * m + k];
           ga += C[i * m + k] * C[j * m + k];
         }
-        if (ga == 0 || !(std::abs(ga) > eps * std::sqrt(al * be))) continue;
+        if (ga == 0 || !(std::abs(ga) > pair_tol * std::sqrt(al * be))) continue;
         rotated = true;
         const real zeta = (be - al) / (2 * ga);
         const real t = (zeta >= 0 ? 1.0 : -1.0) / (std::abs(zeta) + std::sqrt(1 + zeta * zeta));

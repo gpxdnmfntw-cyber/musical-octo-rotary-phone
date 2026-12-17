@@ -64,6 +64,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <functional>
 #include <limits>
 #include <optional>
@@ -424,6 +425,43 @@ public:
       }
       if (std::isnan(B)) b.ratio = b.bound_velocity = std::numeric_limits<real>::quiet_NaN();
       r.branches.push_back(std::move(b));
+    }
+    return r;
+  }
+
+  /// Junction counters of the network since the last reset (ADR 0088 §2.4): star solves with their
+  /// iterations, port-kernel evaluations, rejected trials, solves at a limit; and, for a thermodynamics
+  /// model with counters (GenericThermo), the inverse maps: evaluations by kind, iterations, forward EOS
+  /// points, line-search failures, failures. They count every residual and Jacobian evaluation of the
+  /// solve (a residual evaluation is a function of its argument; the counters are not read by it).
+  [[nodiscard]] const auto& star_statistics() const noexcept { return net_.star_statistics(); }
+  void reset_junction_statistics() {
+    net_.reset_star_statistics();
+    if constexpr (requires { net_.thermo().reset_stats(); }) net_.thermo().reset_stats();
+  }
+  /// One line per counter group, for the drivers' reports.
+  [[nodiscard]] std::string junction_report() const {
+    const auto& s = net_.star_statistics();
+    char buf[512];
+    std::snprintf(buf, sizeof buf,
+                  "star solves %ld (iterations %ld, mean %.2f, max %ld; port evaluations %ld, rejected trials %ld, "
+                  "after an accepted iterate %ld; at a limit %ld, failed %ld)",
+                  s.solves, s.iterations, s.mean_iterations(), s.max_iterations, s.evaluations, s.rejected,
+                  s.after_accept, s.at_limit, s.failed);
+    std::string r = buf;
+    if constexpr (requires { net_.thermo().stats(); }) {
+      const auto& ms = net_.thermo().stats();
+      std::snprintf(buf, sizeof buf,
+                    "; inverse maps: e(rho,p) %llu, rho(p,h) %llu, (rho,e)(p,s) %llu, stagnation %llu evaluations; "
+                    "%llu iterating calls, %llu Newton steps (mean %.2f, max %d); %llu forward EOS points; "
+                    "%llu line-search failures; %llu failures",
+                    static_cast<unsigned long long>(ms.by_kind[0]), static_cast<unsigned long long>(ms.by_kind[1]),
+                    static_cast<unsigned long long>(ms.by_kind[2]), static_cast<unsigned long long>(ms.by_kind[3]),
+                    static_cast<unsigned long long>(ms.calls), static_cast<unsigned long long>(ms.iterations),
+                    ms.mean(), ms.max_iterations, static_cast<unsigned long long>(ms.eos_points),
+                    static_cast<unsigned long long>(ms.line_search_failures),
+                    static_cast<unsigned long long>(ms.failures));
+      r += buf;
     }
     return r;
   }

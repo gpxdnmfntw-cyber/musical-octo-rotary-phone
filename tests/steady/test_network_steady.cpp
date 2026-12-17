@@ -327,6 +327,9 @@ STDG_TEST(ring_jacobian_against_differences) {
   std::printf("  max |J - D| / uncertainty %.3e\n", err);
   STDG_CHECK(err <= 1);
   report_cost("ring", r.sys, r.w);
+  // ADR 0088 §2.4: the steady system reports the junction counters of its evaluations.
+  std::printf("  junction counters: %s\n", r.sys.junction_report().c_str());
+  STDG_CHECK(r.sys.star_statistics().solves > 0 && r.sys.star_statistics().after_accept == 0);
 }
 
 // (a) Algorithm 4.8 (the default, D45) with KINSOL defaults (D16) to a certified state.

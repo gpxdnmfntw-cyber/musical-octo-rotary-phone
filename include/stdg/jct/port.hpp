@@ -45,6 +45,8 @@
 // residual, the assembled Jacobian and the matrix-free product alike (branches frozen, T1 C10).
 
 #include <array>
+#include <concepts>
+#include <type_traits>
 
 #include "stdg/core.hpp"
 #include "stdg/jct/pump_work.hpp"
@@ -102,6 +104,42 @@ namespace detail {
 }
 }  // namespace detail
 
+/// A port thermodynamics that hands on the states its maps compute (GenericThermo::trace,
+/// static_ph, static_pk): port_point then solves each state once (ADR 0088 §2.2). A model without
+/// them (the closed forms) is used through the plain maps.
+template <class Th, class T>
+concept StaticStateThermo = requires(const Th& th, const T& x, const typename Th::template Trace<T>& tr,
+                                     const typename Th::template Static<T>& st) {
+  { th.trace(x, x) } -> std::same_as<typename Th::template Trace<T>>;
+  { th.isentrope(x, tr) } -> std::same_as<T>;
+  { th.enthalpy(x, tr) } -> std::same_as<T>;
+  { th.static_ph(x, x, 0.0) } -> std::same_as<typename Th::template Static<T>>;
+  { th.static_pk(x, x, 0.0, 0.0) } -> std::same_as<typename Th::template Static<T>>;
+  { th.enthalpy(st, x) } -> std::same_as<T>;
+  { th.sound_speed2(st, x) } -> std::same_as<T>;
+  { th.stagnation_pressure(st, x, x, x) } -> std::same_as<T>;
+};
+
+namespace detail {
+struct NoStatic {};
+template <class Th, class T, bool>
+struct StaticOf {
+  using type = NoStatic;
+};
+template <class Th, class T>
+struct StaticOf<Th, T, true> {
+  using type = typename Th::template Static<T>;
+};
+template <class Th, class T, bool>
+struct TraceOf {
+  using type = NoStatic;
+};
+template <class Th, class T>
+struct TraceOf<Th, T, true> {
+  using type = typename Th::template Trace<T>;
+};
+}  // namespace detail
+
 /// Rows, flux and node inflow of one port at one padded tau-node. `J`: the node (or reservoir)
 /// state; `us`, `ps`: star state; `q`: pipe trace (A rho, A rho u_s, A rho E); `dp`: pump
 /// placeholder pressure rise on this port; `open_end`: row (B) of D18 (i) instead of (M);
@@ -114,14 +152,26 @@ template <class T, class Th>
   const real A = pd.area;
   const real sigma = static_cast<real>(pd.outward_sign);
   // Pipe trace.
+  constexpr bool fast = StaticStateThermo<Th, T>;
   const T rho = q[0] / A;
   const T u_pipe = q[1] / q[0];
-  const T p = th.pressure(rho, q[2] / A - 0.5 * rho * u_pipe * u_pipe);
+  const T rho_e = q[2] / A - 0.5 * rho * u_pipe * u_pipe;
+  T p, c2;
+  typename detail::StaticOf<Th, T, fast>::type st{};  // static state of the star (fast path)
+  [[maybe_unused]] typename detail::TraceOf<Th, T, fast>::type tr{};
+  if constexpr (fast) {
+    tr = th.trace(rho, rho_e);  // one EOS point: p and c^2 of the trace
+    p = tr.p;
+    c2 = tr.c2;
+  } else {
+    p = th.pressure(rho, rho_e);
+  }
   r.valid = val(q[0]) > 0 && finite_t(q[1]) && finite_t(q[2]) && th.admissible(rho, p) &&
             th.admissible(J.rho, J.p) && finite_t(us) && finite_t(ps) && th.pressure_admissible(ps);
   if (!r.valid) return r;
   const T u = -sigma * u_pipe;
-  const T rc = sqrt_t(th.sound_speed2(rho, p)) * rho;
+  if constexpr (!fast) c2 = th.sound_speed2(rho, p);
+  const T rc = sqrt_t(c2) * rho;
   r.C = ps - p - rc * (us - u);
   // Node at the port elevation.
   const T pJi = J.p - J.rho * pd.dphi;
@@ -133,11 +183,22 @@ template <class T, class Th>
       r.valid = false;
       return r;
     }
-    r.rho_hat = th.density_ph(ps, h);
+    if constexpr (fast) {
+      st = th.static_ph(ps, h, val(J.rho));  // starts at the node density
+      r.rho_hat = st.rho;
+    } else {
+      r.rho_hat = th.density_ph(ps, h);
+    }
     r.H = HJi;
   } else {
-    r.rho_hat = th.density_pk(ps, th.isentrope(rho, p));
-    h = th.enthalpy(r.rho_hat, ps);
+    if constexpr (fast) {
+      st = th.static_pk(ps, th.isentrope(rho, tr), val(rho), tr.e);  // starts at the trace state
+      r.rho_hat = st.rho;
+      h = th.enthalpy(st, ps);
+    } else {
+      r.rho_hat = th.density_pk(ps, th.isentrope(rho, p));
+      h = th.enthalpy(r.rho_hat, ps);
+    }
     r.H = h + 0.5 * us * us;
   }
   if (!th.admissible(r.rho_hat, ps)) {
@@ -154,11 +215,21 @@ template <class T, class Th>
   r.dM_dk_in = T(0.0);
   r.dM_dk_out = T(0.0);
   if (open_end && !(val(us) > 0)) {
-    const T c = sqrt_t(th.sound_speed2(r.rho_hat, ps));
+    T c;
+    if constexpr (fast) {
+      c = sqrt_t(th.sound_speed2(st, ps));
+    } else {
+      c = sqrt_t(th.sound_speed2(r.rho_hat, ps));
+    }
     // |u*| = -u* on this branch (u* <= 0; the tie u* = 0 belongs to it, ruling on #87 item 12).
     r.M = min_t(T(ps - J.p), T(r.rho_hat * c * (c + us)));
   } else {
-    const T p0 = th.stagnation_pressure(ps, h, r.H);
+    T p0;
+    if constexpr (fast) {
+      p0 = th.stagnation_pressure(st, ps, h, r.H);
+    } else {
+      p0 = th.stagnation_pressure(ps, h, r.H);
+    }
     if (val(us) > 0) {
       r.M = p0 - pJi - r.rise + pd.loss.k_out * fout * head;
       r.dM_dk_out = fout * head;
