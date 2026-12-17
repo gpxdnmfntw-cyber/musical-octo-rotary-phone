@@ -486,7 +486,7 @@ private:
   template <class G>
   [[nodiscard]] real newton1(real x, G&& g, int& it) const {
     auto v = g(x);
-    if (!v[2]) return x;
+    if (!(v[2] > 0)) return x;
     real best = std::abs(v[0]);
     for (it = 0; it < lim_.newton && best > 0; ++it) {
       if (!(std::abs(v[1]) > 0) || !std::isfinite(v[1])) break;
@@ -497,7 +497,7 @@ private:
         const real xn = x - lam * dx;
         if (xn == x) break;
         const auto vn = g(xn);
-        if (vn[2] && std::abs(vn[0]) < best) {
+        if (vn[2] > 0 && std::abs(vn[0]) < best) {
           x = xn;
           v = vn;
           best = std::abs(vn[0]);
