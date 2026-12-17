@@ -124,17 +124,19 @@ struct entropy_balance {
   }
 };
 
-/// Start-up time grid of a case (case data, ADR 0055 / ruling on #91 item 2c; not a path
-/// parameter and not a library default): dt / 8 doubling to dt. Declared by the cases of
-/// this file because, before the D54 fix of the D17 scale, the first slab of discontinuous
-/// data at CFL >= 1/8 needs a Newton failure and the all-FV retry or a subdivision
-/// (docs/gates/L3.md, measured before the D54 fix).
-inline real ramp_dt(index_t k, real dt) { return k >= 3 ? dt : dt / static_cast<real>(8 >> k); }
+/// Time grid of a case (case data; ruling on #91 item 2c, ADR 0055): uniform slabs of dt, or
+/// with `startup` the grid dt / 8, dt / 4, dt / 2, then dt. After the D54 fix only RP1 still
+/// declares it: its first slab at CFL 1/2 does not converge without it, not even with every
+/// element on the subcell rows (line search and PTC both reach their limits; measured in
+/// docs/gates/L3.md, finding 3). The interface and the water / steam / N2 tube run without it.
+inline real case_dt(index_t k, real dt, bool startup) {
+  return !startup || k >= 3 ? dt : dt / static_cast<real>(8 >> k);
+}
 
-/// March to t_end with the case's start-up grid and slabs of at most dt, one
+/// March to t_end with slabs of at most dt (case_dt), one
 /// march_system_subcell call per slab; `all_fv`: the all-FV companion run (ADR 0057 decision 5).
 template <class Slab>
-march_result march(Slab& s, real t_end, real dt, bool all_fv = false,
+march_result march(Slab& s, real t_end, real dt, bool all_fv = false, bool startup = false,
                    const std::function<void(std::span<const real>)>& cb = {}) {
   solver::Context ctx;
   dg::SystemSubcellOptions mo;
@@ -144,7 +146,7 @@ march_result march(Slab& s, real t_end, real dt, bool all_fv = false,
   entropy_balance<Slab> eb{s, r};
   real t = 0;
   for (index_t k = 0; t < t_end * (1 - 1e-12); ++k) {
-    const real d = std::min(ramp_dt(k, dt), t_end - t);
+    const real d = std::min(case_dt(k, dt, startup), t_end - t);
     const auto st = dg::march_system_subcell(ctx, s, 1, d, mo, [&](std::span<const real> U) {
       eb.open(U);
       if (cb) cb(U);
@@ -231,7 +233,7 @@ struct rp1_run {
     // CFL 1/2 on the largest sound speed of the data (gas, left: sqrt(1.4 / 0.5))
     const real smax = std::sqrt(1.4 / 0.5);
     const real h = 1.0 / static_cast<real>(K);
-    r = march(s, rp1_t, 0.5 * h / smax, all_fv);
+    r = march(s, rp1_t, 0.5 * h / smax, all_fv, /*startup=*/true);  // case data, see case_dt
   }
 };
 
@@ -383,7 +385,7 @@ STDG_TEST(near_pure_interface_triggers_the_subcell_fallback) {
     });
     const real c = std::sqrt(water.gamma * (p + water.p_inf) / density(water, p, T));
     const real h = 1.0 / K;
-    const real dt = 2 * h / (u + c), t_end = 10 * dt;  // acoustic CFL 2, 10 slabs after the start-up grid
+    const real dt = 2 * h / (u + c), t_end = 10 * dt;  // acoustic CFL 2, 10 slabs
     const auto r = march(s, t_end, dt, all_fv);
     std::printf("  water | N2, alpha_trace = %.0e, K = %zu, N = %zu%s: ", tr, K, N, all_fv ? ", all FV" : "");
     print_march(r);
@@ -444,7 +446,7 @@ wsn_result water_steam_nitrogen(real alpha_min, std::size_t K, real t_end, bool 
   });
   const real c = std::sqrt(water.gamma * (7.0e6 + water.p_inf) / density(water, 7.0e6, 560.0));
   const real h = 1.0 / static_cast<real>(K);
-  const real dt = 0.5 * h / c;  // CFL 1/2 on the liquid sound speed, after the start-up grid
+  const real dt = 0.5 * h / c;  // CFL 1/2 on the liquid sound speed
   wsn_result out;
   // conserved groups: water + steam mass, N2 mass, total momentum, total energy
   const std::vector<std::vector<std::size_t>> groups{{index_u(3, 0, 0), index_u(3, 1, 0)},
@@ -456,7 +458,7 @@ wsn_result water_steam_nitrogen(real alpha_min, std::size_t K, real t_end, bool 
   mo.all_fv = all_fv;
   real t = 0;
   for (index_t k = 0; t < t_end * (1 - 1e-12); ++k) {
-    const real d_t = std::min(ramp_dt(k, dt), t_end - t);
+    const real d_t = std::min(case_dt(k, dt, false), t_end - t);
     t += d_t;
     const auto t0 = s.totals();
     const real S0 = l3::total_entropy(s);

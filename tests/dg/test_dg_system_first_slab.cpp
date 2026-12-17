@@ -10,8 +10,9 @@
 // (ADR 0054) they are asserted to end either accepted, or failed on inadmissible iterates
 // (ADR 0055 section 6: the documented exit to the low-order rows), never at the iteration
 // limit and never accepted at the initial guess. Newton counts are reported, not asserted
-// (D16: no hand-picked number). The all-FV rows of the ADR 0054 table need
-// SystemSlab::set_flags (PR #148) and are added there.
+// (D16: no hand-picked number). The all-FV rows of the ADR 0054 table (every element on the
+// subcell rows, SystemSlab::set_flags) are asserted to converge (ADR 0081); their Newton
+// counts are printed next to column (C) of ADR 0054 and not asserted.
 
 #include <algorithm>
 #include <cmath>
@@ -132,6 +133,33 @@ STDG_TEST(first_slab_two_pipes_uniform_and_jump) {
     report("uniform pipe + jump pipe", cfl, r2);
     STDG_CHECK(r1.converged() && r2.converged());
     STDG_CHECK(accepted_or_inadmissible_exit(r2));
+  }
+}
+
+STDG_TEST(first_slab_all_fv_rows_converge) {
+  // ADR 0081 (merge condition of PR #148): the all-FV rows of the ADR 0054 table at CFL 0.9.
+  struct Case {
+    const char* name;
+    real lo, plo;
+    euler::dissipation kind;
+    long table_newton;  // ADR 0054 column (C), reported next to the count, not asserted
+  };
+  const Case cases[] = {
+      {"all FV, jump 0.5 | 1", 0.5, 0.5, euler::dissipation::roe, 4},
+      {"all FV, Sod, Roe", 0.125, 0.1, euler::dissipation::roe, 11},
+      {"all FV, Sod, Rusanov", 0.125, 0.1, euler::dissipation::rusanov, 7},
+  };
+  const auto b = breaks();
+  for (const Case& c : cases) {
+    Ideal law{};
+    law.options.kind = c.kind;
+    Slab s(law, b, flat(b));
+    set_tube(s, c.lo, c.plo);
+    s.set_flags(std::vector<char>(static_cast<std::size_t>(K), 1));
+    const auto r = first_slab({&s}, 0.9);
+    report(c.name, 0.9, r);
+    std::printf("    Newton %ld (ADR 0054 column C: %ld)\n", r.stats.nonlinear_iterations, c.table_newton);
+    STDG_CHECK(r.converged());
   }
 }
 
