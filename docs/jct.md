@@ -56,7 +56,7 @@ run (`net::BuildOptions::degree`): with it every pipe is meshed at that degree, 
 keys are ignored and `Network::notes` says which; without it the pipes must agree, and
 `EulerNetwork` rejects two that do not, naming both. The network must then have the degree N
 of `EulerNetwork<E, N>`. The APR1400 test gives N = 4 as the run input (`primary.net`
-declares TUBES degree 6; PR #153 changes the file).
+declares degree 4 for every pipe, ADR 0071 §3).
 
 **Area changes.** A flowing area change is a two-port node (T6 §2.3, §8.1): an area jump at a
 face inside a pipe beyond the rounding of the two area evaluations is rejected

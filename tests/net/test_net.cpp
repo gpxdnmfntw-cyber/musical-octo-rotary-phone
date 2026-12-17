@@ -630,7 +630,12 @@ STDG_TEST(apr1400_primary_sketch) {
   const Network n4 = load_network_file(STDG_APR1400_NET, BuildOptions{.degree = 4});
   STDG_CHECK(n4.degree == 4);
   for (const Pipe& p : n4.pipes) STDG_CHECK(p.mesh.degree == 4);
-  STDG_CHECK(!n4.notes.empty() && contains(n4.notes[0], "pipe 'TUBES1': degree 6 ignored, network degree 4 (run input)"));
+  // every pipe of primary.net is written at degree 4 (ADR 0071 s3), so a degree-4 run has no
+  // notes; a degree-2 run notes the first pipe
+  STDG_CHECK(n4.notes.empty());
+  const Network n2 = load_network_file(STDG_APR1400_NET, BuildOptions{.degree = 2});
+  STDG_CHECK(n2.degree == 2 && n2.notes.size() == n2.pipes.size());
+  STDG_CHECK(contains(n2.notes[0], "pipe 'HL1': degree 4 ignored, network degree 2 (run input)"));
 }
 
 int main() { return stdg::test::run_all(); }

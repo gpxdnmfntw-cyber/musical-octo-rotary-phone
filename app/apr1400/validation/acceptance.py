@@ -521,7 +521,7 @@ def render(report, quiet=False):
         lines.append("  Growth rates above the largest visible one are not tested by the null transient (D26).")
     if report.skipped:
         lines.append(f"Not applicable at {report.gate}: {len(report.skipped)} quantities ({', '.join(report.skipped)}).")
-    scope = " (primary side, with the secondary side imposed)" if report.gate == "M1" else ""
+    scope = " (primary side, with the secondary side imposed and the walls in their steady limit; D69)" if report.gate == "M1" else ""
     npred = sum(1 for r in report.rows if r.cls in GATED)
     ncal = sum(1 for r in report.rows if r.cls == "C")
     lines.append("")

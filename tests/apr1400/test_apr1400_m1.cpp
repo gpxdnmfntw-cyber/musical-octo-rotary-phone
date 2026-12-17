@@ -70,18 +70,18 @@ STDG_TEST(geometry_copies_agree_and_g8_is_the_sum) {
     std::printf("  %s %.6f m3 (%s)\n", c.id.c_str(), c.model, c.parts.c_str());
     for (const auto& [name, v] : c.copies) {
       std::printf("      %s %.15g\n", name.c_str(), v);
-      // Copies of one component are built from the same numbers, up to the split of a pipe.
-      STDG_CHECK(std::abs(v - c.model) <= 64 * u * std::abs(c.model));
+      // Copies of one component are built from the same numbers, up to the split of a pipe and
+      // the written tee volume JSURGE V=0.95354 (A D = 0.9535399776, written to 1e-5 m3).
+      STDG_CHECK(std::abs(v - c.model) <= 64 * u * std::abs(c.model) + 0.5e-5);
     }
     if (c.id == "G8") g8 = c.model;
   }
   // G8 counts every pipe and node once and the pressurizer component volume; the others count
-  // the vessel, both SGs, four pumps, the pressurizer, both hot legs, four cold legs and the
-  // surge line, which is all of it but the surge-nozzle tee JSURGE (a volume node of its own).
-  const real tee = nw.nodes[nw.node_index("JSURGE")].volume;
+  // the vessel, both SGs, four pumps, the pressurizer, both hot legs (Loop 2 with the tee
+  // JSURGE), four cold legs and the surge line, which is all of it.
   const real parts = g[0].model + 2 * g[1].model + 4 * g[2].model + g[3].model + 2 * g[4].model +
-                     4 * g[5].model + g[6].model + tee;
-  STDG_CHECK(std::abs(parts - g8) <= 64 * u * g8);
+                     4 * g[5].model + g[6].model;
+  STDG_CHECK(std::abs(parts - g8) <= 64 * u * g8 + 0.5e-5);  // G5 counts HL1 twice (JSURGE V written to 1e-5)
   // G3 is the pump volume node (ADR 0065, 0071 s4) and G4 the pressurizer component volume.
   STDG_CHECK(g[2].model == plant.number("rcp.water_volume"));
   STDG_CHECK(g[3].model == plant.number("rcs.volume.pressurizer"));

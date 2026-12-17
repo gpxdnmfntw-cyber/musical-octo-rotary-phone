@@ -215,9 +215,9 @@ std::vector<GeometryCheck> geometry_checks(const net::Network& nw, const PlantDa
     g4.parts = "component volume rcs.volume.pressurizer (plant.kv; PZR is the pressure boundary, ADR 0070)";
     out.push_back(std::move(g4));
   }
-  // G5: hot leg, each; the Loop 2 hot leg is split at the surge nozzle. The tee JSURGE is a
-  // volume node of its own (0.95 m3, assumed in primary.net) and is counted in G8 only.
-  add("G5", {{"HL1"}, {"HL2A", "HL2B"}}, {{}, {}}, {"HL1", "HL2"});
+  // G5: hot leg, each; the Loop 2 hot leg is split at the surge nozzle. The tee JSURGE takes
+  // its volume A D from HL2A and HL2B (primary.net), so Loop 2 is HL2A + HL2B + JSURGE.
+  add("G5", {{"HL1"}, {"HL2A", "HL2B"}}, {{}, {"JSURGE"}}, {"HL1", "HL2"});
   // G6: cold leg, each = suction leg + discharge leg (plant.kv rcs.volume.cold_leg).
   add("G6", {{"SL1A", "CL1A"}, {"SL1B", "CL1B"}, {"SL2A", "CL2A"}, {"SL2B", "CL2B"}}, {{}, {}, {}, {}},
       {"1A", "1B", "2A", "2B"});

@@ -9,8 +9,8 @@
 // upper end of the surge line (ADR 0070, PR #153); the stiffened gas takes its density from
 // NetworkOptions::density_from_temperature, here the constant 745 kg/m3 of the test water.
 //
-// Model limits of this test (see docs/jct.md): the file declares degree 6 for the SG tubes
-// and 4 elsewhere; one degree per network solve, so the network degree N = 4 is given as a run
+// Model limits of this test (see docs/jct.md): the file declares degree 4 for every pipe
+// (ADR 0071 s3); one degree per network solve, so the network degree N = 4 is given as a run
 // input (net::BuildOptions::degree) and the degree keys are ignored. Water is
 // the stiffened gas of L1-A (IF97 enters with L2); pipe friction (`dh`, `roughness`) is not
 // part of the L1-B Euler law and is ignored.
@@ -48,8 +48,8 @@ net::Network load_primary(bool pumps_off = false) {
   if (pumps_off)
     for (auto& n : spec.nodes)
       if (n.kind == net::NodeKind::pump) n.params["dp"] = net::TimeSeries::constant(0.0);
-  // The network degree is a run input (ruling on #87, item 6): the file's degree keys
-  // (TUBES 6) are ignored and Network::notes says so.
+  // The network degree is a run input (ruling on #87, item 6). Every pipe of primary.net is
+  // written at degree 4 (ADR 0071 s3), so a degree-4 run ignores no degree key and has no notes.
   return net::build_network(spec, net::BuildOptions{.degree = static_cast<int>(N)});
 }
 
@@ -57,7 +57,7 @@ net::Network load_primary(bool pumps_off = false) {
 
 STDG_TEST(apr1400_primary_network) {
   const auto nw = load_primary();
-  STDG_CHECK(nw.degree == static_cast<int>(N) && !nw.notes.empty());
+  STDG_CHECK(nw.degree == static_cast<int>(N) && nw.notes.empty());
   const euler::stiffened_gas water{};
   Net nt(nw, water, options());
   std::size_t vol = 0, direct = 0, pump = 0;

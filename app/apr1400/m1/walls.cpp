@@ -10,6 +10,7 @@
 #include <numbers>
 #include <sstream>
 
+#include "stdg/heat/axial.hpp"
 #include "stdg/heat/slab.hpp"
 #include "stdg/heat/structure.hpp"
 
@@ -43,24 +44,30 @@ std::vector<real> dense_solve(std::vector<real> A, std::vector<real> b) {
   return b;
 }
 
-/// Steady solve of a one-station structure without fluid ports: Newton with the exact
-/// station block, at most 60 steps, stopped when |dW|_inf <= 8 u |W|_inf (the correction is
-/// at the rounding level of the state). Returns the step count, -1 if the count is reached.
+/// Steady solve of a structure without fluid ports: the stations are uncoupled, so Newton
+/// takes the exact station blocks, at most 60 steps, stopped when |dW|_inf <= 8 u |W|_inf
+/// (the correction is at the rounding level of the state). Returns the step count, -1 if the
+/// count is reached.
 int steady_newton(heat::HeatStructure& hs, std::vector<real>& W) {
-  const std::size_t nb = hs.block_size();
+  const std::size_t nb = hs.block_size(), ns = hs.stations();
   const std::vector<index_t> off{0, static_cast<index_t>(W.size())};
-  std::vector<real> R(W.size()), J(nb * nb);
+  std::vector<real> R(W.size()), J(nb * nb), Rs(nb);
   hs.set_component_index(0);
   for (int it = 1; it <= 60; ++it) {
     const dg::SlabState u{W, off};
     hs.residual(u, 0, R);
-    hs.station_jacobian(u, W, 0, J);
-    const auto d = dense_solve(J, R);
+    std::vector<real> W0 = W;
     real dmax = 0, wmax = 0;
-    for (std::size_t k = 0; k < nb; ++k) {
-      W[k] -= d[k];
-      dmax = std::max(dmax, std::abs(d[k]));
-      wmax = std::max(wmax, std::abs(W[k]));
+    for (std::size_t st = 0; st < ns; ++st) {
+      const std::span<const real> Ws(W0.data() + st * nb, nb);
+      hs.station_jacobian(u, Ws, st, J);
+      std::copy_n(R.begin() + static_cast<std::ptrdiff_t>(st * nb), nb, Rs.begin());
+      const auto d = dense_solve(J, Rs);
+      for (std::size_t k = 0; k < nb; ++k) {
+        W[st * nb + k] -= d[k];
+        dmax = std::max(dmax, std::abs(d[k]));
+        wmax = std::max(wmax, std::abs(W[st * nb + k]));
+      }
     }
     if (!std::isfinite(dmax)) return -1;
     if (dmax <= 8 * std::numeric_limits<real>::epsilon() * wmax) return it;
@@ -68,8 +75,11 @@ int steady_newton(heat::HeatStructure& hs, std::vector<real>& W) {
   return -1;
 }
 
+// One linear axial element of unit length (two identical stations, the fewest an AxialMesh
+// holds, D51): every station carries the same data, so station 0 is the per-unit-length wall.
 heat::HeatStructure steady_structure(heat::Geometry g) {
-  return heat::HeatStructure(heat::RadialModel(std::move(g)), 1, {.time_degree = 1, .steady = true});
+  return heat::HeatStructure(heat::RadialModel(std::move(g)), heat::AxialMesh::straight(1.0, 1, 1),
+                             {.time_degree = 1, .steady = true});
 }
 
 }  // namespace
