@@ -16,7 +16,7 @@ using namespace stdg::heat;
 namespace {
 
 HeatStructure steady_structure(Geometry g) {
-  return HeatStructure(RadialModel(std::move(g)), 1, {.time_degree = 1, .steady = true});
+  return HeatStructure(RadialModel(std::move(g)), testing::straight_stations(2), {.time_degree = 1, .steady = true});
 }
 
 std::vector<real> solve(HeatStructure& hs, real T0) {

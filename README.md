@@ -48,7 +48,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `include/stdg/eos/transport/` | Transport properties of water (`stdg::eos::transport`): IAPWS 2008 viscosity and IAPWS 2011 thermal conductivity, their Chebyshev surrogates, viscosity in the EOS variables `(rho,e)`; shared by friction and heat transfer |
 | `include/stdg/kinetics/` | Chebyshev-native point kinetics: decay-heat data loader, Xe/Sm poisons, DG slab residual and exact Jacobian, bordered coupling, KINSOL march, step guard |
 | `include/stdg/verify/` | Exact and manufactured reference solutions and gate helpers for L1 |
-| `include/stdg/heat/` | Heat structures: radial conduction slab component, materials, wall heat-transfer closures and the Nusselt function, fluid coupling interface |
+| `include/stdg/heat/` | Heat structures: radial conduction slab component on an axial mesh of a `geom` centerline that the structure owns (stations and measures, D51), materials, wall heat-transfer closures and the Nusselt function, fluid coupling interface |
 | `src/dg/` | Compiled part of `stdg::dg` (slab system, block-tridiagonal) |
 | `src/eos/` | IF97 reference implementation, coefficient tables, inverse solves |
 | `src/geom/` | Centerline curves and mesh |
@@ -167,8 +167,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md#ci-of-record-and-the-merge-rule).
 - [docs/precond.md](docs/precond.md): network preconditioner (L1-E).
 - [docs/jct.md](docs/jct.md): junctions, volume nodes, open ends and critical-flow junctions of single-phase pipe networks (WP-JCT).
 - [docs/pump.md](docs/pump.md): pump component (WP-PUMP): homologous curves, shaft, pump volume node, adapter requirements.
-- [docs/heat.md](docs/heat.md): heat structures, materials and wall heat transfer (L5a, WP-HS).
 - [docs/steady.md](docs/steady.md): steady-state driver: continuation to the steady root, certificate, staged calibration, null transient, results file (WP-SS).
+- [docs/heat.md](docs/heat.md): heat structures, materials and wall heat transfer (L5a, WP-HS).
 - [docs/kinetics.md](docs/kinetics.md): point kinetics, decay heat and poisoning (L2b-PK).
 - [docs/verification/L1.md](docs/verification/L1.md): L1 verification cases, norms and orders.
 - [docs/eos/benchmark-protocol.md](docs/eos/benchmark-protocol.md): EOS benchmark protocol.

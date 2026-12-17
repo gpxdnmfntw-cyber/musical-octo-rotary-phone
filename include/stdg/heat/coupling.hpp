@@ -2,10 +2,12 @@
 // Interface between a heat structure and the fluid component it is wetted by. Owner: WP-HS
 // (issue #96). Theory: T5 §9 (conjugate coupling), Prop. 9.1 and 9.2.
 //
-// Stations. A heat structure has one radial wall per station; the stations are the fluid
-// collocation nodes of the channel (every CGL node of every axial element, including the
-// duplicated nodes of shared element faces, T5 §9 "Station placement"). The fluid owns the
-// numbering; the heat structure uses station s of the port as its own station s.
+// Stations. A heat structure has one radial wall per station; the stations and their measures
+// belong to the structure (heat::AxialMesh, D51 / ADR 0051 §1). Every attachment in this module
+// is coincident (ADR 0051 §2): the structure has the channel's element boundaries and degree,
+// so its station s is the fluid's CGL node s (every node of every axial element, including the
+// duplicated nodes of shared element faces), and the port reports its number of stations only
+// so that a mismatch is a contract violation.
 //
 // Direction wall <- fluid. The surface closure reads, at every padded time node of the slab,
 // the fluid variables it needs (closure-defined layout; liquid convection: rho, rho u, rho E of
@@ -15,11 +17,12 @@
 // Direction wall -> fluid. The fluid source per unit length at station s and time node q is
 // P_s q''_s,q (P_s = 2 pi r_s the wetted perimeter), with q'' from
 // HeatStructure::surface_flux. The same closure value enters the wall residual, so wall +
-// fluid enthalpy is conserved exactly when the fluid integrates the nodal source with the
-// station weights and projects it in time with the same P = Pi_N V_M^{-1}
-// (HeatStructure::time_ops(); Prop. 9.1 with padded nodes, T6 Prop. 4.2, D32 §8). The wall needs no access to the fluid unknowns beyond the
-// port, and the fluid needs no access to the wall unknowns beyond surface_flux,
-// surface_flux_tangent and surface_flux_partials.
+// fluid enthalpy is conserved exactly when the fluid integrates the nodal source with weights
+// equal to the station measures (true for a coincident attachment) and projects it in time
+// with the same P = Pi_N V_M^{-1} (HeatStructure::time_ops(); Prop. 9.1 with padded nodes,
+// T6 Prop. 4.2, D32 §8). The wall needs no access to the fluid unknowns beyond the port, and
+// the fluid needs no access to the wall unknowns beyond surface_flux, surface_flux_tangent
+// and surface_flux_partials.
 //
 // Time nodes (D32 §8). Data, closures and fluxes live at the M_t + 1 padded CGL nodes tau_q of
 // the slab (M_t >= 2 N_t + 1), not at the N_t + 1 nodes of the unknowns: trace() receives the
@@ -51,11 +54,9 @@ public:
   FluidPort& operator=(FluidPort&&) = default;
   virtual ~FluidPort() = default;
 
-  /// Number of stations (wall copies) along the channel.
+  /// Number of fluid nodes the port serves as stations (contract check against the
+  /// structure's own station count; ADR 0051 §5 (a)).
   [[nodiscard]] virtual std::size_t num_stations() const = 0;
-  /// Axial measure of station s (m): its weight in the fluid's element integral, so that
-  /// sum_s length(s) g(z_s) is the fluid's integral of g over the channel.
-  [[nodiscard]] virtual real station_length(std::size_t s) const = 0;
   /// Closure inputs at the padded time nodes tau (in [-1, 1], tau.size() = nq):
   /// y[q * nv + k], q = 0..nq-1.
   virtual void trace(const dg::SlabState& u, std::size_t s, std::size_t nv, std::span<const real> tau,

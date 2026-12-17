@@ -147,10 +147,15 @@ public:
   [[nodiscard]] real dt() const noexcept { return dt_; }
   [[nodiscard]] real dz() const noexcept { return dz_; }
   [[nodiscard]] std::size_t elements() const noexcept { return ne_; }
+  [[nodiscard]] std::size_t degree() const noexcept { return N_; }
+  [[nodiscard]] real length() const noexcept { return L_; }
+  /// The fluid's integral weight of node s: int I[g] dz = sum_s weight(s) g_s. The source of
+  /// an attached wall is integrated with these weights; a coincident structure has station
+  /// measures equal to them (ADR 0051 §2).
+  [[nodiscard]] real weight(std::size_t s) const { return 0.5 * dz_ * wx_[s % n1()]; }
 
   // ------------------------------------------------------------------ FluidPort
   [[nodiscard]] std::size_t num_stations() const override { return ne_ * n1(); }
-  [[nodiscard]] real station_length(std::size_t s) const override { return 0.5 * dz_ * wx_[s % n1()]; }
   void trace(const dg::SlabState& u, std::size_t s, std::size_t nv, std::span<const real> tau,
              std::span<real> y) const override {
     expects(nv == 3, "EnthalpyPipe::trace: liquid closure inputs");

@@ -65,7 +65,7 @@ HeatStructure fuel_rod(std::size_t Nt, bool steady) {
   gap.emissivity_inner = 0.8;
   gap.emissivity_outer = 0.75;
   g.gaps.push_back(gap);
-  HeatStructure hs(RadialModel(g), 2, {.time_degree = Nt, .steady = steady});
+  HeatStructure hs(RadialModel(g), testing::straight_stations(2), {.time_degree = Nt, .steady = steady});
   hs.set_surface(Side::outer, std::make_shared<NonlinearRobin>());
   hs.set_power({{0, 1.0}}, [](std::size_t, real t) { return 2e4 * (1 + t); });
   hs.set_temperature([](std::size_t s, real r) { return 900 + 50.0 * static_cast<real>(s) - 2e7 * r * r; });
@@ -121,7 +121,6 @@ public:
     return true;
   }
   [[nodiscard]] std::size_t num_stations() const override { return nst_; }
-  [[nodiscard]] real station_length(std::size_t) const override { return 0.1; }
   void trace(const dg::SlabState& u, std::size_t s, std::size_t nv, std::span<const real> tau,
              std::span<real> y) const override {
     expects(tau.size() == n1_, "FluidData: data at the padded time nodes");
@@ -160,7 +159,7 @@ STDG_TEST(jv_with_fluid_inputs) {
   g.r_inner = 0.35;
   g.layers.push_back({materials::ss316(), 0.36, 1, 3});
   g.layers.push_back({materials::alloy690(), 0.40, 2, 4});
-  HeatStructure hs(RadialModel(g), nst, {.time_degree = Nt, .steady = false});
+  HeatStructure hs(RadialModel(g), testing::straight_stations(nst), {.time_degree = Nt, .steady = false});
   STDG_CHECK(hs.time_nodes() == n1);
   hs.set_surface(Side::inner, std::make_shared<LiquidConvection>(eos, LiquidConvection::Options{
                                     .hydraulic_diameter = 0.7,
@@ -284,7 +283,7 @@ STDG_TEST(safeguard) {
   Geometry g;
   g.r_inner = 0.01;
   g.layers.push_back({steep, 0.02, 1, 8});
-  HeatStructure hs(RadialModel(g), 1, {.time_degree = 2, .steady = false});
+  HeatStructure hs(RadialModel(g), testing::straight_stations(2), {.time_degree = 2, .steady = false});
   hs.set_surface(Side::outer, std::make_shared<Robin>(1e3, 600.0));
   hs.set_dt(1.0);
   hs.set_temperature([](std::size_t, real r) { return 700 + 200 * std::tanh((r - 0.0155) / 2e-4); });
@@ -313,7 +312,7 @@ STDG_TEST(sip_operator_spd) {
     gap.h_contact = 5000;
     g.gaps.push_back(gap);
     g.gaps.push_back(std::nullopt);
-    HeatStructure hs(RadialModel(g), 1, {.time_degree = 1, .steady = true});
+    HeatStructure hs(RadialModel(g), testing::straight_stations(2), {.time_degree = 1, .steady = true});
     hs.set_surface(Side::outer, std::make_shared<Robin>(1e4, 300.0));
     hs.set_uniform_temperature(600.0);
     std::vector<real> W(static_cast<std::size_t>(hs.size()));

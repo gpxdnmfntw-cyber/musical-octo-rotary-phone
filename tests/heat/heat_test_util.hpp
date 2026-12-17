@@ -38,6 +38,14 @@ inline std::vector<real> dense_solve(std::vector<real> A, std::vector<real> b) {
   return b;
 }
 
+/// Stations of a stand-alone structure (ADR 0051 §5 (a): stand-alone tests use a straight
+/// curve): one element of length 1 m and degree n - 1, i.e. n >= 2 stations with measures
+/// summing to 1 m.
+inline AxialMesh straight_stations(std::size_t n) {
+  expects(n >= 2, "straight_stations: an element of degree >= 1 has >= 2 stations");
+  return AxialMesh::straight(1.0, 1, n - 1);
+}
+
 /// Single-component slab state view.
 struct OneComponent {
   std::vector<index_t> off;

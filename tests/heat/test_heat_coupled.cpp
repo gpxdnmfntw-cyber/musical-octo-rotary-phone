@@ -3,6 +3,7 @@
 // exact J v against difference quotients, and the wall + fluid enthalpy balance of a
 // transient (T5 Prop. 9.1) with D17 scaling and default KINSOL tolerances.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <memory>
@@ -13,6 +14,7 @@
 #include "heat/test_fluid.hpp"
 #include "stdg/eos/if97/if97.hpp"
 #include "stdg/dg/slab_system.hpp"
+#include "stdg/solver/scaling.hpp"
 #include "test_util.hpp"
 
 using namespace stdg;
@@ -52,7 +54,8 @@ struct Loop {
   index_t ip = 0, ir = 0;
   Loop(std::size_t Nt, bool steady, std::function<real(std::size_t, real)> P)
       : pipe(eos(), 2, 4, Nt, steady, length, area, mdot, p0, h_inlet()),
-        rod(rod_model(), pipe.num_stations(), {.time_degree = Nt, .steady = steady}) {
+        rod(rod_model(), AxialMesh::straight(length, pipe.elements(), pipe.degree()),
+            {.time_degree = Nt, .steady = steady}) {
     rod.set_surface(Side::outer,
                     std::make_shared<LiquidConvection>(
                         eos(), LiquidConvection::Options{
@@ -95,6 +98,29 @@ struct Loop {
 };
 
 }  // namespace
+
+// The structure owns its stations (D51, ADR 0051 §1): a rod with the pipe's element boundaries
+// and degree on a straight curve of the pipe's length is a coincident attachment, so its
+// station positions are the pipe's nodes and its measures l_{k,j} = (h_k/2) int l_j equal the
+// fluid's integral weights to rounding.
+STDG_TEST(station_measures_equal_fluid_weights) {
+  Loop lp(1, true, [](std::size_t, real) { return P_lin; });
+  const AxialMesh& ax = lp.rod.axial();
+  STDG_CHECK(ax.size() == lp.pipe.num_stations() && lp.rod.stations() == ax.size());
+  STDG_CHECK(ax.begin() == 0.0 && ax.end() == ax.curve().length());
+  const real gam = solver::rounding_bound(static_cast<long>(2 * lp.pipe.n1() + 4));
+  real worst = 0, sum = 0;
+  for (std::size_t s = 0; s < ax.size(); ++s) {
+    const real w = lp.pipe.weight(s);
+    STDG_CHECK(lp.rod.station_length(s) == ax.measure(s));
+    worst = std::max(worst, std::abs(ax.measure(s) - w) / (gam * std::abs(w)));
+    sum += ax.measure(s);
+  }
+  std::printf("  %zu stations: max |l_s - w_s| / (gamma_n |w_s|) = %.2e; sum l_s = %.17g m (pipe %.17g m)\n", ax.size(),
+              worst, sum, length);
+  STDG_CHECK(worst <= 1);
+  STDG_CHECK(std::abs(sum - length) <= gam * length);
+}
 
 // Steady heat-up of a fuel rod in a 1 m pipe: mdot (h_out - h_in) = P' L.
 STDG_TEST(steady_single_pipe_heatup) {
