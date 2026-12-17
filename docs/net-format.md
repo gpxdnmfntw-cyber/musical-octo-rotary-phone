@@ -104,3 +104,7 @@ Volumes and pumps may sit at an offset. No solver tolerances appear in the forma
 coefficients, surge line into a pressurizer volume), `tjunction.net` (T-junction with a
 throttling valve, boundary components), `pipe_volume.net` (piecewise area law with a sudden
 expansion, a volume with a closed stub).
+
+`app/apr1400/primary.net` is the first sketch of the APR1400 primary loop (two loops, four
+pump placeholders, equivalent U-tube steam generators, surge line and pressurizer); its data and
+provenance are in `app/apr1400/`.
