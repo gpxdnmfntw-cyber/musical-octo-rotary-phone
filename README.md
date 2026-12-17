@@ -29,7 +29,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | Path | Contents |
 |---|---|
 | `include/stdg/core.hpp` | Common definitions |
-| `include/stdg/cheb/` | Chebyshev algebra: basis, calculus, products, projection, tensors, Legendre-test lifting, typed `coeffs`/`nodal` API, runtime-degree kernels, range certificates (`bounds.hpp`), CGL subcell objects (`subcell.hpp`) |
+| `include/stdg/cheb/` | Chebyshev algebra: basis, calculus, products, projection, tensors, Legendre-test lifting, typed `coeffs`/`nodal` API, runtime-degree kernels, range certificates (`bounds.hpp`), CGL subcell objects (`subcell.hpp`), Chebyshev → Bernstein positivity enclosure (`bernstein.hpp`) |
 | `include/stdg/la/` | Small dense linear algebra |
 | `include/stdg/geom/` | Pipe centerline curves from 3D point sets (arc length, tangent, curvature) |
 | `include/stdg/dg/` | Implicit space-time DG for scalar laws and for systems with non-conservative products (quasi-1D Euler on pipes, open-end boundary conditions), slab system, block-tridiagonal solve, time marching, admissibility detection and scaling limiter (`troubled.hpp`), subcell FV fallback slab and a-posteriori march (`subcell_slab.hpp`) |
@@ -44,10 +44,12 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `include/stdg/eos/if97/` | Reference IAPWS-IF97 and thermodynamic potentials (under `include/stdg/eos/`) |
 | `include/stdg/eos/surrogate_a/` | Candidate (A) Chebyshev EOS surrogate `s(rho,e)`, tables, jets, Euler adapter |
 | `include/stdg/eos/table/` | Header-only reader, validation and reference evaluator of the IF97 surrogate tables (format v1, both candidates), SHA-256 |
+| `include/stdg/kinetics/` | Chebyshev-native point kinetics: decay-heat data loader, Xe/Sm poisons, DG slab residual and exact Jacobian, bordered coupling, KINSOL march, step guard |
 | `include/stdg/verify/` | Exact and manufactured reference solutions and gate helpers for L1 |
 | `src/dg/` | Compiled part of `stdg::dg` (slab system, block-tridiagonal) |
 | `src/eos/` | IF97 reference implementation, coefficient tables, inverse solves |
 | `src/geom/` | Centerline curves and mesh |
+| `src/kinetics/` | Decay-heat loader (SHA-256), kinetics model, step guard and eigenvalues, `stdg_pke` driver |
 | `src/net/` | Network parsing, build, layout, time series |
 | `src/precond/` | Network preconditioner kernels |
 | `src/pump/` | Homologous tables, reader and Chebyshev fit; input report; port data from a built network |
@@ -61,8 +63,9 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `tools/pump/` | Normalization, SHA-256 check and low-order fit of a user-supplied homologous pump table |
 | `tools/if97/` | IF97 coefficient check, cross-check against independent implementations, reference evaluator |
 | `tools/eos_fit/` | Generator of the IF97 surrogate tables of both candidates (fit, extension, blends, verification, convergence study), with pinned `requirements.txt` (see its README) |
+| `tools/poisons/` | Re-derives the ENDF/B-VIII.0 poison constants in `include/stdg/kinetics/poison_data.hpp` |
 | `tools/verification/` | Symbolic manufactured-solution generator and checker, with pinned `requirements.txt` |
-| `app/apr1400/` | APR1400 application: public plant data (`plant.kv`, provenance in its README), the first primary-loop network `primary.net` (`stdg-net 1`), and validation targets (so far only `app/apr1400/validation/steady-state.md`: DCD steady-state target values and the 1 % acceptance metric); no plant model or steady-state driver yet |
+| `app/apr1400/` | APR1400 application: public plant data (`plant.kv`, provenance in its README), the first primary-loop network `primary.net` (`stdg-net 1`), and validation targets (`app/apr1400/validation/`: `steady-state.md`, the DCD steady-state target values and the 1 % acceptance metric; `targets.json`, the same targets machine-readable; `acceptance.py`, the checker that gives the M1 or M2 verdict; `consistency.py`, section 3 recomputed with the IF97); no plant model or steady-state driver yet |
 | `data/decay_heat/` | Public decay-heat data (ENDF/B-VIII.0 summation), fit and validation reports; provenance in its README |
 | `data/pump/` | No data file: citation, transcription instructions, file format and SHA-256 of the user-supplied homologous pump tables (D30, D31) |
 | `data/eos/` | Generated IF97 surrogate tables `if97_surrogate_{A,B}.txt` (format v1), build and convergence reports; error table in its README |
@@ -147,6 +150,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md#ci-of-record-and-the-merge-rule).
   - [L1-D troubled-cell detection and subcell fallback](docs/theory/L1D-robustness.md) (design note with proofs)
 - [docs/roadmap-dcd-steady.md](docs/roadmap-dcd-steady.md): roadmap to the APR1400 DCD steady state (gates M1 and M2, work packages, dependencies); decisions D21 and D22.
 - [app/apr1400/validation/steady-state.md](app/apr1400/validation/steady-state.md): DCD full-power steady-state target values with sources, the acceptance metric, and the assumptions for unpublished data (D23, D31, D32, D36).
+- [app/apr1400/validation/acceptance.md](app/apr1400/validation/acceptance.md): the acceptance checker, the target file and the results file format; tests in `tests/acc/` (ctest `acc_*`, Python 3 standard library only).
 - [docs/dg.md](docs/dg.md): implicit space-time DG slab for scalar conservation laws (L0-D).
 - [docs/dg-systems.md](docs/dg-systems.md): space-time DG slab for systems with non-conservative products; quasi-1D Euler on pipes with open ends (L1-B).
 - [docs/solver.md](docs/solver.md): KINSOL backend and Newton–Krylov wrapper (L0-C).
@@ -158,8 +162,10 @@ See [CONTRIBUTING.md](CONTRIBUTING.md#ci-of-record-and-the-merge-rule).
 - [docs/jct.md](docs/jct.md): junctions, volume nodes, open ends and critical-flow junctions of single-phase pipe networks (WP-JCT).
 - [docs/pump.md](docs/pump.md): pump component (WP-PUMP): homologous curves, shaft, pump volume node, adapter requirements.
 - [docs/steady.md](docs/steady.md): steady-state driver: continuation to the steady root, certificate, staged calibration, null transient, results file (WP-SS).
+- [docs/kinetics.md](docs/kinetics.md): point kinetics, decay heat and poisoning (L2b-PK).
 - [docs/verification/L1.md](docs/verification/L1.md): L1 verification cases, norms and orders.
 - [docs/eos/benchmark-protocol.md](docs/eos/benchmark-protocol.md): EOS benchmark protocol.
+- [docs/eos/surrogate-verification.md](docs/eos/surrogate-verification.md): EOS surrogate verification suite (L2-V, `tests/eos_surrogate/`, `tools/eos_verify/`).
 - [data/pump/README.md](data/pump/README.md): homologous pump data: source, transcription, format, SHA-256.
 - [docs/eos/table-format.md](docs/eos/table-format.md): IF97 surrogate table format v1 (normative for the L2 runtime evaluators); [data/eos/README.md](data/eos/README.md) and [tools/eos_fit/README.md](tools/eos_fit/README.md): the generated tables and their generator.
 - [data/decay_heat/README.md](data/decay_heat/README.md) and [tools/decay_heat/README.md](tools/decay_heat/README.md): decay-heat data and its generator.
