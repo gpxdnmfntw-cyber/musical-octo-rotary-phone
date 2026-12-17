@@ -85,6 +85,8 @@ inline constexpr std::array<Gate, 18> gates{{
      Kind::convergence, Status::provisional, 1, 0, true, "WaterHammer"},
     {"AC-1", "Acoustics: area step and cone, linear-limit convergence", Kind::convergence,
      Status::required, 1, 1, false, "AcousticAreaStep/AcousticCone"},
+    {"LM-3", "Slow ramp at M = 1e-4: no slab accepted at iteration 0 unless exactly steady (D17)",
+     Kind::robustness, Status::required, 0, 0, false, "D17 scaling, KinsolSolver"},
 }};
 
 [[nodiscard]] constexpr const Gate* find_gate(std::string_view id) noexcept {
