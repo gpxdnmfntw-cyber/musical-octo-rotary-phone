@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D32, PRs #118, #119, #120
+
 Decision authority ruling under D20 on the thirteen "Decisions requested" of PR #118 (WP-HS, issue #96), reconciled with T9 (PR #120), T8 (PR #123) and the proposed D24 (PR #116).
 
 ## Context

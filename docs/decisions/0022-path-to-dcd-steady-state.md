@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D22
+
 ## Context
 
 The layer roadmap (PLAN.md §3) reaches the plant model only in L8, after all physics layers. The steady-state goal (ADR 0021) needs a subset of those layers. At the time of this decision L0 is complete, the single-phase kernels, network format and preconditioner are merged, the system slab (#67), the limiter (#75), the surrogate pipeline (#72), junction theory (#59) and Jacobian theory (#66) are in review, and work packages for heat structures, Baer–Nunziato kernels, plant data and the pump are running.

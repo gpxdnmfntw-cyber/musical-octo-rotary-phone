@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D17, issue #76
+
 ## Context
 
 Under ADR 0016 the KINSOL tolerances are fixed, so the scaling vectors decide what "converged" means: the absolute tolerance on residual row i is uround^(1/3)/f_scale_i. KINSOL uses the scaling in its stopping test, initial-guess test, linear tolerance, line search, step test, finite-difference Jv increment and the pseudo-transient (PTC) mass matrix. The exact Newton iterates and the root do not depend on it.
