@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D11
+
 ## Context
 
 The solver uses a block preconditioner over elements (ADR 0002). PLAN.md D11 sets the parallelism for the first version.

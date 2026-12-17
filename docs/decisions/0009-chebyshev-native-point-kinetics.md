@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D9
+
 ## Context
 
 Reactor power and decay heat must be solved in the same time slabs and residual as the fluid and heat structures (ADR 0002). Decay heat and fission-product poisoning are included (PLAN.md D9).

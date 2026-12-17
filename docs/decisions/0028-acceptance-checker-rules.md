@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D28, PR #111
+
 ## Context
 
 PR #111 (WP-ACC, issue #84) puts the D21 targets into `app/apr1400/validation/targets.json` and implements the D21 metric in `acceptance.py`. Five points were not stated in `steady-state.md` §4 and were settled provisionally by the checker:

@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D31, PR #114
+
 Decision authority ruling under D20 on the eight "Decisions requested" of PR #114 (WP-PUMP, issue #82). Amends ADR 0023 §3 and assumption U4.
 
 ## Context

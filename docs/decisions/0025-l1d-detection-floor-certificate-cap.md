@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D25, PR #75
+
 ## Context
 
 PR #75 (L1-D, `docs/theory/L1D-robustness.md`) implements a-posteriori troubled-cell detection and a first-order implicit finite-volume fallback on the CGL(N+1) subcells. After its review it asks the decision authority for four decisions (PR body and comment 7784712130):

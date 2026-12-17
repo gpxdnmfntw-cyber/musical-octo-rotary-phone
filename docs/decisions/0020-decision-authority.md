@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D20
+
 ## Context
 
 Until now the lead agent both coordinated the work and took the design decisions, and put the larger ones to the user (for example D17, issue #76). The user ruled that this changes: design questions are decided and recorded by a separate decision authority (Fable), and the project works autonomously towards the DCD steady state (ADR 0021). ADR 0013 describes the process on GitHub and stays in force.
