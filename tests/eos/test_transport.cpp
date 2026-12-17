@@ -168,9 +168,13 @@ struct eos_point {
   ia::thermo_inputs in{};
   real p = 0;
 };
+eos_point if97_inputs_on(stdg::eos::if97::Equation eq, real rho, real T);
 eos_point if97_inputs(real rho, real T) {
   namespace f = stdg::eos::if97;
-  const auto eq = T <= f::T_13 ? f::Equation::region1 : f::Equation::region3;
+  return if97_inputs_on(T <= f::T_13 ? f::Equation::region1 : f::Equation::region3, rho, T);
+}
+eos_point if97_inputs_on(stdg::eos::if97::Equation eq, real rho, real T) {
+  namespace f = stdg::eos::if97;
   const auto st = f::evaluate_rhoT(eq, rho, T);
   eos_point out;
   if (!st) return out;
@@ -242,85 +246,135 @@ STDG_TEST(critical_enhancement_derivatives_against_complex_step) {
 }
 
 STDG_TEST(zeta_range_boundary_jumps) {
-  // ADR 0032 §7 / D33: the industrial zeta(T_R, rho) of R15-11 Eq. (25) is piecewise in
-  // density (Eq. 26). At each range boundary rho_b the two pieces are evaluated at the same
-  // state (rho_b, T) with IF97 inputs, for liquid states 273.15 <= T <= 650 K (T < T_c:
-  // rho_b >= rho'(T); T >= T_c: rho_b > rho_c), and the jumps of lambda, d lambda/d rho|_T and
-  // d lambda/d T|_rho are reported. Background terms are continuous; the jump is that of
-  // lambda_2. Derivatives: exact partials of lambda_2 (dual<6>) times the derivatives of the
-  // IF97 inputs (central differences of IF97, continuous across the boundary, so their
-  // error enters both sides alike). Reported, not gated (no smoothing is added before a
-  // ruling; ADR 0032 §7). The round-off bound of lambda is taken as 16 u lambda.
+  // ADR 0032 §7 / D33 / D38 (ADR 0038): the industrial zeta(T_R, rho) of R15-11 Eq. (25) is
+  // piecewise in density (Eq. 26) and the jumps are kept. At each range boundary rho_b the two
+  // pieces are evaluated at the same state (rho_b, T) with IF97 inputs, in steps of 0.05 K:
+  //   liquid side: 273.15 <= T <= 650 K (T < T_c: rho_b >= rho'(T); T >= T_c: rho_b > rho_c),
+  //                region 1 up to 623.15 K, region 3 above;
+  //   vapour side: 273.15 <= T <= 800 K (T < T_c: rho_b <= rho''(T); T >= T_c: rho_b < rho_c),
+  //                region 2 or 3, whichever a p-T evaluation confirms (as the evidence program
+  //                docs/decisions/evidence/0038_eq25_jumps.cpp).
+  // The jumps of lambda, d lambda/d rho|_T and d lambda/d T|_rho are reported. Background terms
+  // are continuous; the jump is that of lambda_2. Derivatives: exact partials of lambda_2
+  // (dual<6>) times the derivatives of the IF97 inputs (central differences of IF97, continuous
+  // across the boundary). Liquid side: derivative jumps relative to the derivative. Both sides:
+  // derivative jumps scaled by lambda/rho and lambda/T (d lambda/dT passes through zero on the
+  // vapour side). A report; nothing is asserted on the sizes (ADR 0038 §4). The round-off
+  // bound of lambda is taken as 16 u lambda.
   namespace f = stdg::eos::if97;
-  std::printf("  boundary  rho_b    liquid T range [K]    states  lambda2>0  max|dlam|/lam  max|d(dlam/drho)|/|dlam/drho|"
-              "  max|d(dlam/dT)|/|dlam/dT|  (at T)\n");
-  for (int j = 0; j < 4; ++j) {
-    const real rho = ia::zeta_range_upper[static_cast<std::size_t>(j)] * ia::rho_star;
-    real Tlo = 0, Thi = 0, wv = 0, wr = 0, wt = 0, Tw = 0;
-    std::size_t n = 0, npos = 0;
-    for (int k = 0; k <= 7537; ++k) {
-      const real T = 273.15 + 0.05 * k;  // to 650 K
-      if (T > 650.0) break;
-      if (T < f::Tc) {
-        const auto sat = f::saturation_T(T);
-        if (!sat || !(rho >= sat->liquid.props.rho)) continue;
-      } else if (!(rho > f::rhoc)) {
+  for (int side = 0; side < 2; ++side) {
+    std::printf("  %s side\n", side ? "vapour (and low-density supercritical)" : "liquid");
+    std::printf("  boundary  rho_b    T range [K]          states  lambda2>0  max|dlam|/lam  max|d(dlam/drho)|/|dlam/drho|"
+                "  max|d(dlam/dT)|/|dlam/dT|  max rho|d(dlam/drho)|/lam  max T|d(dlam/dT)|/lam  (T of max|dlam|)\n");
+    for (int j = 0; j < 4; ++j) {
+      const real rho = ia::zeta_range_upper[static_cast<std::size_t>(j)] * ia::rho_star;
+      real Tlo = 0, Thi = 0, wv = 0, wr = 0, wt = 0, sr = 0, sT = 0, Tw = 0;
+      std::size_t n = 0, npos = 0;
+      for (int k = 0; k <= 10537; ++k) {
+        const real T = 273.15 + 0.05 * k;
+        if (T > (side ? 800.0 : 650.0)) break;
+        f::Equation eq = T <= f::T_13 ? f::Equation::region1 : f::Equation::region3;
+        if (side == 0) {
+          if (T < f::Tc) {
+            const auto sat = f::saturation_T(T);
+            if (!sat || !(rho >= sat->liquid.props.rho)) continue;
+          } else if (!(rho > f::rhoc)) {
+            continue;
+          }
+        } else {
+          if (T < f::Tc) {
+            const auto sat = f::saturation_T(T);
+            if (!sat || !(rho <= sat->vapour.props.rho)) continue;
+          } else if (!(rho < f::rhoc)) {
+            continue;
+          }
+          bool found = false;
+          for (const auto c : {f::Equation::region2, f::Equation::region3}) {
+            const auto e0 = if97_inputs_on(c, rho, T);
+            if (!e0.ok) continue;
+            const auto chk = f::evaluate_pT(e0.p, T);
+            if (chk && std::abs(chk->props.rho - rho) < 1e-6 * rho) {
+              eq = c;
+              found = true;
+              break;
+            }
+          }
+          if (!found) continue;
+        }
+        const auto e = if97_inputs_on(eq, rho, T);
+        if (!e.ok) continue;
+        // input derivatives by central differences of IF97 (same equation on both sides)
+        const real hr = 1e-6 * rho, hT = 1e-6 * T;
+        const auto rp = if97_inputs_on(eq, rho + hr, T), rm = if97_inputs_on(eq, rho - hr, T);
+        const auto tp = if97_inputs_on(eq, rho, T + hT), tm = if97_inputs_on(eq, rho, T - hT);
+        if (!(rp.ok && rm.ok && tp.ok && tm.ok)) continue;
+        auto vec = [](const ia::thermo_inputs& a) {
+          return std::array<real, 6>{a.rho, a.T, a.cp, a.cv, a.drho_dp_T, a.mu};
+        };
+        std::array<real, 6> drho{}, dT{};
+        for (std::size_t i = 0; i < 6; ++i) {
+          drho[i] = (vec(rp.in)[i] - vec(rm.in)[i]) / (2 * hr);
+          dT[i] = (vec(tp.in)[i] - vec(tm.in)[i]) / (2 * hT);
+        }
+        drho[0] = 1;
+        drho[1] = 0;
+        dT[0] = 0;
+        dT[1] = 1;
+        // background (continuous) value and derivatives, exact by dual numbers
+        euler::dual<2> r2(rho), T2(T);
+        r2.d[0] = 1;
+        T2.d[1] = 1;
+        const auto bg = ia::conductivity_background(r2, T2);
+        const auto lo = ia::critical_enhancement(seeded(e.in), j), hi = ia::critical_enhancement(seeded(e.in), j + 1);
+        STDG_CHECK(lo.range == j && hi.range == j + 1);
+        // the range of the release at the boundary density itself is the lower one (Eq. 26)
+        STDG_CHECK(ia::critical_enhancement(e.in).range == j);
+        STDG_CHECK(ia::conductivity_with_range(e.in).range == j);
+        auto total = [&](const d6& l, const std::array<real, 6>& dir) {
+          real s = 0;
+          for (std::size_t i = 0; i < 6; ++i) s += l.d[i] * dir[i];
+          return s;
+        };
+        const real lam = bg.v + lo.lambda2.v;
+        const real dlr = bg.d[0] + total(lo.lambda2, drho), dlt = bg.d[1] + total(lo.lambda2, dT);
+        const real jv = std::abs(hi.lambda2.v - lo.lambda2.v) / lam;
+        const real jrabs = std::abs(total(hi.lambda2, drho) - total(lo.lambda2, drho));
+        const real jtabs = std::abs(total(hi.lambda2, dT) - total(lo.lambda2, dT));
+        const real jr = jrabs / std::abs(dlr), jt = jtabs / std::abs(dlt);
+        ++n;
+        if (lo.lambda2.v > 0 || hi.lambda2.v > 0) ++npos;
+        if (Tlo == 0) Tlo = T;
+        Thi = T;
+        if (jv > wv) Tw = T;
+        wv = std::max(wv, jv);
+        if (std::isfinite(jr)) wr = std::max(wr, jr);
+        if (std::isfinite(jt)) wt = std::max(wt, jt);
+        sr = std::max(sr, jrabs * rho / lam);
+        sT = std::max(sT, jtabs * T / lam);
+        STDG_CHECK(std::isfinite(jv) && std::isfinite(jrabs) && std::isfinite(jtabs));
+      }
+      if (n == 0) {
+        std::printf("  %d|%d      %6.1f   no %s state in the range\n", j, j + 1, rho, side ? "vapour" : "liquid");
         continue;
       }
-      const auto e = if97_inputs(rho, T);
-      if (!e.ok) continue;
-      // input derivatives by central differences of IF97 (same equation on both sides)
-      const real hr = 1e-6 * rho, hT = 1e-6 * T;
-      const auto rp = if97_inputs(rho + hr, T), rm = if97_inputs(rho - hr, T);
-      const auto tp = if97_inputs(rho, T + hT), tm = if97_inputs(rho, T - hT);
-      if (!(rp.ok && rm.ok && tp.ok && tm.ok)) continue;
-      auto vec = [](const ia::thermo_inputs& a) {
-        return std::array<real, 6>{a.rho, a.T, a.cp, a.cv, a.drho_dp_T, a.mu};
-      };
-      std::array<real, 6> drho{}, dT{};
-      for (std::size_t i = 0; i < 6; ++i) {
-        drho[i] = (vec(rp.in)[i] - vec(rm.in)[i]) / (2 * hr);
-        dT[i] = (vec(tp.in)[i] - vec(tm.in)[i]) / (2 * hT);
-      }
-      drho[0] = 1;
-      drho[1] = 0;
-      dT[0] = 0;
-      dT[1] = 1;
-      // background (continuous) value and derivatives, exact by dual numbers
-      euler::dual<2> r2(rho), T2(T);
-      r2.d[0] = 1;
-      T2.d[1] = 1;
-      const auto bg = ia::conductivity_background(r2, T2);
-      const auto lo = ia::critical_enhancement(seeded(e.in), j), hi = ia::critical_enhancement(seeded(e.in), j + 1);
-      auto total = [&](const d6& l, const std::array<real, 6>& dir) {
-        real s = 0;
-        for (std::size_t i = 0; i < 6; ++i) s += l.d[i] * dir[i];
-        return s;
-      };
-      const real lam = bg.v + lo.lambda2.v;
-      const real dlr = bg.d[0] + total(lo.lambda2, drho), dlt = bg.d[1] + total(lo.lambda2, dT);
-      const real jv = std::abs(hi.lambda2.v - lo.lambda2.v) / lam;
-      const real jr = std::abs(total(hi.lambda2, drho) - total(lo.lambda2, drho)) / std::abs(dlr);
-      const real jt = std::abs(total(hi.lambda2, dT) - total(lo.lambda2, dT)) / std::abs(dlt);
-      ++n;
-      if (lo.lambda2.v > 0 || hi.lambda2.v > 0) ++npos;
-      if (Tlo == 0) Tlo = T;
-      Thi = T;
-      if (jv > wv) Tw = T;
-      wv = std::max(wv, jv);
-      wr = std::max(wr, jr);
-      wt = std::max(wt, jt);
-      STDG_CHECK(std::isfinite(jv) && std::isfinite(jr) && std::isfinite(jt));
+      std::printf("  %d|%d      %6.1f   %7.2f-%7.2f       %5zu   %5zu      %.2e       %.2e                      %.2e"
+                  "                  %.2e                   %.2e             (%.2f)\n",
+                  j, j + 1, rho, Tlo, Thi, n, npos, wv, wr, wt, sr, sT, Tw);
+      std::printf("            round-off bound of lambda 16u = %.1e; largest value jump %s it\n", 16 * u_round,
+                  wv > 16 * u_round ? "EXCEEDS" : "is within");
     }
-    if (n == 0) {
-      std::printf("  %d|%d      %6.1f   no liquid state in 273.15-650 K\n", j, j + 1, rho);
-      continue;
-    }
-    std::printf("  %d|%d      %6.1f   %7.2f-%7.2f       %5zu   %5zu      %.2e       %.2e                      %.2e"
-                "                  (%.2f)\n", j, j + 1, rho, Tlo, Thi, n, npos, wv, wr, wt, Tw);
-    std::printf("            round-off bound of lambda 16u = %.1e; largest value jump %s it\n", 16 * u_round,
-                wv > 16 * u_round ? "EXCEEDS" : "is within");
   }
+  // The range index is returned next to lambda, and a boundary density belongs to the lower range.
+  for (int j = 0; j < 4; ++j) {
+    const real rb = ia::zeta_range_upper[static_cast<std::size_t>(j)] * ia::rho_star;
+    STDG_CHECK(ia::zeta_range(rb) == j);
+    STDG_CHECK(ia::zeta_range(std::nextafter(rb, 1e9)) == j + 1);
+  }
+  const auto v = if97_inputs_on(stdg::eos::if97::Equation::region2, 50.0, 700.0);
+  STDG_CHECK(v.ok && ia::conductivity_with_range(v.in).range == 0);
+  const auto l = if97_inputs(700.0, 560.0);
+  STDG_CHECK(l.ok && ia::conductivity_with_range(l.in).range == 4);
+  STDG_CHECK(ia::conductivity_with_range(l.in).lambda == ia::conductivity(l.in));
 }
 
 int main() { return stdg::test::run_all(); }

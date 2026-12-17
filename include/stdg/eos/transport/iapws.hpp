@@ -33,7 +33,10 @@
 // range (the range is a frozen branch, like any piecewise formula). The pieces join only to
 // the accuracy of the fit: the jumps of lambda and of its derivatives at the four range
 // boundaries are measured in tests/eos/test_transport.cpp (zeta_range_boundary_jumps) and
-// reported in docs/friction.md §7.1; no smoothing is added (ADR 0032 §7).
+// reported in docs/friction.md §7.1; no smoothing is added (ADR 0032 §7). The jumps are kept
+// as IAPWS specifies them (D38, ADR 0038): ranges are half-open intervals, a boundary density
+// belongs to the lower range, and the range index j used is returned next to lambda
+// (enhancement_parts::range, conductivity_with_range).
 //
 // Templates: all functions accept any scalar X with exp/log/sqrt/pow/atan found by ADL or in
 // std (double, std::complex<double> for complex-step checks, stdg::euler::dual). Branches
@@ -252,6 +255,7 @@ struct basic_enhancement_parts {
   X xi{};       ///< correlation length [m]
   X Z{};        ///< Z(y), Eq. (19)
   X lambda2{};  ///< W/(m K)
+  int range = 0;  ///< density range j of Eq. (26) of the piece of Eq. (25) that was used (ADR 0038 §2)
 };
 using enhancement_parts = basic_enhancement_parts<real>;
 
@@ -267,13 +271,14 @@ template <class X>
   using detail::re;
   constexpr real Lambda = 177.8514, qD = 1.0 / 0.40e-9, nu = 0.630, gamma = 1.239, xi0 = 0.13e-9,
                  Gamma0 = 0.06, TR = 1.5, big = 1e13;
-  basic_enhancement_parts<X> out{X(0.0), X(0.0), X(0.0)};
+  basic_enhancement_parts<X> out{X(0.0), X(0.0), X(0.0), 0};
   const X Tr = in.T / T_star, Dr = in.rho / rho_star;
   X zeta = in.drho_dp_T * (p_star / rho_star);
   if (!(re(zeta) > 0) || re(zeta) > big) zeta = X(big);
   X cp = in.cp;
   if (!(re(cp) > 0) || re(cp) > big) cp = X(big);
   const int j = range < 0 ? zeta_range(re(in.rho)) : range;
+  out.range = j;
   const X dchi = Dr * (zeta - zeta_reference_on_range(in.rho, j) * TR / Tr);
   if (!(re(dchi) > 0)) return out;  // Delta chi < 0 is set to zero (Sect. 2.7): xi = 0, Z = 0
   out.xi = xi0 * pow(dchi / Gamma0, nu / gamma);
@@ -290,6 +295,21 @@ template <class X>
 template <class X>
 [[nodiscard]] X conductivity(const basic_thermo_inputs<X>& in) {
   return conductivity_background(in.rho, in.T) + critical_enhancement(in).lambda2;
+}
+
+/// lambda together with the density range j (Eq. 26) of the piece of Eq. (25) that was used
+/// (ADR 0038 §2: solver failure reports and the M1/M2 gate reports state the range indices).
+template <class X>
+struct basic_conductivity_result {
+  X lambda{};     ///< W/(m K)
+  int range = 0;  ///< j = 0..4
+};
+using conductivity_result = basic_conductivity_result<real>;
+
+template <class X>
+[[nodiscard]] basic_conductivity_result<X> conductivity_with_range(const basic_thermo_inputs<X>& in) {
+  const auto parts = critical_enhancement(in);
+  return {conductivity_background(in.rho, in.T) + parts.lambda2, parts.range};
 }
 
 }  // namespace stdg::eos::transport::iapws
