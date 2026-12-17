@@ -16,11 +16,15 @@
 //       row magnitudes, so that T^w_i <= T_i <= 2 T^w_i on every field row (D46, ADR 0046:
 //       lambda is zero at the root and has no magnitude of its own; no declared magnitude);
 //   T   = |Jx| U with Jx the whole bordered Jacobian at x0 (NetworkMatrix::abs_apply);
-//   B   per residual field of the system, per level row and per calibration row, the largest
-//       |row| at x0;
+//   f   one residual field per unknown field of the law over the whole system
+//       (SteadySystem::residual_fields); each level row and each calibration row is a field of
+//       its own;
 //   n   the system's operation count, or the number of terms of a level row if larger.
-// u_scale = 1/U, f_scale = 1/max(B, 100 gamma_n T / u^(1/3)), PTC mass diag(T/U). KINSOL
-// tolerances are never set (D16).
+// u_scale = 1/U, f_scale_i = 1/S_i, S_i = T_i max(B_f/T_f, 100 gamma_n / u^(1/3)) with
+// B_f = max |row| at x0 and T_f = max T over field f (ADR 0054, D79), PTC mass diag(T/U).
+// For a field of one row S_i = max(|row_i|, 100 gamma_n T_i / u^(1/3)) (ADR 0017). The shifted
+// problem of the continuation has rows T (1 + 1/dtau) and the same B_i = T_i B_f / T_f.
+// KINSOL tolerances are never set (D16).
 //
 // "D17-scaled" for the rank check (D26 section 5, D49) means T^-1 J U: the matrix scaled by its
 // row magnitudes T and the unknown magnitudes U. f_scale is not used there, because the floor B

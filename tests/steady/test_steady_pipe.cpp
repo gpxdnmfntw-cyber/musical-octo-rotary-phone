@@ -153,9 +153,11 @@ STDG_TEST(pipe_friction_heat_source) {
   const auto r2 = solve_pipe(20, true);
   const auto r3 = solve_pipe(40, false);
   for (const auto* r : {&r1, &r2, &r3}) {
-    std::printf("  %s: %ld pseudo steps, %ld Newton, certificate %ld solve(s); max |p - p_ode|/p_b = %.3e\n",
-                steady::to_string(r->rep.status), r->rep.pseudo_steps, r->rep.counts.newton, r->rep.certificate.calls,
-                r->perr);
+    std::printf("  %s: %ld pseudo steps (%ld rejected), %ld Newton, %ld residuals, %ld Krylov, certificate %ld "
+                "solve(s), max_scaled_residual %.3e; max |p - p_ode|/p_b = %.3e\n",
+                steady::to_string(r->rep.status), r->rep.pseudo_steps, r->rep.rejected_steps, r->rep.counts.newton,
+                r->rep.counts.residuals, r->rep.counts.krylov, r->rep.certificate.calls,
+                r->rep.certificate.max_scaled_residual, r->perr);
     STDG_CHECK(r->rep.status == steady::Status::certified);
   }
   const real o1 = std::log2(r1.perr / r2.perr), o2 = std::log2(r2.perr / r3.perr);

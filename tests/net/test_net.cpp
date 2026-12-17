@@ -435,7 +435,7 @@ STDG_TEST(error_messages_from_validation) {
   }
   {
     const std::string e = error_of(head + "pump P A:end A:start\n");
-    STDG_CHECK(contains(e, "t.net:7: pump 'P' needs dp=<series>"));
+    STDG_CHECK(contains(e, "t.net:7: pump 'P' needs exactly one of curves=<key> (homologous pump) and dp=<series>"));
   }
   STDG_CHECK(contains(error_of(head + "reservoir R A:end p=1e5\nwall W A:start\n"),
                       "t.net:7: reservoir 'R' needs T=<series>"));

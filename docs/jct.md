@@ -14,8 +14,11 @@ D15 (Chebyshev only), D16 (KINSOL defaults), D17 (scaling), D18 (break flow), D1
 | `thermo.hpp` | Closed-form stiffened-gas thermodynamics of a port: `p(rho, rho e)`, `h`, `rho(p, h)`, isentrope, stagnation pressure |
 | `port.hpp` | Port kernel: rows (C), (M)/(B), port flux, node inflow, loss derivatives (`port_point`) |
 | `critical_flow.hpp` | Critical-flow junction row of D18 (ii); `ChebyshevSurface` for G_c(p_0, h_0) |
-| `network.hpp` | `EulerNetwork<E, N>`: network residual, exact Jacobian, D17 hooks, conservation diagnostics |
+| `generic_thermo.hpp` | `GenericThermo<E>`: port thermodynamics of an EOS without closed-form inverses (counted Newton loops, D68 §4) |
+| `pipe_sources.hpp` | `PipeSources`, `DistributedLoss`, `source_field_model`: per-pipe source fields of `dg::EulerSourceLaw` (#166) |
+| `network.hpp` | `EulerNetwork<E, N, PipeLaw, Th>`: network residual, exact Jacobian, D17 hooks, conservation diagnostics, parameter columns |
 | `solve.hpp` | `NetworkStepper`: one KINSOL solve per slab with D17 scaling and the L1-E preconditioner |
+| `pump_work.hpp` | `PumpWork`: the interface of a pump model (pressure rise and power as first-order jets, prescribed speed); the model is `stdg::pump` ([pump.md](pump.md), P2) |
 | `jct.hpp` | Umbrella header |
 
 ## 1. Network statements and junction models
@@ -24,7 +27,8 @@ D15 (Chebyshev only), D16 (KINSOL defaults), D17 (scaling), D18 (break flow), D1
 |---|---|---|
 | `volume V= [z=]` | volume node, T6 Def 4.1(iii) | `rho_J`, `E_J = rho_J e_J`: degree-N series in tau |
 | `junction V= [z=]` | volume node (T6 decision 1: a node carries its physical volume; #68 item 1; D65) | as volume |
-| `pump V= [z=] c_s c_d dp=` | placeholder: volume node (T6 §8.4: "a pump is a volume node; a volume is required") with the pressure rise `dp(t)` in row (M) of the discharge port | as volume |
+| `pump V= [z=] curves= ... speed= c_s c_d` | homologous pump (P2, ADR 0068 §3): volume node with rho_J g H(Q) in row (M) of the discharge port, Q = mdot_d/rho_J from that port's star state, and the hydraulic power in the energy balance; model from `stdg::pump` through `NetworkOptions::pump_model` ([pump.md](pump.md)) | as volume |
+| `pump V= [z=] c_s c_d dp=` | placeholder, a test device: volume node (T6 §8.4: "a pump is a volume node; a volume is required") with the pressure rise `dp(t)` in row (M) of the discharge port | as volume |
 | `junction` without `V=`, with `NetworkOptions::direct_junctions` | direct junction, V = 0 (T6 Def 4.1 with V = 0), for verification at flow only | `rho_J`, `E_J` at the gt = 2N+2 padded tau-nodes |
 | `reservoir p= T=`, `outflow p= T=` | open end, D18 (i) | none |
 | `wall`, `massflow mdot= T=` | the L1-B boundary conditions `EulerWall`, `EulerMassFlowInlet` | none |
@@ -39,8 +43,8 @@ physical and is taken from the adjoining pipes, so the class G totals do not cha
 `app/apr1400/primary.net` gives the RCPs the DCD pump volume (3.26 m^3, plant.kv, G3; the legs
 keep G6) and JSURGE the tee volume A D = 0.95354 m^3 of T6, taken from the two hot-leg pipes
 (G5 unchanged).
-The pump placeholder stands in for the homologous pump of WP-PUMP (PR #114) and carries no
-shaft work into the energy balance. Reservoir and outflow statements give a temperature (`outflow` requires `T=`, the backflow
+The pump placeholder is a test device (ADR 0065 §2) and carries no shaft work into the
+energy balance; the homologous pump does (P2, [pump.md](pump.md)). Reservoir and outflow statements give a temperature (`outflow` requires `T=`, the backflow
 state);
 `NetworkOptions::density_from_temperature(p, T)` supplies the density until the EOS has a
 temperature (L2), and `massflow_density(T)` the inflow density of a massflow boundary.
@@ -72,7 +76,10 @@ into the pipe), with the pipe trace q and the node state (p_J, h_J, rho_J):
 - **(C)** `p* - p - rho c (u* - u) = 0`: the characteristic leaving the pipe.
 - **(M)** `p_0(w*) - p_Ji - dp + K (A/A_ref)^2 rho^ u*|u*|/2 = 0`: stagnation pressure of the
   star state against the node, with K = k_out for u* > 0 and k_in otherwise (D33: each
-  coefficient with its reference area; derivative in K exact, `loss_derivative`).
+  coefficient with its reference area; derivative in K exact, `loss_derivative`). dp is the
+  pressure rise of a pump on its discharge port: the placeholder's dp(t), or rho_J g H of the
+  pump model at the port's own outward mass flow n A rho^ u* (a function of the star state,
+  so part of the local solve and of its derivatives).
 - The star density is upwinded along the u-characteristic: u* > 0 `rho^ = rho(p*, H_Ji - u*^2/2)`,
   `H* = H_Ji`; u* <= 0 `rho^` on the isentrope of the pipe trace, `H* = h(rho^, p*) + u*^2/2`.
 - **Elevation** (T6 §3.4): with `dphi = phi_port - phi_node` the node is seen at the port as
@@ -150,13 +157,11 @@ D17: `magnitude()` gives U (pipes: SystemSlab; nodes: rho_J for the mass, rho_J 
 the energy E_J, rho_J c_J for g; ADR 0017 sets U = A alpha rho (1, c, c^2) for mass, momentum
 and energy, and a node has no area. Not |rho_J e_J|: e has an EOS-dependent zero, the q of the
 stiffened gas or the IF97 zero, so |rho e| is arbitrary and can vanish),
-`residual_groups()` the groups of B (pipe rows per pipe and component as in
-`precond::network_residual_groups`, node rows per node and field), `operation_count()` n of
-gamma_n. The node grouping is **provisional** (D64, ADR 0064): under D54 the mass and energy
-rows of a node become rows of the law's mass and energy fields (not per node, not per
-unknown), and the critical-flow row joins the momentum field; that change, and the alignment
-or removal of `precond::network_residual_groups`, belong to the pull request that implements
-D54. No magnitude contains e or h, whose zero is an EOS convention (D64; tested with a shifted
+`residual_groups()` the residual fields of D54 (ADR 0054, D64): component c of every pipe
+(`precond::network_residual_groups`), with the mass and energy rows of every node in the law's
+mass and energy fields and the critical-flow rows in the momentum field, so that
+S_i = T_i max(B_f/T_f, 100 gamma_n/u^(1/3)) with B_f and T_f maxima over the field in the
+whole network; `operation_count()` n of gamma_n. No magnitude contains e or h, whose zero is an EOS convention (D64; tested with a shifted
 reference energy). `NetworkStepper` computes `precond::SlabScaling` at every slab start and equilibrates
 the L1-E preconditioner with (T, U). KINSOL runs with its defaults (D16); `converged()` is the
 D24 test.
@@ -183,12 +188,30 @@ rounding), not chosen tolerances.
 | | node energy magnitude = rho_J c_J^2, and every magnitude unchanged, for stiffened water with q = 0 and with q near -(p + gamma p_inf)/((gamma-1) rho) (D64) | 0 |
 | | mixed pipe degrees rejected naming both pipes; network degree as run input (D66); junction or pump without `V=` rejected, V = 0 only with `direct_junctions` (D65) | |
 | | D19 status; face area jump rejected | |
+| | D83 `set_slab_start(U)`: start image (predictor, totals, star starts) and next residual vs `accept(U)`, closed and open network (critical flow); clock, dt, statistics unchanged; inadmissible U throws and writes nothing | bit for bit |
+| | D83 `set_port_loss`: residual vs a network built with those K; dR/dk_out vs differences through the setter; reference areas kept | bit for bit; 0.15 of the uncertainty |
 | `test_jct_wellbalanced` | hydrostatic rest with area changes at every node, nodes 4.9 m^2/s^2 off their pipe ends in phi, a junction with V=, a dead-end volume, a stub of another density at a wall | max \|R_i\| / (gamma_n T) = 1.05e-2; KINSOL march: \|u\| <= 8.7e-14 m/s |
 | `test_jct_split` | T-junction and two-junction manifold (direct junctions, `direct_junctions`): closed form (nested bisection with ideal-gas formulas) is the discrete steady state | 1.2e-2, 2.2e-2 of gamma_n T |
 | | KINSOL march from a uniform-pressure flowing state converges to it | mass fluxes to 1.8e-13, 2.1e-12 |
 | `test_jct_kinsol` | natural circulation in a four-volume loop: 40 slabs, 2.95 Newton/slab, mass defect per slab 3.6e-16, flow up the light leg | |
 | | isentropic blowdown through a choked critical-flow junction vs the closed form rho(t) | 2.4e-11 (5 slabs), 9.4e-13 (10 slabs) |
 | | choked open end: uniform sonic state is the discrete steady state; in a march the exit star state is sonic above the outflow pressure | ||u*| - c*| = 0 |
+| `test_jct_sources` | exact Jacobian with friction, distributed form loss, prescribed q' and a series wall slot vs differences | 4.0e-3 of the uncertainty |
+| | matrix-free J v (slab tangent, network) vs the assembled Jacobian | 1.9e-2, 3.5e-3 of the uncertainty |
+| | dS/dtheta (dual) vs complex step; dR/dtheta_k vs differences in theta (K, q', wall H) | 1.2e-16; <= 1e-7 of the uncertainty |
+| | mass and energy totals with sources: change = residual totals = source integral | 1.1e-16, 2.1e-16; source vs q'L dt 9.7e-16 |
+| | steady friction (march to 0 Newton steps): Delta p vs Darcy-Weisbach, vs the Fanno integral | 3.9e-5 (bound 10 M^2 = 6.8e-5); 3.1e-3 Pa (balance bound 2.0e-2 Pa) |
+| | steady distributed form loss K: Delta p vs the Fanno line with f/D = K/L (K rho u^2/2: 2.66e-5, leading term gamma M^2 (1 + K/4) = 2.60e-5); pipe B uniform | 1.0e-2 Pa (balance bound 2.0e-2 Pa); 5.0e-3 Pa |
+| | steady uniform q': port energy flux rise vs q'L | -4.7e-5 W (balance bound 1.9e-4 W) |
+| | `EulerSourceLaw` without parameters: zero columns | 0 |
+| `test_jct_generic_thermo` | `GenericThermo` maps and all partials vs the closed forms of `Thermo` (stiffened water, ideal gas) | values 5.7e-16; partials 4.7e-3 of gamma_n cond |
+| | port kernel with both models | 5.8e-16; 1.3e-15 |
+| | counted bound: limits 1/0 from an inexact internal_energy give NaN and a counted failure; invalid inputs NaN | |
+| | reference at 300 K and at 620 K (15.5 MPa) against states 300 to 620 K at 15.5 and 0.1 MPa, with the exact and a 10 % inexact internal_energy: every map accepted | 6.6e-5 of gamma_n cond; 0 failures, at most 17 iterations |
+| | a NaN of a map: critical-flow row (node h, reservoir h, orifice sound speed) and open-end row (B) inadmissible; min/max/mid propagate NaN | 6 of 6; (B) invalid |
+| | network with injected NaN (node enthalpy at a volume with inflow and a critical-flow junction; open-end sound speed; critical-flow sound speed) | `InadmissibleState` on each |
+| | `set_slab_start` keeps `GenericThermo::stats()` (ADR 0083 §1); `accept` advances them | unchanged |
+| | network march with `GenericThermo` vs `Thermo` | same Newton counts (20), states to 5.2e-14; 1.57 iterations per iterated inverse (max 5), 0 failures |
 | `test_jct_apr1400` (label `slow`) | `app/apr1400/primary.net` (18 pipes, 9 volumes, JSURGE and 4 pump placeholders as volume nodes; N = 4, stiffened water): residual finite, mass defect, exact Jacobian on all node columns and sampled pipe columns | defect 4e-19 relative; 4.9e-3 of the uncertainty |
 | | first two slabs from hydrostatic rest (pumps off, pressurizer +1 bar, dt = 0.05 s) | 3 Newton and 3 Krylov, then 2 and 2; star solves mean 2.29 / 2.65, largest 31 / 15 iterations |
 
@@ -206,8 +229,95 @@ The L1-E preconditioner tests (`tests/precond`) are unchanged and pass.
   backtracks (blowdown, vessel with a closed stub: 15 Newton iterations per slab at
   dt = 0.2 s, 4 at dt = 0.1 s). Under D54, with the field taken over the whole solve, the
   quiet pipe shares the factor of the active rows.
-- One degree N per network (run input); no friction (not part of the L1-B Euler law); pump placeholder without
-  shaft work; the energy of a pipe with gravity is conserved only to truncation error
+- One degree N per network (run input); friction and losses only with `EulerSourceLaw` (§6); pump placeholder without
+  shaft work; homologous pump with prescribed speed only (shaft row before RT1); the energy of a pipe with gravity is conserved only to truncation error
   (dg-systems.md §1), the node rule above conserves it exactly.
-- Water enters as the L1-A stiffened gas; IF97 needs `rho(p, h)` and the isentrope in closed or
-  surrogate form (L2).
+- Water enters as the L1-A stiffened gas; an EOS without closed-form inverses goes through
+  `GenericThermo` (§6.4), whose cost is a counted Newton loop per map; a surrogate (ADR 0068
+  §4.3) is not part of #166.
+
+## 6. Pipe sources and port thermodynamics (#166, D68 §2 and §4)
+
+### 6.1 Pipe law with sources
+
+`dg::EulerSourceLaw<E, V, W>` (`include/stdg/dg/euler_source_law.hpp`) is `EulerLaw<E>` plus
+pointwise sources, all explicit or counted loops (ADR 0052/0053):
+
+S(q, a) = (0, F_w(q; D_h, eps) + F_K(q; kappa, A), m q' + W.heat(q, point, f, theta)),  m = multiplier of the parameter `heat` (1 without)
+
+- wall friction: `euler::wall_friction` of WP-FRIC (#119), Colebrook loop of at most 200
+  monotone steps, `InadmissibleState` when it fails; viscosity `V` (`constant_viscosity`);
+- distributed form loss: `euler::form_loss` with the loss density kappa (1/m) referred to the
+  local area (`DistributedLoss`: K over [s0, s1], kappa = K/(s1-s0) (A/A_ref)^2, s0 and s1
+  must be element breaks, `check_loss_breaks`);
+- prescribed heat rate q' (W/m), the core heat of D69;
+- one wall-heat slot `W` (concept `WallHeat`: `n_fields`, `n_params`, `operation_count`,
+  `heat(q, PipePoint, f, theta)` for real and `dual<3>`); `NoWallHeat` by default. A series
+  wall (D69 B2) is a closed-form slot; WP-HSI provides a coupled one later.
+
+The auxiliary fields are (A, phi, D_h, eps, kappa, q', wall fields...) (`SourceField`); they
+are coefficient fields of the slab, so area and gravity keep the L1-B treatment. Parameters
+(`EulerSourceLaw::Parameters`) multiply kappa (`loss`), q' (`heat`) or replace a wall field
+(`wall`) by theta_k; `source_parameter_derivative` gives dS/dtheta_k by `dual<1>`, and
+`EulerNetwork::parameter_derivative(U, k, col)` assembles dR/dtheta_k for
+`steady::SlabSteady` (pipes that do not use k are skipped). Jacobian: `source_jacobian` by
+`dual<3>`, entering the slab Jacobian like the L1-B source.
+
+Operation counts (D17, a priori): `source_operation_count = 68 + W::operation_count` added to
+the Euler pointwise count; the magnitudes of the rows are unchanged (rho c^2, D64).
+
+`EulerNetwork<E, N, PipeLaw, Th>` takes the pipe law and a `PipeModel` (law per pipe, aux
+fields per element; `source_field_model(net, sources)`). Energy and mass totals include the
+source integral (`source_totals`), so the conservation check of §4 holds with sources.
+
+Cost (GCC 13, -O2, two pipes of 8 elements, N = 4, 438 unknowns): residual 98.5 us
+(EulerLaw) vs 273.6 us with friction, loss, q' and a wall slot; Jacobian 1.30 ms vs 1.21 ms
+(dominated by the dense blocks); one parameter column 126 us.
+
+### 6.2 Network accessors of D83 (ADR 0083)
+
+- `set_slab_start(U)` writes what `accept(U)` writes (pipe slab starts at tau = +1, node
+  states, critical-flow unknowns, per-port star start values) and nothing else: `time()`,
+  `dt()`, the slab clocks and `star_statistics()` are unchanged. It throws
+  `dg::InadmissibleState` for the same U as `accept`. Both evaluate every node before writing,
+  so neither writes anything when it throws.
+- `set_port_loss(connection, k_in, k_out)` / `port_loss(connection)`: the K of a port that
+  `loss_derivative` differentiates; reference areas unchanged; contract violation for a
+  connection without a port or K < 0.
+
+### 6.3 Port thermodynamics concept
+
+`PortThermo` (`thermo.hpp`) is the interface of the port and critical-flow kernels:
+`pressure`, `rho_e`, `enthalpy`, `density_ph`, `isentrope`, `density_pk`, `sound_speed2`,
+`stagnation_pressure`, `admissible`, `pressure_admissible`, `enthalpy_admissible`, for real,
+`dual<2>`, `dual<7>` and complex. `Thermo` (closed-form stiffened gas) models it;
+`EulerNetwork` takes it as the template parameter `Th` (default `Thermo`). The density
+callbacks rho(p, T) of the boundary data stay (D67 §2) until an EOS with temperature replaces
+them.
+
+### 6.4 Generic model (`GenericThermo<E>`)
+
+For an EOS with `temperature(rho, e)` and `entropy(rho, e)` (`ThermalEos`) the maps are
+Newton inversions in real arithmetic; derivatives follow from the identities
+T ds = de - p/rho^2 drho, dh = T ds + dp/rho, (dp/drho)_s = c^2, (dp/ds)_rho = p_e T,
+dp0 = rho0 dH - rho0 T0 ds, lifted to the scalar type (no differentiation through the loop).
+
+- Start values (review of #178, B1): each map starts from a point valid for its own arguments,
+  built from the EOS's `internal_energy(rho, p)`: e(rho, p) from it directly; rho(p, h) from a
+  counted Newton in v = 1/rho on internal_energy(rho, p) + p v = h; (rho, e)(p, s) from a
+  counted Newton in ln rho on s(rho, internal_energy(rho, p)) = s; the stagnation map from its
+  static state. The reference state (rho_ref, e_ref) given at construction is only where these
+  start stages begin and the fallback. The accepted value depends on the forward EOS alone (an
+  inexact internal_energy costs iterations, not accuracy). No warm start, so a restart is
+  bit-reproducible (D53 §4.5).
+- NaN (D19, review of #178 B2): `port_point` and `critical_flow_point` mark a port invalid if
+  any thermodynamic value or output is not finite; `min_t`/`max_t`/`mid_t` propagate NaN; the
+  network throws `InadmissibleState` for a non-finite node enthalpy (also where no port reads
+  it) or a non-finite node value.
+- Acceptance: residual at the round-off level gamma_n times the sum of the magnitudes of its
+  terms (n = `eos_operation_count`), so the limits cannot change an accepted result.
+- Limits (`InverseLimits`, path parameters, docs/solver.md): at most `newton` = 50 steps, each
+  with at most `halvings` = 30 step halvings. At the bound the map returns NaN, the port is
+  invalid and the residual reports a recoverable inadmissible state (D63); `stats()` counts
+  calls, iterations, the maximum and failures (reported per solve).
+- Operation count: `node_operation_count = 120 + 6 (eos_operation_count + 16)`.

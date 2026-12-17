@@ -126,12 +126,12 @@ struct CriticalFlowPoint {
 };
 
 /// Row and node inflow at one padded tau-node: node J (T-valued), reservoir R, unknown g.
-template <class T>
-[[nodiscard]] CriticalFlowPoint<T> critical_flow_point(const Thermo& th, const CriticalFlowData& d,
+template <class T, class Th>
+[[nodiscard]] CriticalFlowPoint<T> critical_flow_point(const Th& th, const CriticalFlowData& d,
                                                        const NodeSide<T>& J, const NodeSide<real>& R, const T& g) {
   CriticalFlowPoint<T> r{};
   r.valid = th.admissible(J.rho, J.p) && th.admissible(R.rho, R.p) && finite_t(g) && d.gc != nullptr &&
-            d.cd > 0 && d.area > 0;
+            d.cd > 0 && d.area > 0 && finite_t(J.h) && std::isfinite(R.h);
   if (!r.valid) return r;
   const auto vJ = (*d.gc)(val(J.p), val(J.h));
   const auto vR = (*d.gc)(R.p, R.h);
@@ -145,6 +145,11 @@ template <class T>
   r.row = mid_t(T(g + d.cd * GR), orifice, T(g - d.cd * GJ));
   r.mass_in = -d.area * g;
   r.energy_in = forward ? T(-d.area * g * J.h) : T(-d.area * g * R.h);
+  // A failed map of the port thermodynamics (NaN) makes the row inadmissible (D19; review of
+  // #178, B2): the sound speed, the surface values and every output.
+  if (!finite_t(cJ) || !std::isfinite(vJ.f) || !std::isfinite(vR.f) || !finite_t(r.row) || !finite_t(r.mass_in) ||
+      !finite_t(r.energy_in))
+    r.valid = false;
   return r;
 }
 

@@ -4,17 +4,30 @@
 // Def 6.7, Prop 7.1, §8.1, §8.4), T7 (BlockLine, Schur complement); decisions PLAN.md D15-D19,
 // D24, D33. Design and verification: docs/jct.md.
 //
+// Template parameters (P1, issue #166; ADR 0068 §2, §4): the pipe law `Law` (dg::SystemLaw with
+// the Euler port interface: m = 3, a[0] = A and a[1] = phi among its stationary fields; default
+// dg::EulerLaw<E>, with sources dg::EulerSourceLaw) and the port thermodynamics `Th`
+// (jct::PortThermo; default the closed forms of Thermo, an EOS without closed forms through
+// GenericThermo). A law with more stationary fields gets them from PipeModel::fields; the sources
+// enter the pipe slabs only (the node rows are unchanged). source_totals() and the integrated
+// sources in residual_totals(), and the exact transient parameter columns parameter_derivative(),
+// come from the volume terms of a slab of dg::SourceTermLaw per pipe.
+//
 // Unknowns of one slab, [ pipe 0 | pipe 1 | ... | node 0 | node 1 | ... ]:
-//  * every pipe a dg::SystemSlab<EulerLaw<E>, N> with open ends; an end at a junction node,
+//  * every pipe a dg::SystemSlab<Law, N> with open ends; an end at a junction node,
 //    pump or open end is a *port* (SystemSlab::set_port), an end at a wall or massflow
 //    boundary keeps the single-pipe BoundaryCondition of L1-B;
 //  * every node with a state one contiguous group (the border of the network matrix):
 //      volume (V > 0)    rho_J, E_J = rho_J e_J: degree-N series in tau (T6 Def 4.1(iii));
 //                        `volume` statements, and `junction` statements with V= (T6
 //                        decision 1: a node carries its physical volume),
-//      pump placeholder  a volume node (T6 §8.4: a pump is a volume node, V= required), with
-//                        the pressure rise dp(t) in row (M) of the discharge port (until the
-//                        WP-PUMP model, PR #114, is coupled),
+//      pump              a volume node (T6 §8.4: a pump is a volume node, V= required; ADR
+//                        0065, 0068 §3). With `curves=`, a pump model of stdg::pump through
+//                        jct::PumpWork (NetworkOptions::pump_model): rho_J g H(Q) in row (M) of
+//                        the discharge port, Q = mdot_d/rho_J from that port's star state, and
+//                        the hydraulic power tau_hyd omega in the node energy balance; speed
+//                        prescribed. With `dp=`, the test placeholder: dp(t) in row (M) of the
+//                        discharge port, no work in the energy balance,
 //      direct (V = 0)    rho_J, E_J: nodal values at the gt = Mt+1 padded tau-nodes, rows
 //                        collocated there (T6 Def 4.1 with V = 0). Singular at zero
 //                        throughput (Prop 3.7 (b)): only for a `junction` without V= when
@@ -23,7 +36,8 @@
 //    end (reservoir/outflow, D18 (i)) has no unknowns.
 // Rows: the node balances and the critical-flow rows. Volume-node balances (T6 (3.3),
 // Def 4.1(iii)):
-//      L_tau Y - l^- Y_prev - (dt / 2V) Pi_N W_Mt [ sum_ports inflow + sum_cfj inflow ] = 0.
+//      L_tau Y - l^- Y_prev - (dt / 2V) Pi_N W_Mt [ sum_ports inflow + sum_cfj inflow ] = 0,
+// with the hydraulic power tau_hyd omega of a pump model added to the energy inflow.
 //
 // Port star states (T6 Def 4.1(ii)) are condensed: at every padded tau-node the star state
 // (u*, p*) of a port solves that port's rows (C) and (M) (open end: (B)), which involve only
@@ -53,12 +67,13 @@
 //
 // Scaling (D17, ADR 0017): magnitude() gives U per unknown (pipes: SystemSlab; node: rho_J
 // for the mass, rho_J c_J^2 for the energy E_J, rho_J c_J for g); with precond::SlabScaling (T from the assembled Jacobian, B from the
-// predictor residual over residual_groups()) and operation_count() the stepper of solve.hpp
+// predictor residual over the fields of residual_groups(), ADR 0054 / D64) and operation_count() the stepper of solve.hpp
 // sets the KINSOL scales. KINSOL defaults (D16).
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <functional>
 #include <memory>
@@ -72,11 +87,13 @@
 #include "stdg/core.hpp"
 #include "stdg/dg/euler_boundary.hpp"
 #include "stdg/dg/euler_law.hpp"
+#include "stdg/dg/euler_source_law.hpp"
 #include "stdg/dg/slab_system.hpp"
 #include "stdg/dg/system_slab.hpp"
 #include "stdg/euler/eos.hpp"
 #include "stdg/jct/critical_flow.hpp"
 #include "stdg/jct/port.hpp"
+#include "stdg/jct/pump_work.hpp"
 #include "stdg/jct/scalar.hpp"
 #include "stdg/jct/thermo.hpp"
 #include "stdg/net/network.hpp"
@@ -131,6 +148,10 @@ struct NetworkOptions {
   int star_max_iterations = 200;
   int star_max_halvings = 64;
   std::vector<CriticalFlowSpec> critical_flow;
+  /// Pump model of a `pump` statement with `curves=<key>` (ADR 0068 §3): supplied by stdg::pump
+  /// (pump::network_pump_model), which maps the key to the user's curves (D30, ADR 0031 §1).
+  /// Required only if the network has such a pump; it must not return null.
+  std::function<std::shared_ptr<const PumpWork>(const net::Node&)> pump_model;
 };
 
 /// Counters of the local star solves since the last reset (ruling on #87, item 1).
@@ -146,11 +167,46 @@ struct StarStatistics {
   }
 };
 
-template <euler::Eos E, std::size_t N>
+
+/// A pipe law of EulerNetwork: a dg::SystemLaw of quasi-1D Euler whose stationary fields start
+/// with (A, phi), the fields the ports and the single-pipe boundary conditions read.
+template <class L>
+concept EulerPipeLaw = dg::SystemLaw<L> && L::m == 3 && L::n_aux >= 2;
+
+/// The pipe model of a network with a law other than dg::EulerLaw: the law of each pipe (its
+/// parameters, viscosity and wall slot) and the stationary fields beyond (A, phi), as degree-N
+/// Chebyshev coefficients of element e (jct::source_fields builds them for EulerSourceLaw).
+template <class Law, std::size_t N>
+struct PipeModel {
+  static constexpr std::size_t n_extra = Law::n_aux - 2;
+  std::function<Law(std::size_t pipe)> law;
+  std::function<std::array<cheb::typed::coeffs<N>, n_extra>(std::size_t pipe, std::size_t element)> fields;
+};
+
+/// A single-pipe boundary condition of the Euler fields (A, phi) used by a law with more fields.
+template <std::size_t na>
+class AuxSliceBoundary final : public dg::BoundaryCondition<3, na> {
+public:
+  explicit AuxSliceBoundary(const dg::BoundaryCondition<3, 2>& bc) : bc_(bc) {}
+  dg::svec<3> ghost(const dg::BoundaryPoint& p, const dg::svec<3>& q, const dg::svec<na>& a) const override {
+    return bc_.ghost(p, q, {a[0], a[1]});
+  }
+  dg::smat<3> ghost_jacobian(const dg::BoundaryPoint& p, const dg::svec<3>& q, const dg::svec<na>& a) const override {
+    return bc_.ghost_jacobian(p, q, {a[0], a[1]});
+  }
+
+private:
+  const dg::BoundaryCondition<3, 2>& bc_;
+};
+
+template <euler::Eos E, std::size_t N, EulerPipeLaw PipeLaw = dg::EulerLaw<E>, PortThermo Th = Thermo>
 class EulerNetwork {
 public:
-  using Law = dg::EulerLaw<E>;
+  using Law = PipeLaw;
+  using Thermodynamics = Th;
   using Slab = dg::SystemSlab<Law, N>;
+  using Model = PipeModel<Law, N>;
+  static constexpr std::size_t na = Law::n_aux;
   static constexpr std::size_t m = 3;
   static constexpr std::size_t n1 = N + 1;
   static constexpr std::size_t Mt = 2 * N + 1;
@@ -186,23 +242,37 @@ public:
     std::array<real, 2> prev{};                   ///< rho_J, E_J at the end of the previous slab
     std::function<real(real)> p_res, rho_res;     ///< open end: reservoir data
     std::function<real(real)> dp;                 ///< pump placeholder
+    std::shared_ptr<const PumpWork> work;         ///< pump model (`curves=`), else null
     std::vector<std::array<real, 2>> star_prev;   ///< per port (u*, p*) at the slab end
   };
 
+  /// dg::EulerLaw pipes and the closed-form port thermodynamics of the EOS.
   EulerNetwork(const net::Network& net, E eos, NetworkOptions opt = {})
+    requires(std::same_as<Law, dg::EulerLaw<E>> && std::same_as<Th, Thermo>)
       : net_(net), eos_(std::move(eos)), th_(thermo_of(eos_)), opt_(std::move(opt)) {
-    const geom::Vec3& gv = net.gravity;
-    gnorm_ = std::sqrt(gv[0] * gv[0] + gv[1] * gv[1] + gv[2] * gv[2]);
-    build_pipes();
-    build_nodes();
-    build_layout();
+    model_.law = [this](std::size_t) { return Law{eos_}; };
+    build();
+  }
+  /// Any pipe law and port thermodynamics: `model` gives the law of each pipe and its stationary
+  /// fields beyond (A, phi) (not needed for dg::EulerLaw).
+  EulerNetwork(const net::Network& net, E eos, Th thermo, Model model, NetworkOptions opt = {})
+      : net_(net), eos_(std::move(eos)), th_(std::move(thermo)), opt_(std::move(opt)), model_(std::move(model)) {
+    if (!model_.law) {
+      if constexpr (std::same_as<Law, dg::EulerLaw<E>>) {
+        model_.law = [this](std::size_t) { return Law{eos_}; };
+      } else {
+        throw contract_violation("EulerNetwork: PipeModel::law is required for this pipe law");
+      }
+    }
+    if constexpr (na > 2) expects(static_cast<bool>(model_.fields), "EulerNetwork: PipeModel::fields is required");
+    build();
   }
   EulerNetwork(const EulerNetwork&) = delete;
   EulerNetwork& operator=(const EulerNetwork&) = delete;
 
   // ------------------------------------------------------------------ access
   [[nodiscard]] const net::Network& network() const noexcept { return net_; }
-  [[nodiscard]] const Thermo& thermo() const noexcept { return th_; }
+  [[nodiscard]] const Th& thermo() const noexcept { return th_; }
   [[nodiscard]] const E& eos() const noexcept { return eos_; }
   [[nodiscard]] std::size_t num_pipes() const noexcept { return slabs_.size(); }
   [[nodiscard]] Slab& pipe(std::size_t p) { return *slabs_.at(p); }
@@ -224,22 +294,17 @@ public:
     return U.subspan(nodes_[j].offset, nodes_[j].size);
   }
   [[nodiscard]] const precond::NetworkStructure& structure() const noexcept { return structure_; }
-  /// D17 residual groups (B_i = max |r_j| over the group of row i): pipe rows per pipe and
-  /// conserved component (precond::network_residual_groups); node rows per node and field:
-  /// mass balance, energy balance, critical-flow rows.
+  /// D17 residual fields (ADR 0054, D64): field c of the law over the rows of component c of
+  /// every pipe (precond::network_residual_groups); the mass and energy balances of every node
+  /// join the law's mass and energy fields, and the critical-flow rows the momentum field.
+  /// Other border rows (globals) stay fields of their own.
   [[nodiscard]] std::vector<index_t> residual_groups(const precond::NetworkMatrix& J) const {
     auto g = precond::network_residual_groups(J, static_cast<index_t>(m));
-    index_t next = 0;
-    for (std::size_t p = 0; p < slabs_.size(); ++p)
-      for (std::size_t i = 0; i < static_cast<std::size_t>(slabs_[p]->size()); ++i)
-        next = std::max(next, g[pipe_off_[p] + i] + 1);
     for (const auto& nd : nodes_) {
       if (nd.size == 0) continue;
-      const index_t g0 = next;
-      next += 3;
       for (std::size_t r = 0; r < nd.size; ++r) {
-        const index_t k = r < nd.s1 ? 0 : r < 2 * nd.s1 ? 1 : 2;
-        g[nd.offset + r] = g0 + k;
+        const index_t k = r < nd.s1 ? 0 : r < 2 * nd.s1 ? static_cast<index_t>(m) - 1 : 1;
+        g[nd.offset + r] = k;
       }
     }
     return g;
@@ -266,7 +331,7 @@ public:
                    const std::function<std::array<real, 2>(std::size_t)>& node_state, real t0 = 0) {
     for (std::size_t p = 0; p < slabs_.size(); ++p)
       slabs_[p]->set_initial_interpolate(
-          [&, p](index_t, real s, const dg::svec<2>& a) { return q0(p, s, a); }, t0);
+          [&, p](index_t, real s, const dg::svec<na>& a) { return q0(p, s, dg::svec<2>{a[0], a[1]}); }, t0);
     for (std::size_t j = 0; j < nodes_.size(); ++j) {
       auto& nd = nodes_[j];
       if (nd.model == NodeModel::volume || nd.model == NodeModel::direct || nd.model == NodeModel::pump) {
@@ -327,29 +392,59 @@ public:
     }
   }
 
-  /// Accept a converged slab: states at tau = +1, t += dt.
+  /// Accept a converged slab: states at tau = +1, t += dt. Throws dg::InadmissibleState for an
+  /// inadmissible U; then nothing is written.
   void accept(std::span<const real> U) {
     expects(U.size() == total_, "EulerNetwork::accept: size");
-    for (std::size_t p = 0; p < slabs_.size(); ++p) slabs_[p]->accept(of_pipe(U, p));
-    Local loc;
-    for (auto& nd : nodes_) {
-      if (nd.ports.empty()) continue;
-      eval_node(nd, U, loc, false);
-      for (std::size_t i = 0; i < nd.ports.size(); ++i) {
-        const real u0 = nd.star_prev[i][0], u1 = loc.star[i][0][0];
-        if ((u0 > 0) != (u1 > 0)) ++stats_.sign_changes;  // tie u* = 0 with u* <= 0 (item 12)
-        nd.star_prev[i] = loc.star[i][0];  // tau-node 0: tau = +1
-      }
-      if (nd.size == 0) continue;
-      const auto u = U.subspan(nd.offset, nd.size);
-      if (is_volume(nd)) {
-        nd.prev = {end_value(u.subspan(0, n1)), end_value(u.subspan(n1, n1))};
-      } else if (nd.model != NodeModel::open_end) {
-        nd.prev = {u[0], u[gt]};  // tau-node 0 is tau = +1
-      }
-      for (auto& c : nd.cfj) c.prev = end_value(u.subspan(c.off, n1));
-    }
+    write_start(U, true);
     t_ += dt_;
+  }
+
+  /// Slab start from U (D83, ADR 0083): writes exactly what accept(U) writes (pipe slab starts
+  /// u(., tau = +1), node states, per-port star start values (u*, p*) at tau = +1) and nothing
+  /// else: time(), dt(), the per-pipe slab clocks, star_statistics() and the counters of the
+  /// port thermodynamics (stats()/restore_stats(), e.g. GenericThermo) are unchanged. Throws
+  /// dg::InadmissibleState for the same U as accept(U); then nothing is written.
+  void set_slab_start(std::span<const real> U) {
+    expects(U.size() == total_, "EulerNetwork::set_slab_start: size");
+    const StarStatistics keep = stats_;
+    // The counters of the port thermodynamics, if it keeps any (GenericThermo::stats()).
+    constexpr bool counted = requires(const Th& t) { t.restore_stats(t.stats()); };
+    auto keep_th = [&] {
+      if constexpr (counted) {
+        return th_.stats();
+      } else {
+        return 0;
+      }
+    }();
+    auto restore = [&] {
+      stats_ = keep;
+      if constexpr (counted) th_.restore_stats(keep_th);
+    };
+    try {
+      write_start(U, false);
+    } catch (...) {
+      restore();
+      throw;
+    }
+    restore();
+  }
+
+  /// Loss coefficients of the port of a connection (D33, D83): the K that loss_derivative()
+  /// differentiates (k_in: pipe into node, k_out: node into pipe). The reference areas are
+  /// unchanged. Contract violation if the connection has no port, or k < 0 or not finite.
+  void set_port_loss(std::size_t connection, real k_in, real k_out) {
+    expects(std::isfinite(k_in) && std::isfinite(k_out) && k_in >= 0 && k_out >= 0,
+            "EulerNetwork::set_port_loss: K >= 0, finite");
+    Port& pt = port_of(connection);
+    pt.data.loss.k_in = k_in;
+    pt.data.loss.k_out = k_out;
+  }
+  [[nodiscard]] std::array<real, 2> port_loss(std::size_t connection) const {
+    for (const auto& nd : nodes_)
+      for (const auto& pt : nd.ports)
+        if (pt.connection == connection) return {pt.data.loss.k_in, pt.data.loss.k_out};
+    throw contract_violation("EulerNetwork: connection " + std::to_string(connection) + " has no port");
   }
 
   // ------------------------------------------------------------------ residual
@@ -485,6 +580,65 @@ public:
       }
   }
 
+  /// Mass and energy that the pipe sources add over the slab at U, as discretized:
+  /// sum_pipes n sum_e (dt/2)(ds_e/2) int int I_M S (= -(dt/2) int int V_src with V_src the volume
+  /// term of the source alone; Pi_N keeps the integral). Zero for a law without sources. With a
+  /// heat source this is the energy that residual_totals() adds to the boundary fluxes. Not
+  /// thread-safe on one network (it sets the mutable source selection).
+  [[nodiscard]] std::array<real, 2> source_totals(std::span<const real> U) const {
+    std::array<real, 2> t{};
+    if constexpr (Law::has_source) {
+      constexpr auto w = cheb::integral_weights<n1>();
+      const int keep = select_;
+      select_ = -1;
+      std::vector<real> V(nb);
+      for (std::size_t p = 0; p < slabs_.size(); ++p) {
+        const auto Up = of_pipe(U, p);
+        const auto& S = *src_[p];
+        for (index_t e = 0; e < S.elements(); ++e) {
+          S.volume_term(e, Up.subspan(static_cast<std::size_t>(e) * nb, nb), V);
+          for (const std::size_t c : {std::size_t{0}, std::size_t{2}}) {
+            real v = 0;
+            for (std::size_t b = 0; b < n1; b += 2)
+              for (std::size_t a = 0; a < n1; a += 2) v += w[a] * w[b] * V[c * n1 * n1 + b * n1 + a];
+            t[c == 0 ? 0 : 1] -= 0.5 * dt_ * mult_[p] * v;
+          }
+        }
+      }
+      select_ = keep;
+    }
+    (void)U;
+    return t;
+  }
+
+  /// d R / d theta_k of a class C parameter of the pipe laws (dg::EulerSourceLaw::Parameters), at
+  /// U: in the pipe rows (dt/ds_e) V_e of dS/dtheta_k alone (exact: the slab residual depends on
+  /// theta only through its source), zero in the node rows. Port loss coefficients: see
+  /// loss_derivative(). Not thread-safe on one network (it sets the mutable source selection).
+  void parameter_derivative(std::span<const real> U, int k, std::span<real> col) const {
+    expects(U.size() == total_ && col.size() == total_, "EulerNetwork::parameter_derivative: sizes");
+    expects(k >= 0, "EulerNetwork::parameter_derivative: parameter index >= 0");
+    std::fill(col.begin(), col.end(), 0.0);
+    if constexpr (Law::has_source) {
+      const int keep = select_;
+      select_ = k;
+      std::vector<real> V(nb);
+      for (std::size_t p = 0; p < slabs_.size(); ++p) {
+        if constexpr (requires(const Law& l) { l.uses_parameter(0); })
+          if (!slabs_[p]->law().uses_parameter(k)) continue;
+        const auto Up = of_pipe(U, p);
+        const auto& S = *src_[p];
+        for (index_t e = 0; e < S.elements(); ++e) {
+          const auto off = pipe_off_[p] + static_cast<std::size_t>(e) * nb;
+          S.volume_term(e, Up.subspan(static_cast<std::size_t>(e) * nb, nb), V);
+          const real nu = dt_ / S.ds(e);
+          for (std::size_t i = 0; i < nb; ++i) col[off + i] = nu * V[i];
+        }
+      }
+      select_ = keep;
+    }
+  }
+
   // ------------------------------------------------------------------ D17 hooks
   /// U <- magnitude of every unknown at the slab start (PLAN.md D17).
   void magnitude(std::span<real> Umag) const {
@@ -518,7 +672,9 @@ public:
   /// form stagnation pressure with one pow, plus the evaluation of the node and trace series at
   /// a tau-node, 2(N+1) each, and the projection over gt tau-nodes). An a priori count.
   [[nodiscard]] static constexpr long operation_count() noexcept {
-    const long node = 120 + 4 * static_cast<long>(n1) + 2 * static_cast<long>(gt);
+    long port = 120;
+    if constexpr (requires { Th::node_operation_count; }) port = Th::node_operation_count;
+    const long node = port + 4 * static_cast<long>(n1) + 2 * static_cast<long>(gt);
     return std::max(Slab::slab_operation_count, node);
   }
 
@@ -542,10 +698,12 @@ public:
   /// The change of totals() that accept(U) makes, computed from the residual R = F(U)
   /// (T6 Prop 4.2): sum_pipes n (ds/2) int int R + sum_volume V int R_node
   /// - (dt/2) sum_direct int_CC R_node + the boundary outflows (open ends, critical-flow
-  /// junctions, wall and massflow ends). For every U, to round-off, without gravity for the
-  /// energy (with gravity the pipe energy is not conserved, docs/dg-systems.md §1).
+  /// junctions, wall and massflow ends) + the work of pump models (energy) + the integrated
+  /// pipe sources (source_totals()). For every U, to round-off, without gravity for the energy
+  /// (with gravity the pipe energy is not
+  /// conserved, docs/dg-systems.md §1).
   [[nodiscard]] std::array<real, 2> residual_totals(std::span<const real> U, std::span<const real> R) {
-    std::array<real, 2> t{};
+    std::array<real, 2> t = source_totals(U);
     for (std::size_t p = 0; p < slabs_.size(); ++p) {
       const state s = slabs_[p]->residual_totals(R.subspan(pipe_off_[p], static_cast<std::size_t>(slabs_[p]->size())));
       t[0] += mult_[p] * s[0];
@@ -568,12 +726,12 @@ public:
           t[1] -= 0.5 * dt_ * wcc[k] * r[gt + k];
         }
       }
-      // Boundary outflows: open ends and critical-flow junctions.
-      if (nd.model == NodeModel::open_end || !nd.cfj.empty()) {
+      // Boundary outflows: open ends and critical-flow junctions; the work of a pump model.
+      if (nd.model == NodeModel::open_end || !nd.cfj.empty() || nd.work) {
         eval_node(nd, U, loc, false);
         for (std::size_t k = 0; k < gt; ++k) {
           t[0] -= 0.5 * dt_ * wcc[k] * loc.boundary_out[k][0];
-          t[1] -= 0.5 * dt_ * wcc[k] * loc.boundary_out[k][1];
+          t[1] -= 0.5 * dt_ * wcc[k] * (loc.boundary_out[k][1] - loc.work[k]);
         }
       }
     }
@@ -594,6 +752,7 @@ public:
   /// at tau-node k (diagnostics).
   struct PortReport {
     real u = 0, p = 0, rho = 0, mass_in = 0, energy_in = 0, row_C = 0, row_M = 0;
+    real work = 0;  ///< pump power into the node at this tau-node (reported on the discharge port)
   };
   [[nodiscard]] std::vector<PortReport> port_report(std::span<const real> U, std::size_t node, std::size_t k) {
     const auto& nd = nodes_.at(node);
@@ -610,6 +769,7 @@ public:
       r[i].row_C = loc.cm[i][k][0];
       r[i].row_M = loc.cm[i][k][1];
     }
+    if (nd.work && nd.ports.size() == 2) r[1].work = loc.work[k];
     return r;
   }
 
@@ -638,6 +798,7 @@ private:
     std::vector<std::vector<real>> rho_hat;
     std::vector<std::vector<std::array<real, 2>>> port_in;  ///< per port and k: mass, energy into the node
     std::vector<std::array<real, 2>> boundary_out;         ///< per k: mass, energy leaving the network
+    std::vector<real> work;                                ///< per k: pump power into the node
   };
 
   static real side_pow(int side, std::size_t a) noexcept { return (side < 0 && a % 2 == 1) ? -1.0 : 1.0; }
@@ -669,12 +830,69 @@ private:
     }
   }
 
+  /// Port of a connection (contract violation if the connection ends at a single-pipe boundary).
+  Port& port_of(std::size_t connection) {
+    for (auto& nd : nodes_)
+      for (auto& pt : nd.ports)
+        if (pt.connection == connection) return pt;
+    throw contract_violation("EulerNetwork: connection " + std::to_string(connection) + " has no port");
+  }
+
+  /// The slab-start write of accept() and set_slab_start(): every node is evaluated first (an
+  /// evaluation reads only U and that node's own start state), then the starts are written.
+  void write_start(std::span<const real> U, bool from_accept) {
+    Local loc;
+    std::vector<std::vector<std::array<real, 2>>> star(nodes_.size());
+    for (std::size_t k = 0; k < nodes_.size(); ++k) {
+      if (nodes_[k].ports.empty()) continue;
+      eval_node(nodes_[k], U, loc, false);
+      star[k].resize(nodes_[k].ports.size());
+      for (std::size_t i = 0; i < nodes_[k].ports.size(); ++i) star[k][i] = loc.star[i][0];  // tau-node 0: tau = +1
+    }
+    for (std::size_t p = 0; p < slabs_.size(); ++p) {
+      if (from_accept) {
+        slabs_[p]->accept(of_pipe(U, p));
+      } else {
+        auto& s = *slabs_[p];
+        const auto Up = of_pipe(U, p);
+        std::vector<real> tr(static_cast<std::size_t>(s.elements()) * m * n1);
+        for (std::size_t e = 0; e < static_cast<std::size_t>(s.elements()); ++e)
+          for (std::size_t c = 0; c < m; ++c)
+            for (std::size_t a = 0; a < n1; ++a) {
+              real v = 0;  // the sum of SystemSlab::accept, in its order
+              for (std::size_t b = 0; b < n1; ++b) v += Up[e * nb + c * n1 * n1 + b * n1 + a];
+              tr[e * m * n1 + c * n1 + a] = v;
+            }
+        s.set_trace(tr, s.time());
+      }
+    }
+    for (std::size_t k = 0; k < nodes_.size(); ++k) {
+      auto& nd = nodes_[k];
+      if (nd.ports.empty()) continue;
+      for (std::size_t i = 0; i < nd.ports.size(); ++i) {
+        const real u0 = nd.star_prev[i][0], u1 = star[k][i][0];
+        if (from_accept && (u0 > 0) != (u1 > 0)) ++stats_.sign_changes;  // tie u* = 0 with u* <= 0 (item 12)
+        nd.star_prev[i] = star[k][i];
+      }
+      if (nd.size == 0) continue;
+      const auto u = U.subspan(nd.offset, nd.size);
+      if (is_volume(nd)) {
+        nd.prev = {end_value(u.subspan(0, n1)), end_value(u.subspan(n1, n1))};
+      } else if (nd.model != NodeModel::open_end) {
+        nd.prev = {u[0], u[gt]};  // tau-node 0 is tau = +1
+      }
+      for (auto& c : nd.cfj) c.prev = end_value(u.subspan(c.off, n1));
+    }
+  }
+
   // ------------------------------------------------------------------ node kernel
   /// The star state of one port at one tau-node (T6 (3.1)): (u*, p*) solving that port's
   /// rows (C) and (M) (open end: (B)) for the given node state and pipe trace, by Newton's
   /// method on the 2x2 system with step halving, started from the slab-start star state.
   /// Iterates until a step no longer lowers |C| + |M|; succeeds if the rows are then at
-  /// their round-off level gamma_n * (sum of the magnitudes of their terms).
+  /// their round-off level gamma_n * (sum of the magnitudes of their terms), plus, at the
+  /// discharge port of a pump model, the rounding level of its pressure rise
+  /// (gamma of PumpWork::operation_count() times |rho_J g H|).
   struct StarSolve {
     real u = 0, p = 0;
     bool ok = false;
@@ -682,16 +900,19 @@ private:
     bool at_limit = false;
   };
   [[nodiscard]] StarSolve solve_star(const PortData& pd, const NodeSide<real>& Jr, const std::array<real, 3>& q,
-                                     real dp, bool open, const std::array<real, 2>& start) const {
+                                     real dp, bool open, const std::array<real, 2>& start,
+                                     const PumpWork* work = nullptr, real omega = 0) const {
     using D2 = dual<2>;
     const NodeSide<D2> J{D2(Jr.p), D2(Jr.h), D2(Jr.rho)};
     const std::array<D2, 3> qd{D2(q[0]), D2(q[1]), D2(q[2])};
     std::array<real, 4> jm{};
+    real rise = dp;  // pressure rise of row (M) at the current iterate
     auto eval = [&](real us, real ps, std::array<real, 4>& jn, bool& ok) {
-      const auto r = port_point<D2>(th_, pd, J, D2::variable(us, 0), D2::variable(ps, 1), qd, dp, open);
+      const auto r = port_point<D2>(th_, pd, J, D2::variable(us, 0), D2::variable(ps, 1), qd, dp, open, work, omega);
       ok = r.valid;
       if (!ok) return std::array<real, 2>{0.0, 0.0};
       jn = {r.C.d[0], r.C.d[1], r.M.d[0], r.M.d[1]};
+      rise = r.rise.v;
       return std::array<real, 2>{r.C.v, r.M.v};
     };
     // Trace state for the start fallback and the round-off level.
@@ -710,6 +931,7 @@ private:
       if (!ok) return {};
     }
     real best = std::abs(f[0]) + std::abs(f[1]);
+    real best_rise = rise;
     int it = 0;
     for (; it < opt_.star_max_iterations && best > 0; ++it) {
       const real det = jm[0] * jm[3] - jm[1] * jm[2];
@@ -731,6 +953,7 @@ private:
           f = fn;
           jm = jn;
           best = nr;
+          best_rise = rise;
           improved = true;
           break;
         }
@@ -739,12 +962,13 @@ private:
     }
     const real kmax = std::max(pd.loss.k_in * detail::ratio2(pd, pd.loss.area_ref_in),
                                pd.loss.k_out * detail::ratio2(pd, pd.loss.area_ref_out));
-    const real level = std::abs(ps) + std::abs(p) + std::abs(Jr.p) + std::abs(Jr.rho * pd.dphi) + std::abs(dp) +
+    const real level = std::abs(ps) + std::abs(p) + std::abs(Jr.p) + std::abs(Jr.rho * pd.dphi) + std::abs(best_rise) +
                        rho * c * (std::abs(us) + std::abs(u) + c) + (1 + kmax) * rho * us * us;
+    const real work_level = work != nullptr ? solver::rounding_bound(work->operation_count()) * std::abs(best_rise) : 0.0;
     StarSolve r;
     r.u = us;
     r.p = ps;
-    r.ok = best <= solver::rounding_bound(operation_count()) * level;
+    r.ok = best <= solver::rounding_bound(operation_count()) * level + work_level;
     r.iterations = it;
     r.at_limit = !r.ok && it >= opt_.star_max_iterations;
     return r;
@@ -762,6 +986,7 @@ private:
     L.rho_hat.assign(P, std::vector<real>(gt, 0.0));
     L.port_in.assign(P, std::vector<std::array<real, 2>>(gt, {0.0, 0.0}));
     L.boundary_out.assign(gt, {0.0, 0.0});
+    L.work.assign(gt, 0.0);
     const auto u = U.subspan(nd.offset, nd.size);
     std::vector<face_series> tr(P);
     for (std::size_t i = 0; i < P; ++i) tr[i] = slabs_[nd.ports[i].pipe]->end_trace(of_pipe(U, nd.ports[i].pipe), nd.ports[i].side);
@@ -802,14 +1027,19 @@ private:
       if (nd.model == NodeModel::open_end) {
         const real pr = nd.p_res(times[k]), rr = nd.rho_res(times[k]);
         Rres = {pr, th_.enthalpy(rr, pr), rr};
-        if (!th_.admissible(rr, pr)) throw dg::InadmissibleState("EulerNetwork: inadmissible reservoir state");
+        if (!th_.admissible(rr, pr) || !std::isfinite(Rres.h)) throw dg::InadmissibleState("EulerNetwork: inadmissible reservoir state");
       }
+      // Pump model (discharge port, slot 1) and its prescribed speed at tau-node k.
+      const PumpWork* const pw = nd.model == NodeModel::pump ? nd.work.get() : nullptr;
+      const real omega = pw != nullptr ? pw->speed(times[k]) : 0.0;
       for (std::size_t i = 0; i < P; ++i) {
         const Port& pt = nd.ports[i];
         std::array<real, 3> qk{};
         for (std::size_t c = 0; c < m; ++c)
           for (std::size_t b = 0; b < n1; ++b) qk[c] += Vt(k, b) * tr[i][c * n1 + b];
-        const real dp = (nd.model == NodeModel::pump && i == 1) ? nd.dp(times[k]) : 0.0;
+        const bool discharge = nd.model == NodeModel::pump && i == 1;
+        const real dp = discharge && nd.dp ? nd.dp(times[k]) : 0.0;
+        const PumpWork* const wk = discharge ? pw : nullptr;
         const bool open = nd.model == NodeModel::open_end;
         // Node state seen by the port (real), for the local solve of the star state.
         NodeSide<real> Jr{};
@@ -820,8 +1050,10 @@ private:
           Jr.p = th_.pressure(rho, Eint);
           if (!th_.admissible(rho, Jr.p)) throw dg::InadmissibleState("EulerNetwork: inadmissible node state at '" + nd.name + "'");
           Jr.h = th_.enthalpy(rho, Jr.p);
+          // A failed map (NaN) is inadmissible even where no port reads h_J (D19; #178 B2).
+          if (!std::isfinite(Jr.h)) throw dg::InadmissibleState("EulerNetwork: no node enthalpy at '" + nd.name + "'");
         }
-        const auto st = solve_star(pt.data, Jr, qk, dp, open, nd.star_prev[i]);
+        const auto st = solve_star(pt.data, Jr, qk, dp, open, nd.star_prev[i], wk, omega);
         ++stats_.solves;
         stats_.iterations += st.iterations;
         stats_.max_iterations = std::max(stats_.max_iterations, static_cast<long>(st.iterations));
@@ -830,6 +1062,7 @@ private:
         if (!st.ok) throw dg::InadmissibleState("EulerNetwork: no admissible star state at a port of '" + nd.name + "'");
         L.star[i][k] = {st.u, st.p};
         PortPoint<D7> r;
+        D7 power(0.0);  // hydraulic power of a pump model into the node (discharge port)
         {
           const D7 rho_d = D7::variable(rho, 0), E_d = D7::variable(Eint, 1);
           NodeSide<D7> J{};
@@ -841,7 +1074,13 @@ private:
             J.h = th_.enthalpy(rho_d, J.p);
           }
           const std::array<D7, 3> qd{D7::variable(qk[0], 4), D7::variable(qk[1], 5), D7::variable(qk[2], 6)};
-          r = port_point<D7>(th_, pt.data, J, D7::variable(st.u, 2), D7::variable(st.p, 3), qd, dp, open);
+          r = port_point<D7>(th_, pt.data, J, D7::variable(st.u, 2), D7::variable(st.p, 3), qd, dp, open, wk, omega);
+          if (wk != nullptr && r.valid) {
+            // tau_hyd omega at Q = mdot_d / rho_J, mdot_d = -mass_in the outward mass flow of
+            // the discharge port (ADR 0031 §5 to §7, ADR 0068 §3.2).
+            const D7 mdot = -r.mass_in;
+            power = lift_work(wk->power(mdot.v, rho, omega), mdot, J.rho);
+          }
         }
         if (!r.valid) throw dg::InadmissibleState("EulerNetwork: inadmissible port state at node '" + nd.name + "'");
         // Static condensation of the star state (u*, p*)(x), x = (rho_J, E_J, q): rows (C),
@@ -877,7 +1116,8 @@ private:
           L.boundary_out[k][1] += r.energy_in.v;
         } else {
           G[k][0] += r.mass_in.v;
-          G[k][1] += r.energy_in.v;
+          G[k][1] += r.energy_in.v + power.v;
+          L.work[k] += power.v;
         }
         if (!jac) continue;
         // Scatter d(out)/d(inputs) into row `row` of the target array; the K columns (if
@@ -897,6 +1137,7 @@ private:
         if (!open) {
           scatter(r.mass_in, dG, k * 2 + 0);
           scatter(r.energy_in, dG, k * 2 + 1);
+          if (wk != nullptr) scatter(power, dG, k * 2 + 1);
         }
       }
       // Critical-flow junctions of a volume node.
@@ -931,6 +1172,13 @@ private:
         scatter3(r.energy_in, dG, k * 2 + 1, 1.0);
       }
     }
+    // Every value of the node (balance integrands, port fluxes, rows) is finite, or the state is
+    // inadmissible: a NaN of a thermodynamic map never reaches the residual (D19; #178 B2).
+    for (const auto& gk : G)
+      if (!std::isfinite(gk[0]) || !std::isfinite(gk[1]))
+        throw dg::InadmissibleState("EulerNetwork: non-finite node balance at '" + nd.name + "'");
+    for (const real v : L.v)
+      if (!std::isfinite(v)) throw dg::InadmissibleState("EulerNetwork: non-finite node row at '" + nd.name + "'");
     if (!has_state) return;
     if (series) {
       // L_tau Y - l^- Y_prev - (dt / 2V) Pi_N W [G].
@@ -991,8 +1239,20 @@ private:
         }
         fields[e][0] = cheb::typed::coeffs<N>(A);
         fields[e][1] = cheb::typed::coeffs<N>(phi);
+        if constexpr (na > 2) {
+          const auto extra = model_.fields(p, e);
+          for (std::size_t f = 0; f + 2 < na; ++f) fields[e][2 + f] = extra[f];
+        }
       }
-      auto slab = std::make_unique<Slab>(Law{eos_}, mesh.breaks, fields, dg::Ends::open);
+      const Law law = model_.law(p);
+      auto slab = std::make_unique<Slab>(law, mesh.breaks, fields, dg::Ends::open);
+      if constexpr (Law::has_source) {
+        auto src = std::make_unique<SourceSlab>(dg::SourceTermLaw<Law>{law, -1, &select_}, mesh.breaks, fields,
+                                                dg::Ends::open);
+        src->set_port(-1);
+        src->set_port(+1);
+        src_.push_back(std::move(src));
+      }
       if (!opt_.allow_face_area_jumps) {
         // Face area jump inside a pipe (T6 §2.3): beyond the rounding bound of the two
         // Chebyshev evaluations of the area, it is a modelling statement and is rejected.
@@ -1060,7 +1320,15 @@ private:
           if (!(n.volume > 0))
             throw contract_violation("EulerNetwork: pump '" + n.name +
                                      "' needs V=<m3>: a pump is a volume node (T6 §8.4)");
-          nd.dp = series_fn(n.params.at("dp"));
+          if (!n.curves.empty()) {
+            if (!opt_.pump_model)
+              throw contract_violation("EulerNetwork: pump '" + n.name + "' names curves '" + n.curves +
+                                       "'; NetworkOptions::pump_model is required (stdg::pump)");
+            nd.work = opt_.pump_model(n);
+            if (!nd.work) throw contract_violation("EulerNetwork: no pump model for pump '" + n.name + "'");
+          } else {
+            nd.dp = series_fn(n.params.at("dp"));
+          }
           break;
         case net::NodeKind::reservoir:
         case net::NodeKind::outflow:
@@ -1086,7 +1354,12 @@ private:
             bcs_.push_back(std::make_unique<dg::EulerMassFlowInlet<E>>(
                 eos_, [md](real t) { return md.value(t); }, density_fn_mdot(n)));
           }
-          s.set_boundary(side, bcs_.back().get());
+          if constexpr (na == 2) {
+            s.set_boundary(side, bcs_.back().get());
+          } else {
+            slices_.push_back(std::make_unique<AuxSliceBoundary<na>>(*bcs_.back()));
+            s.set_boundary(side, slices_.back().get());
+          }
           continue;
         }
         s.set_port(side);
@@ -1159,14 +1432,30 @@ private:
     total_ = off;
   }
 
+  using SourceSlab = dg::SystemSlab<dg::SourceTermLaw<Law>, N>;
+  void build() {
+    const geom::Vec3& gv = net_.gravity;
+    gnorm_ = std::sqrt(gv[0] * gv[0] + gv[1] * gv[1] + gv[2] * gv[2]);
+    build_pipes();
+    build_nodes();
+    build_layout();
+  }
+
   const net::Network& net_;
   E eos_;
-  Thermo th_;
+  Th th_;
   NetworkOptions opt_;
+  Model model_{};
   real gnorm_ = 0;
   std::vector<std::unique_ptr<Slab>> slabs_;
+  std::vector<std::unique_ptr<SourceSlab>> src_;  ///< per pipe: the source term alone (Law::has_source)
+  /// Selection of the SourceTermLaw slabs, written by the const source_totals() and
+  /// parameter_derivative(): those two must not run concurrently on one network (one network per
+  /// thread for parallel parameter columns).
+  mutable int select_ = -1;
   std::vector<real> mult_;
   std::vector<std::unique_ptr<dg::BoundaryCondition<3, 2>>> bcs_;
+  std::vector<std::unique_ptr<dg::BoundaryCondition<3, na>>> slices_;
   std::vector<NodeRec> nodes_;
   std::vector<std::size_t> pipe_off_;
   precond::NetworkStructure structure_;
