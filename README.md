@@ -11,7 +11,7 @@ Per layer (layer definitions and gates: PLAN.md §3). "Merged" means merged into
 | Layer | State | What exists |
 |---|---|---|
 | L0 Foundations | Complete; gate report pending (`docs/gates/L0.md` not yet written) | Chebyshev algebra (`stdg::cheb`, 1D/2D/3D tensors, typed coefficient/nodal API), centerline curves from 3D points (`stdg::geom`), SUNDIALS/KINSOL integration and Newton–Krylov wrapper (`stdg::solver`), implicit space-time DG for scalar conservation laws (advection, Burgers; `stdg::dg`), Python reference prototype (`prototypes/python/`) |
-| L1 Single-phase Euler | Partly merged | Merged: quasi-1D Euler kernels (`stdg::euler`), network format and topology (`stdg::net`), network preconditioner (`stdg::precond`), verification suite and gate definitions (`stdg::verify`, `docs/verification/L1.md`). In progress: the space-time slab for systems with non-conservative products (L1-B) and the robustness work (troubled-cell detection and positivity-preserving subcell fallback, L1-D) |
+| L1 Single-phase Euler | Partly merged | Merged: quasi-1D Euler kernels (`stdg::euler`), network format and topology (`stdg::net`), network preconditioner (`stdg::precond`), verification suite and gate definitions (`stdg::verify`, `docs/verification/L1.md`), troubled-cell detection and positivity-preserving implicit subcell fallback for scalar laws (L1-D; Euler in the Python prototype only). In progress: the space-time slab for systems with non-conservative products (L1-B) |
 | L2 Water/steam EOS | Partly merged | Merged: reference IAPWS-IF97 (`stdg::eos::if97`), runtime candidate (A) surrogate `s(rho,e)` (`stdg::eos::surrogate_a`) with its Euler adapter, and the neutral EOS benchmark harness (`benchmarks/eos/`, protocol in `docs/eos/benchmark-protocol.md`). Candidate (B) `f(rho,T)` is not yet merged and no candidate has been chosen. In review (#72): IF97 surrogate fitting pipeline for both candidates (`tools/eos_fit/`), table format v1 (`docs/eos/table-format.md`), generated tables (`data/eos/`) and the header-only table reader (`include/stdg/eos/table/`) |
 | L2b Kinetics and decay heat | Partly merged | Merged: decay-heat data from ENDF/B-VIII.0 summation (`data/decay_heat/`, `tools/decay_heat/`). In progress: point kinetics, decay heat and poisoning in space-time DG |
 | L3 Two-phase BN | Not started | No code |
@@ -29,10 +29,10 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | Path | Contents |
 |---|---|
 | `include/stdg/core.hpp` | Common definitions |
-| `include/stdg/cheb/` | Chebyshev algebra: basis, calculus, products, projection, tensors, Legendre-test lifting, typed `coeffs`/`nodal` API, runtime-degree kernels |
+| `include/stdg/cheb/` | Chebyshev algebra: basis, calculus, products, projection, tensors, Legendre-test lifting, typed `coeffs`/`nodal` API, runtime-degree kernels, range certificates (`bounds.hpp`), CGL subcell objects (`subcell.hpp`) |
 | `include/stdg/la/` | Small dense linear algebra |
 | `include/stdg/geom/` | Pipe centerline curves from 3D point sets (arc length, tangent, curvature) |
-| `include/stdg/dg/` | Implicit space-time DG for scalar laws and for systems with non-conservative products (quasi-1D Euler on pipes, open-end boundary conditions), slab system, block-tridiagonal solve, time marching |
+| `include/stdg/dg/` | Implicit space-time DG for scalar laws and for systems with non-conservative products (quasi-1D Euler on pipes, open-end boundary conditions), slab system, block-tridiagonal solve, time marching, admissibility detection and scaling limiter (`troubled.hpp`), subcell FV fallback slab and a-posteriori march (`subcell_slab.hpp`) |
 | `include/stdg/solver/` | KINSOL wrapper, vector adapter, block-Jacobi and dense-LU preconditioning, D17 scaling helper (`scaling.hpp`) |
 | `include/stdg/euler/` | Quasi-1D single-phase Euler kernels: state, EOS concept, fluctuations, element residual, dual numbers |
 | `include/stdg/bn/` | n-phase Baer–Nunziato kernels: state, per-phase EOS concept, fluctuations, relaxation sources, law, element residual, monitors, surrogate adapter |
@@ -66,7 +66,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `prototypes/python/` | P0 Python reference prototype of the space-time DG and its recorded results |
 | `docs/` | Documentation; see the index below |
 | `docs/decisions/` | Architecture decision records |
-| `docs/theory/` | Theory manual T1–T5, T8 and `checks/`, the Python scripts that check the derivations |
+| `docs/theory/` | Theory manual T1–T5, T8, the L1-D design note `L1D-robustness.md`, and `checks/`, the Python scripts that check the derivations |
 | `docs/verification/` | Verification case definitions (`L1.md`) |
 | `docs/eos/` | EOS benchmark protocol; surrogate table format v1 (`table-format.md`) |
 | `docs/examples/` | Example input files (`docs/examples/net/`: networks) |
@@ -142,6 +142,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md#ci-of-record-and-the-merge-rule).
   - [T4 point kinetics, decay heat, poisoning](docs/theory/T4-point-kinetics.md)
   - [T5 radial conduction](docs/theory/T5-radial-conduction.md)
   - [T8 steady states, pseudo-transient continuation, calibration equations](docs/theory/T8-steady-state.md)
+  - [L1-D troubled-cell detection and subcell fallback](docs/theory/L1D-robustness.md) (design note with proofs)
 - [docs/roadmap-dcd-steady.md](docs/roadmap-dcd-steady.md): roadmap to the APR1400 DCD steady state (gates M1 and M2, work packages, dependencies); decisions D21 and D22.
 - [app/apr1400/validation/steady-state.md](app/apr1400/validation/steady-state.md): DCD full-power steady-state target values with sources, the acceptance metric, and the assumptions for unpublished data (D23, D31, D32, D36).
 - [docs/dg.md](docs/dg.md): implicit space-time DG slab for scalar conservation laws (L0-D).
