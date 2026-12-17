@@ -18,7 +18,7 @@ Per layer (layer definitions and gates: PLAN.md §3). "Merged" means merged into
 
 Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and critical flow) and T7 (analytic Jacobians and Chebyshev-structured preconditioners) are under review in open pull requests. Decision D17 (solver scaling) is adopted (PLAN.md §1, ADR 0017); its implementation is in progress. Decision D19 (admissibility, `in_table`/`extended`/`invalid` semantics, $\alpha_{\min}$) is adopted (ADR 0019). Decision D24 (what a converged KINSOL solve is, recovery after a failed slab, steady-state certificate) is adopted (ADR 0024); the wrapper changes it requires are in progress.
 
-First application goal: the APR1400 full-power steady state within 1 % of the DCD, as defined in `app/apr1400/validation/steady-state.md`; the path to it is in `docs/roadmap-dcd-steady.md`. No plant model exists yet. Design decisions are taken and recorded by the decision authority (PLAN.md D20–D23, ADRs 0020–0023).
+First application goal: the APR1400 full-power steady state within 1 % of the DCD, as defined in `app/apr1400/validation/steady-state.md`; the path to it is in `docs/roadmap-dcd-steady.md`. No plant model exists yet. Design decisions are taken and recorded by the decision authority (PLAN.md D20–D29, ADRs 0020–0029).
 
 ## Repository layout
 
@@ -110,9 +110,9 @@ result of a PR, and its summary must be posted on the PR before merging. See
 
 ## Documentation
 
-- [PLAN.md](PLAN.md): design decisions D1–D24, governing equations, layered roadmap, mathematics track, open benchmark items.
+- [PLAN.md](PLAN.md): design decisions D1–D29, governing equations, layered roadmap, mathematics track, open benchmark items.
 - [CONTRIBUTING.md](CONTRIBUTING.md): issue, branch, pull request, CI and gate workflow, code rules.
-- [docs/decisions/](docs/decisions/README.md): architecture decision records 0001–0024.
+- [docs/decisions/](docs/decisions/README.md): architecture decision records 0001–0029.
 - [docs/theory/](docs/theory/README.md): theory manual, the mathematical reference the code is reviewed against.
   - [T1 space-time DG](docs/theory/T1-spacetime-dg.md)
   - [T2 n-phase Baer–Nunziato model](docs/theory/T2-nphase-bn.md)
@@ -133,11 +133,13 @@ result of a PR, and its summary must be posted on the PR before merging. See
 
 ## Design rules
 
-- **Chebyshev throughout (D15).** Every stored or exchanged polynomial is a Chebyshev series built with `stdg::cheb`; nonlinear terms are evaluated only at (padded) CGL nodes. Enforced by `python3 tools/ci/check_chebyshev_only.py .` in CI and the PR checklist.
+- **Chebyshev throughout (D15).** Every stored or exchanged polynomial is a Chebyshev series built with `stdg::cheb`; nonlinear terms are evaluated only at (padded) CGL nodes. One exception (D25): the subcell fallback evaluates its flux at subcell averages, which stay internal to the residual. Enforced by `python3 tools/ci/check_chebyshev_only.py .` in CI and the PR checklist.
 - **KINSOL default tolerances only (D16).** Nonlinear stopping uses KINSOL defaults; no hand-picked tolerance gates in library defaults or tests. Conditioning and positivity indicators are reported, not used to reject, unless the quantity is exactly invalid.
 - **SI everywhere, per-slab solver scaling (D17).** Unknowns are stored in SI units; the solver scaling is two diagonal vectors recomputed for every slab: `u_scale` from the acoustic magnitude of the slab-start state, `f_scale` from the predictor residual with a round-off floor. No reference Mach number, velocity or pressure.
 - **Admissibility (D19).** A state is rejected only on an exact condition: non-positive area, volume fraction or mass, a non-finite value, EOS status `invalid`, or $c^2\le0$. Negative pressure is admissible where the EOS is valid. `extended` states and $\alpha_k<\alpha_{\min}$ are counted and reported. $\alpha_{\min}$ is a model input (default $u^{1/3}$).
 - **Converged means KINSOL's residual test at the returned iterate (D24).** `KIN_STEP_LT_STPTOL` is converged only if the residual, evaluated at the returned iterate, passes KINSOL's own test; the step test never certifies convergence. Solver numbers that cannot change what is accepted (Krylov sizes, PTC parameters, retry counts) are path parameters: listed, reported when used, never asserted in tests. A steady state is certified when a solve of the steady residual, scaled at the state itself, returns at the initial guess.
+- **Two solve levels, no tolerance in tests (D29).** A slab is accepted at $u^{1/3}$ of its predictor residual (D16, D17); the algebraic error is of the order of $u^{1/3}$ times the change over the slab. The `roundoff` level repeats the solve until KINSOL returns at the initial guess; gate evidence for a design order is computed at that level. No test changes a tolerance to recover an order.
+- **Decisions of 2026-12-16 on open pull requests (D25–D28).** L1-D: only exact admissibility conditions flag an element, $\rho_0=u^{1/3}U_\rho$ (ADR 0025). Steady state: staged calibration, null-transient slab size from the state, bordered line solve (ADR 0026). BN kernels: dissipation, lock and drag parameters, $\alpha_{\min}$ as a conditioning parameter (ADR 0027). Acceptance checker: class C targets gate, admissible intervals, evidence for the steady-state conditions (ADR 0028).
 
 ## README upkeep
 
