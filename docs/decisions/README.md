@@ -1,6 +1,6 @@
 # Architecture decision records
 
-Each record documents one decision from [PLAN.md](../../PLAN.md) §1 (D1–D13, D15–D22) or the mathematics track in PLAN.md §3b. Content is taken from PLAN.md; where PLAN.md records no alternatives, the record says so. ADR 0017 also draws on the assessment in issue #76. D14 (licence) has no record; see LICENSE and CONTRIBUTING.md.
+Each record documents one decision from [PLAN.md](../../PLAN.md) §1 (D1–D13, D15–D24) or the mathematics track in PLAN.md §3b. Content is taken from PLAN.md; where PLAN.md records no alternatives, the record says so. ADR 0017 also draws on the assessment in issue #76. D14 (licence) has no record; see LICENSE and CONTRIBUTING.md.
 
 Format: Title, Status, Context, Decision, Alternatives considered, Consequences.
 
@@ -29,5 +29,6 @@ Format: Title, Status, Context, Decision, Alternatives considered, Consequences.
 | [0021](0021-dcd-steady-state-target.md) | Target: APR1400 DCD steady state and the 1 % acceptance metric | Accepted | PLAN.md D21 |
 | [0022](0022-path-to-dcd-steady-state.md) | Path to the DCD steady state: two gates, steady solve with calibration equations | Accepted | PLAN.md D22 |
 | [0023](0023-apr1400-public-data-gaps.md) | APR1400 public-data gaps: modelling assumptions and their effect on the 1 % claim | Accepted | PLAN.md D23, PR #98 |
+| [0024](0024-kinsol-convergence-recovery-steady-certificate.md) | KINSOL: what converged means, recovery, pseudo-transient continuation and the steady-state certificate | Accepted | PLAN.md D24, PRs #99 and #110, issue #101 |
 
-Records 0020–0023 are written by the decision authority (D20) and carry their own alternatives and evidence; PLAN.md holds the summary row.
+Records 0020–0024 are written by the decision authority and carry their own alternatives and evidence; PLAN.md holds the summary row.
