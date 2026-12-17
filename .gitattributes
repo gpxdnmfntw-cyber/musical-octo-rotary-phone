@@ -1,0 +1,3 @@
+# Lines added to these files by different pull requests are all kept (PLAN.md D44, ADR 0044).
+# Changing an existing line still conflicts: add lines, and leave changed lines to gate pull requests.
+README.md merge=union

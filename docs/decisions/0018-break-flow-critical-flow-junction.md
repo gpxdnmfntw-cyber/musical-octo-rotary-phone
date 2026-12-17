@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D18
+
 ## Context
 
 Theory chapter T6 (PR #59) proposed two break models: the resolved choked flow of the half-Riemann problem at a pipe end, and a licensing-style flux $C_D\,G_c(p_0,h_0)$ (Moody, Henry–Fauske) applied as a one-sided cap on that flow, with a prescribed-flux equality left open (T6 §11 item 13). The independent assessment on PR #59 ("Independent assessment: break-flow model") found:
