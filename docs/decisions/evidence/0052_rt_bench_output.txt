@@ -1,0 +1,135 @@
+# Output of 0052_rt_bench.cpp (integration tip c9d6730) and 0052_rt_bench_network.cpp (PR #150 head 08818f1).
+# GCC 13.3.0, -O3 -DNDEBUG, one thread. Intel Xeon 2.10 GHz, 4 CPUs, shared container with load average 9 to 20 during the runs.
+# A second run of the N = 2 network case agreed with the first within 12 % on every line.
+
+## 0052_rt_bench water
+KERNEL W water N=1      K  40 block   12 n    480 | residual 3.918e-05 s (   0.98 us/elem) | Jv 1.526e-05 s | line Jacobian 3.217e-04 s (     8.0 us/elem) | factorize 5.076e-04 s (    12.7 us/elem) | solve 1.842e-05 s
+       (c = 1820.5 m/s, acoustic CFL 1 = 2.746e-04 s, material CFL 1 = 1.000e-01 s)
+MARCH  W water N=1      K  40 dt 2.746e-04 s (acoustic CFL 1) |  20/ 20 slabs | wall/slab 3.481e-03 s, worst 6.914e-03 s | Newton/slab  1.90 (max 2) | Krylov/Newton  1.00 | residuals/slab    2.9 | setups/slab 1.00 | wall per simulated second 1.268e+01 s
+MARCH  W water N=1      K  40 dt 1.000e-02 s (10 ms) |  20/ 20 slabs | wall/slab 3.321e-03 s, worst 9.760e-03 s | Newton/slab  1.25 (max 3) | Krylov/Newton  1.00 | residuals/slab    2.2 | setups/slab 1.00 | wall per simulated second 3.321e-01 s
+MARCH  W water N=1      K  40 dt 5.000e-02 s (50 ms) |  20/ 20 slabs | wall/slab 4.426e-03 s, worst 1.043e-02 s | Newton/slab  1.20 (max 3) | Krylov/Newton  1.00 | residuals/slab    2.2 | setups/slab 1.00 | wall per simulated second 8.851e-02 s
+MARCH  W water N=1      K  40 dt 1.000e-01 s (material CFL 1 = 100 ms) |  20/ 20 slabs | wall/slab 3.929e-03 s, worst 1.033e-02 s | Newton/slab  1.15 (max 3) | Krylov/Newton  1.00 | residuals/slab    2.1 | setups/slab 1.00 | wall per simulated second 3.929e-02 s
+MARCH  W water N=1      K  40 dt 2.000e-01 s (200 ms) |  10/ 10 slabs | wall/slab 4.093e-03 s, worst 9.988e-03 s | Newton/slab  1.40 (max 4) | Krylov/Newton  1.14 | residuals/slab    2.4 | setups/slab 1.00 | wall per simulated second 2.046e-02 s
+KERNEL W water N=2      K  40 block   27 n   1080 | residual 8.507e-05 s (   2.13 us/elem) | Jv 3.751e-05 s | line Jacobian 2.802e-03 s (    70.1 us/elem) | factorize 4.795e-03 s (   119.9 us/elem) | solve 7.063e-05 s
+       (c = 1820.5 m/s, acoustic CFL 1 = 2.746e-04 s, material CFL 1 = 1.000e-01 s)
+MARCH  W water N=2      K  40 dt 2.746e-04 s (acoustic CFL 1) |  20/ 20 slabs | wall/slab 1.946e-02 s, worst 2.940e-02 s | Newton/slab  1.80 (max 2) | Krylov/Newton  1.00 | residuals/slab    2.8 | setups/slab 1.00 | wall per simulated second 7.087e+01 s
+MARCH  W water N=2      K  40 dt 1.000e-02 s (10 ms) |  20/ 20 slabs | wall/slab 1.855e-02 s, worst 2.497e-02 s | Newton/slab  1.30 (max 2) | Krylov/Newton  1.00 | residuals/slab    2.3 | setups/slab 1.00 | wall per simulated second 1.855e+00 s
+MARCH  W water N=2      K  40 dt 5.000e-02 s (50 ms) |  20/ 20 slabs | wall/slab 1.654e-02 s, worst 2.353e-02 s | Newton/slab  1.10 (max 2) | Krylov/Newton  1.00 | residuals/slab    2.1 | setups/slab 1.00 | wall per simulated second 3.308e-01 s
+MARCH  W water N=2      K  40 dt 1.000e-01 s (material CFL 1 = 100 ms) |  20/ 20 slabs | wall/slab 1.702e-02 s, worst 2.483e-02 s | Newton/slab  1.10 (max 2) | Krylov/Newton  1.00 | residuals/slab    2.1 | setups/slab 1.00 | wall per simulated second 1.702e-01 s
+MARCH  W water N=2      K  40 dt 2.000e-01 s (200 ms) |  10/ 10 slabs | wall/slab 1.619e-02 s, worst 1.794e-02 s | Newton/slab  1.30 (max 3) | Krylov/Newton  1.00 | residuals/slab    2.3 | setups/slab 1.00 | wall per simulated second 8.095e-02 s
+KERNEL W water N=3      K  40 block   48 n   1920 | residual 1.357e-04 s (   3.39 us/elem) | Jv 6.990e-05 s | line Jacobian 8.547e-03 s (   213.7 us/elem) | factorize 2.533e-02 s (   633.4 us/elem) | solve 2.182e-04 s
+       (c = 1820.5 m/s, acoustic CFL 1 = 2.746e-04 s, material CFL 1 = 1.000e-01 s)
+MARCH  W water N=3      K  40 dt 2.746e-04 s (acoustic CFL 1) |  20/ 20 slabs | wall/slab 5.426e-02 s, worst 6.659e-02 s | Newton/slab  1.45 (max 2) | Krylov/Newton  1.00 | residuals/slab    2.5 | setups/slab 1.00 | wall per simulated second 1.976e+02 s
+MARCH  W water N=3      K  40 dt 1.000e-02 s (10 ms) |  20/ 20 slabs | wall/slab 5.521e-02 s, worst 6.824e-02 s | Newton/slab  1.90 (max 2) | Krylov/Newton  1.00 | residuals/slab    2.9 | setups/slab 1.00 | wall per simulated second 5.521e+00 s
+MARCH  W water N=3      K  40 dt 5.000e-02 s (50 ms) |  20/ 20 slabs | wall/slab 4.744e-02 s, worst 6.591e-02 s | Newton/slab  1.10 (max 2) | Krylov/Newton  1.00 | residuals/slab    2.1 | setups/slab 1.00 | wall per simulated second 9.487e-01 s
+MARCH  W water N=3      K  40 dt 1.000e-01 s (material CFL 1 = 100 ms) |  20/ 20 slabs | wall/slab 5.651e-02 s, worst 6.631e-02 s | Newton/slab  1.10 (max 2) | Krylov/Newton  1.00 | residuals/slab    2.1 | setups/slab 1.00 | wall per simulated second 5.651e-01 s
+MARCH  W water N=3      K  40 dt 2.000e-01 s (200 ms) |  10/ 10 slabs | wall/slab 5.472e-02 s, worst 6.955e-02 s | Newton/slab  1.30 (max 3) | Krylov/Newton  1.00 | residuals/slab    2.3 | setups/slab 1.00 | wall per simulated second 2.736e-01 s
+KERNEL W water N=4      K  40 block   75 n   3000 | residual 2.428e-04 s (   6.07 us/elem) | Jv 1.193e-04 s | line Jacobian 2.536e-02 s (   634.0 us/elem) | factorize 7.700e-02 s (  1925.0 us/elem) | solve 9.220e-04 s
+       (c = 1820.5 m/s, acoustic CFL 1 = 2.746e-04 s, material CFL 1 = 1.000e-01 s)
+MARCH  W water N=4      K  40 dt 2.746e-04 s (acoustic CFL 1) |  20/ 20 slabs | wall/slab 1.496e-01 s, worst 1.751e-01 s | Newton/slab  1.00 (max 1) | Krylov/Newton  1.00 | residuals/slab    2.0 | setups/slab 1.00 | wall per simulated second 5.446e+02 s
+MARCH  W water N=4      K  40 dt 1.000e-02 s (10 ms) |  20/ 20 slabs | wall/slab 1.588e-01 s, worst 1.654e-01 s | Newton/slab  2.00 (max 2) | Krylov/Newton  1.00 | residuals/slab    3.0 | setups/slab 1.00 | wall per simulated second 1.588e+01 s
+MARCH  W water N=4      K  40 dt 5.000e-02 s (50 ms) |  20/ 20 slabs | wall/slab 1.468e-01 s, worst 1.640e-01 s | Newton/slab  1.10 (max 2) | Krylov/Newton  1.00 | residuals/slab    2.1 | setups/slab 1.00 | wall per simulated second 2.937e+00 s
+MARCH  W water N=4      K  40 dt 1.000e-01 s (material CFL 1 = 100 ms) |  20/ 20 slabs | wall/slab 1.423e-01 s, worst 1.528e-01 s | Newton/slab  1.10 (max 2) | Krylov/Newton  1.00 | residuals/slab    2.1 | setups/slab 1.00 | wall per simulated second 1.423e+00 s
+MARCH  W water N=4      K  40 dt 2.000e-01 s (200 ms) |  10/ 10 slabs | wall/slab 1.580e-01 s, worst 1.756e-01 s | Newton/slab  1.30 (max 3) | Krylov/Newton  1.00 | residuals/slab    2.3 | setups/slab 1.00 | wall per simulated second 7.901e-01 s
+
+## 0052_rt_bench euler
+KERNEL E ideal N=1      K  40 block   12 n    480 | residual 4.299e-05 s (   1.07 us/elem) | Jv 1.545e-05 s | line Jacobian 2.959e-04 s (     7.4 us/elem) | factorize 4.196e-04 s (    10.5 us/elem) | solve 1.782e-05 s
+MARCH  E ideal N=1      K  40 dt 4.226e-01 s (acoustic CFL 1) |  20/ 20 slabs | wall/slab 4.038e-03 s, worst 1.069e-02 s | Newton/slab  2.00 (max 2) | Krylov/Newton  1.00 | residuals/slab    3.0 | setups/slab 1.00 | wall per simulated second 9.555e-03 s
+MARCH  E ideal N=1      K  40 dt 4.226e+00 s (acoustic CFL 10) |  20/ 20 slabs | wall/slab 3.934e-03 s, worst 1.009e-02 s | Newton/slab  2.35 (max 3) | Krylov/Newton  1.00 | residuals/slab    3.4 | setups/slab 1.00 | wall per simulated second 9.310e-04 s
+MARCH  E ideal N=1      K  40 dt 4.226e+01 s (material CFL 1) |  10/ 10 slabs | wall/slab 4.016e-03 s, worst 1.022e-02 s | Newton/slab  1.60 (max 4) | Krylov/Newton  1.12 | residuals/slab    2.6 | setups/slab 1.00 | wall per simulated second 9.503e-05 s
+KERNEL E ideal N=2      K  40 block   27 n   1080 | residual 7.972e-05 s (   1.99 us/elem) | Jv 3.407e-05 s | line Jacobian 1.341e-03 s (    33.5 us/elem) | factorize 7.019e-03 s (   175.5 us/elem) | solve 7.059e-05 s
+MARCH  E ideal N=2      K  40 dt 4.226e-01 s (acoustic CFL 1) |  20/ 20 slabs | wall/slab 1.766e-02 s, worst 2.227e-02 s | Newton/slab  1.95 (max 2) | Krylov/Newton  1.00 | residuals/slab    3.0 | setups/slab 1.00 | wall per simulated second 4.179e-02 s
+MARCH  E ideal N=2      K  40 dt 4.226e+00 s (acoustic CFL 10) |  20/ 20 slabs | wall/slab 2.004e-02 s, worst 2.263e-02 s | Newton/slab  3.00 (max 3) | Krylov/Newton  1.00 | residuals/slab    4.0 | setups/slab 1.00 | wall per simulated second 4.742e-03 s
+MARCH  E ideal N=2      K  40 dt 4.226e+01 s (material CFL 1) |  10/ 10 slabs | wall/slab 1.767e-02 s, worst 2.110e-02 s | Newton/slab  1.40 (max 3) | Krylov/Newton  1.00 | residuals/slab    2.4 | setups/slab 1.00 | wall per simulated second 4.182e-04 s
+KERNEL E ideal N=3      K  40 block   48 n   1920 | residual 1.386e-04 s (   3.47 us/elem) | Jv 5.918e-05 s | line Jacobian 8.566e-03 s (   214.1 us/elem) | factorize 2.530e-02 s (   632.4 us/elem) | solve 2.539e-04 s
+MARCH  E ideal N=3      K  40 dt 4.226e-01 s (acoustic CFL 1) |  20/ 20 slabs | wall/slab 5.977e-02 s, worst 7.056e-02 s | Newton/slab  1.90 (max 2) | Krylov/Newton  1.00 | residuals/slab    2.9 | setups/slab 1.00 | wall per simulated second 1.414e-01 s
+MARCH  E ideal N=3      K  40 dt 4.226e+00 s (acoustic CFL 10) |  20/ 20 slabs | wall/slab 6.865e-02 s, worst 8.478e-02 s | Newton/slab  3.00 (max 3) | Krylov/Newton  1.00 | residuals/slab    4.0 | setups/slab 1.00 | wall per simulated second 1.625e-02 s
+MARCH  E ideal N=3      K  40 dt 4.226e+01 s (material CFL 1) |  10/ 10 slabs | wall/slab 6.116e-02 s, worst 6.797e-02 s | Newton/slab  1.50 (max 3) | Krylov/Newton  1.00 | residuals/slab    2.5 | setups/slab 1.00 | wall per simulated second 1.447e-03 s
+KERNEL E ideal N=4      K  40 block   75 n   3000 | residual 2.200e-04 s (   5.50 us/elem) | Jv 1.125e-04 s | line Jacobian 2.262e-02 s (   565.5 us/elem) | factorize 1.004e-01 s (  2509.7 us/elem) | solve 7.689e-04 s
+MARCH  E ideal N=4      K  40 dt 4.226e-01 s (acoustic CFL 1) |  20/ 20 slabs | wall/slab 1.955e-01 s, worst 2.311e-01 s | Newton/slab  1.90 (max 2) | Krylov/Newton  1.00 | residuals/slab    2.9 | setups/slab 1.00 | wall per simulated second 4.626e-01 s
+MARCH  E ideal N=4      K  40 dt 4.226e+00 s (acoustic CFL 10) |  20/ 20 slabs | wall/slab 2.261e-01 s, worst 2.973e-01 s | Newton/slab  2.80 (max 3) | Krylov/Newton  1.00 | residuals/slab    3.8 | setups/slab 1.00 | wall per simulated second 5.351e-02 s
+MARCH  E ideal N=4      K  40 dt 4.226e+01 s (material CFL 1) |  10/ 10 slabs | wall/slab 2.127e-01 s, worst 2.507e-01 s | Newton/slab  1.60 (max 3) | Krylov/Newton  1.00 | residuals/slab    2.6 | setups/slab 1.00 | wall per simulated second 5.034e-03 s
+
+## 0052_rt_bench bn
+KERNEL B BN n=3 N=1     K   8 block   44 n    352 | residual 1.220e-04 s (  15.25 us/elem) | Jv 3.539e-05 s | line Jacobian 4.763e-03 s (   595.4 us/elem) | factorize 2.440e-03 s (   305.0 us/elem) | solve 2.990e-05 s
+MARCH  B BN n=3 N=1     K   8 dt 3.565e-05 s (acoustic CFL 0.5) |  10/ 10 slabs | wall/slab 2.154e-02 s, worst 2.519e-02 s | Newton/slab  2.20 (max 3) | Krylov/Newton  1.00 | residuals/slab    3.2 | setups/slab 1.00 | wall per simulated second 6.041e+02 s
+MARCH  B BN n=3 N=1     K   8 dt 3.565e-04 s (acoustic CFL 5) |  10/ 10 slabs | wall/slab 2.627e-02 s, worst 3.311e-02 s | Newton/slab  3.80 (max 5) | Krylov/Newton  1.39 | residuals/slab    4.8 | setups/slab 1.00 | wall per simulated second 7.368e+01 s
+MARCH  B BN n=3 N=1     K   8 dt 3.565e-03 s (acoustic CFL 50) |  10/ 10 slabs | wall/slab 2.544e-02 s, worst 2.936e-02 s | Newton/slab  3.40 (max 4) | Krylov/Newton  1.35 | residuals/slab    4.4 | setups/slab 1.00 | wall per simulated second 7.135e+00 s
+KERNEL B BN n=3 N=2     K   8 block   99 n    792 | residual 2.330e-04 s (  29.13 us/elem) | Jv 8.165e-05 s | line Jacobian 1.967e-02 s (  2458.5 us/elem) | factorize 3.584e-02 s (  4479.9 us/elem) | solve 2.427e-04 s
+MARCH  B BN n=3 N=2     K   8 dt 3.564e-05 s (acoustic CFL 0.5) |  10/ 10 slabs | wall/slab 9.221e-02 s, worst 1.068e-01 s | Newton/slab  2.10 (max 3) | Krylov/Newton  1.00 | residuals/slab    3.1 | setups/slab 1.00 | wall per simulated second 2.587e+03 s
+MARCH  B BN n=3 N=2     K   8 dt 3.564e-04 s (acoustic CFL 5) |  10/ 10 slabs | wall/slab 1.087e-01 s, worst 1.157e-01 s | Newton/slab  3.80 (max 4) | Krylov/Newton  1.50 | residuals/slab    4.8 | setups/slab 1.00 | wall per simulated second 3.051e+02 s
+MARCH  B BN n=3 N=2     K   8 dt 3.564e-03 s (acoustic CFL 50) |  10/ 10 slabs | wall/slab 1.189e-01 s, worst 1.501e-01 s | Newton/slab  3.20 (max 4) | Krylov/Newton  1.31 | residuals/slab    4.2 | setups/slab 1.00 | wall per simulated second 3.336e+01 s
+KERNEL B BN n=3 N=3     K   8 block  176 n   1408 | residual 4.102e-04 s (  51.28 us/elem) | Jv 1.565e-04 s | line Jacobian 6.337e-02 s (  7921.0 us/elem) | factorize 2.237e-01 s ( 27960.0 us/elem) | solve 8.654e-04 s
+MARCH  B BN n=3 N=3     K   8 dt 3.564e-05 s (acoustic CFL 0.5) |  10/ 10 slabs | wall/slab 4.184e-01 s, worst 4.692e-01 s | Newton/slab  2.10 (max 3) | Krylov/Newton  1.00 | residuals/slab    3.1 | setups/slab 1.00 | wall per simulated second 1.174e+04 s
+MARCH  B BN n=3 N=3     K   8 dt 3.564e-04 s (acoustic CFL 5) |  10/ 10 slabs | wall/slab 4.372e-01 s, worst 4.609e-01 s | Newton/slab  3.80 (max 4) | Krylov/Newton  1.47 | residuals/slab    4.8 | setups/slab 1.00 | wall per simulated second 1.227e+03 s
+MARCH  B BN n=3 N=3     K   8 dt 3.564e-03 s (acoustic CFL 50) |  10/ 10 slabs | wall/slab 4.341e-01 s, worst 4.953e-01 s | Newton/slab  3.40 (max 5) | Krylov/Newton  1.76 | residuals/slab    4.4 | setups/slab 1.00 | wall per simulated second 1.218e+02 s
+
+## 0052_rt_bench_network 1
+declared degrees: HL1=4 HL2A=4 HL2B=4 TUBES1=6 TUBES2=6 SL1A=4 CL1A=4 SL1B=4 CL1B=4 SL2A=4 CL2A=4 SL2B=4 CL2B=4 SURGE=4 DC=4 CORE=4 BYP=4 UHP=4
+elements per pipe: HL1=4 HL2A=2 HL2B=2 TUBES1=21 TUBES2=21 SL1A=6 CL1A=6 SL1B=6 CL1B=6 SL2A=6 CL2A=6 SL2B=6 CL2B=6 SURGE=6 DC=5 CORE=5 BYP=5 UHP=2
+NETWORK N=1: 18 pipes, 14 nodes, 121 elements, 1528 unknowns (block 12); h in [0.762, 3.742] m; c = 1907 m/s: acoustic CFL 1 at dt = 4.00e-04 s, material CFL 1 (5 m/s) at dt = 1.52e-01 s
+KERNEL N=1: residual 4.170e-04 s (3.45 us/elem) | Jacobian assembly 1.233e-03 s (10.2 us/elem) | assembled J v 3.280e-05 s
+MARCH  N=1 dt 1.000e-03 s | 6/6 slabs | wall/slab 2.976e-02 s (first 3.685e-02, worst 3.698e-02) | Newton/slab 3.50 (max 4) | Krylov/Newton 1.24 | residuals/slab 4.5 | setups/slab 1.00 | backtracks 0 | real-time factor (wall/simulated) 2.976e+01
+MARCH  N=1 dt 1.000e-02 s | 6/6 slabs | wall/slab 3.193e-02 s (first 3.733e-02, worst 3.733e-02) | Newton/slab 4.33 (max 6) | Krylov/Newton 1.88 | residuals/slab 5.5 | setups/slab 1.00 | backtracks 1 | real-time factor (wall/simulated) 3.193e+00
+MARCH  N=1 dt 5.000e-02 s | 6/6 slabs | wall/slab 3.266e-02 s (first 4.460e-02, worst 4.460e-02) | Newton/slab 4.00 (max 4) | Krylov/Newton 1.79 | residuals/slab 5.3 | setups/slab 1.00 | backtracks 2 | real-time factor (wall/simulated) 6.532e-01
+MARCH  N=1 dt 1.000e-01 s | 6/6 slabs | wall/slab 4.011e-02 s (first 3.889e-02, worst 4.464e-02) | Newton/slab 5.67 (max 6) | Krylov/Newton 1.53 | residuals/slab 7.0 | setups/slab 1.00 | backtracks 2 | real-time factor (wall/simulated) 4.011e-01
+MARCH  N=1 dt 2.000e-01 s | 6/6 slabs | wall/slab 5.955e-02 s (first 5.440e-02, worst 6.544e-02) | Newton/slab 9.00 (max 10) | Krylov/Newton 1.91 | residuals/slab 14.5 | setups/slab 1.00 | backtracks 27 | real-time factor (wall/simulated) 2.978e-01
+
+## 0052_rt_bench_network 2
+declared degrees: HL1=4 HL2A=4 HL2B=4 TUBES1=6 TUBES2=6 SL1A=4 CL1A=4 SL1B=4 CL1B=4 SL2A=4 CL2A=4 SL2B=4 CL2B=4 SURGE=4 DC=4 CORE=4 BYP=4 UHP=4
+elements per pipe: HL1=4 HL2A=2 HL2B=2 TUBES1=21 TUBES2=21 SL1A=6 CL1A=6 SL1B=6 CL1B=6 SL2A=6 CL2A=6 SL2B=6 CL2B=6 SURGE=6 DC=5 CORE=5 BYP=5 UHP=2
+NETWORK N=2: 18 pipes, 14 nodes, 121 elements, 3381 unknowns (block 27); h in [0.762, 3.742] m; c = 1907 m/s: acoustic CFL 1 at dt = 4.00e-04 s, material CFL 1 (5 m/s) at dt = 1.52e-01 s
+KERNEL N=2: residual 6.782e-04 s (5.61 us/elem) | Jacobian assembly 6.482e-03 s (53.6 us/elem) | assembled J v 1.736e-04 s
+MARCH  N=2 dt 1.000e-03 s | 6/6 slabs | wall/slab 8.279e-02 s (first 9.645e-02, worst 9.645e-02) | Newton/slab 3.17 (max 4) | Krylov/Newton 1.16 | residuals/slab 4.2 | setups/slab 1.00 | backtracks 0 | real-time factor (wall/simulated) 8.279e+01
+MARCH  N=2 dt 1.000e-02 s | 6/6 slabs | wall/slab 1.157e-01 s (first 1.733e-01, worst 1.733e-01) | Newton/slab 5.33 (max 9) | Krylov/Newton 1.88 | residuals/slab 6.5 | setups/slab 1.00 | backtracks 1 | real-time factor (wall/simulated) 1.157e+01
+MARCH  N=2 dt 5.000e-02 s | 6/6 slabs | wall/slab 9.645e-02 s (first 1.318e-01, worst 1.318e-01) | Newton/slab 4.50 (max 7) | Krylov/Newton 1.89 | residuals/slab 5.7 | setups/slab 1.00 | backtracks 1 | real-time factor (wall/simulated) 1.929e+00
+MARCH  N=2 dt 1.000e-01 s | 6/6 slabs | wall/slab 1.212e-01 s (first 1.138e-01, worst 1.366e-01) | Newton/slab 6.17 (max 7) | Krylov/Newton 1.59 | residuals/slab 7.5 | setups/slab 1.00 | backtracks 2 | real-time factor (wall/simulated) 1.212e+00
+MARCH  N=2 dt 2.000e-01 s | 6/6 slabs | wall/slab 1.560e-01 s (first 1.711e-01, worst 1.711e-01) | Newton/slab 8.17 (max 9) | Krylov/Newton 3.00 | residuals/slab 14.5 | setups/slab 1.00 | backtracks 32 | real-time factor (wall/simulated) 7.799e-01
+
+## 0052_rt_bench_network 3
+declared degrees: HL1=4 HL2A=4 HL2B=4 TUBES1=6 TUBES2=6 SL1A=4 CL1A=4 SL1B=4 CL1B=4 SL2A=4 CL2A=4 SL2B=4 CL2B=4 SURGE=4 DC=4 CORE=4 BYP=4 UHP=4
+elements per pipe: HL1=4 HL2A=2 HL2B=2 TUBES1=21 TUBES2=21 SL1A=6 CL1A=6 SL1B=6 CL1B=6 SL2A=6 CL2A=6 SL2B=6 CL2B=6 SURGE=6 DC=5 CORE=5 BYP=5 UHP=2
+NETWORK N=3: 18 pipes, 14 nodes, 121 elements, 5960 unknowns (block 48); h in [0.762, 3.742] m; c = 1907 m/s: acoustic CFL 1 at dt = 4.00e-04 s, material CFL 1 (5 m/s) at dt = 1.52e-01 s
+KERNEL N=3: residual 1.088e-03 s (8.99 us/elem) | Jacobian assembly 2.366e-02 s (195.6 us/elem) | assembled J v 1.059e-03 s
+MARCH  N=3 dt 1.000e-03 s | 5/5 slabs | wall/slab 2.903e-01 s (first 2.945e-01, worst 2.970e-01) | Newton/slab 3.00 (max 3) | Krylov/Newton 1.13 | residuals/slab 4.0 | setups/slab 1.00 | backtracks 0 | real-time factor (wall/simulated) 2.903e+02
+MARCH  N=3 dt 1.000e-02 s | 5/5 slabs | wall/slab 4.350e-01 s (first 5.201e-01, worst 5.201e-01) | Newton/slab 5.00 (max 7) | Krylov/Newton 2.28 | residuals/slab 6.2 | setups/slab 1.00 | backtracks 1 | real-time factor (wall/simulated) 4.350e+01
+MARCH  N=3 dt 5.000e-02 s | 5/5 slabs | wall/slab 4.375e-01 s (first 6.744e-01, worst 6.744e-01) | Newton/slab 4.80 (max 8) | Krylov/Newton 2.17 | residuals/slab 6.0 | setups/slab 1.00 | backtracks 1 | real-time factor (wall/simulated) 8.749e+00
+MARCH  N=3 dt 1.000e-01 s | 5/5 slabs | wall/slab 4.751e-01 s (first 5.640e-01, worst 5.640e-01) | Newton/slab 6.20 (max 7) | Krylov/Newton 1.87 | residuals/slab 7.6 | setups/slab 1.00 | backtracks 2 | real-time factor (wall/simulated) 4.751e+00
+MARCH  N=3 dt 2.000e-01 s | 5/5 slabs | wall/slab 5.647e-01 s (first 5.490e-01, worst 6.835e-01) | Newton/slab 8.40 (max 11) | Krylov/Newton 3.21 | residuals/slab 13.8 | setups/slab 1.20 | backtracks 22 | real-time factor (wall/simulated) 2.823e+00
+
+## 0052_rt_bench_network 4
+declared degrees: HL1=4 HL2A=4 HL2B=4 TUBES1=6 TUBES2=6 SL1A=4 CL1A=4 SL1B=4 CL1B=4 SL2A=4 CL2A=4 SL2B=4 CL2B=4 SURGE=4 DC=4 CORE=4 BYP=4 UHP=4
+elements per pipe: HL1=4 HL2A=2 HL2B=2 TUBES1=21 TUBES2=21 SL1A=6 CL1A=6 SL1B=6 CL1B=6 SL2A=6 CL2A=6 SL2B=6 CL2B=6 SURGE=6 DC=5 CORE=5 BYP=5 UHP=2
+NETWORK N=4: 18 pipes, 14 nodes, 121 elements, 9265 unknowns (block 75); h in [0.762, 3.742] m; c = 1907 m/s: acoustic CFL 1 at dt = 4.00e-04 s, material CFL 1 (5 m/s) at dt = 1.52e-01 s
+KERNEL N=4: residual 1.419e-03 s (11.72 us/elem) | Jacobian assembly 6.320e-02 s (522.3 us/elem) | assembled J v 2.430e-03 s
+MARCH  N=4 dt 1.000e-03 s | 4/4 slabs | wall/slab 8.276e-01 s (first 8.205e-01, worst 1.088e+00) | Newton/slab 3.25 (max 4) | Krylov/Newton 1.15 | residuals/slab 4.2 | setups/slab 1.00 | backtracks 0 | real-time factor (wall/simulated) 8.276e+02
+MARCH  N=4 dt 1.000e-02 s | 4/4 slabs | wall/slab 1.030e+00 s (first 1.237e+00, worst 1.237e+00) | Newton/slab 5.75 (max 8) | Krylov/Newton 1.96 | residuals/slab 6.8 | setups/slab 1.00 | backtracks 0 | real-time factor (wall/simulated) 1.030e+02
+MARCH  N=4 dt 5.000e-02 s | 4/4 slabs | wall/slab 1.012e+00 s (first 1.459e+00, worst 1.459e+00) | Newton/slab 5.50 (max 9) | Krylov/Newton 2.91 | residuals/slab 6.8 | setups/slab 1.00 | backtracks 1 | real-time factor (wall/simulated) 2.025e+01
+MARCH  N=4 dt 1.000e-01 s | 4/4 slabs | wall/slab 1.132e+00 s (first 1.790e+00, worst 1.790e+00) | Newton/slab 6.75 (max 10) | Krylov/Newton 2.81 | residuals/slab 8.5 | setups/slab 1.00 | backtracks 3 | real-time factor (wall/simulated) 1.132e+01
+MARCH  N=4 dt 2.000e-01 s | 4/4 slabs | wall/slab 1.567e+00 s (first 1.645e+00, worst 1.910e+00) | Newton/slab 8.75 (max 11) | Krylov/Newton 4.14 | residuals/slab 14.0 | setups/slab 1.50 | backtracks 17 | real-time factor (wall/simulated) 7.836e+00
+
+## tests/steady/test_steady_loop (whole test, wall 27.4 s), first case
+  candidate          K   status          pseudo  rejected  newton  residuals  krylov  cert.calls  lambda
+  wrapper, inner 1   10   failed            200         0     200       1205     200           1  4.746e-04 (bound 1.489e-02)
+      final dtau 5.859e-02; max_steps reached (200 step(s), 0 rejected, 0 polish attempt(s), dt = 5.859e-02; ||f_scale(u_0) H||_inf = 2.640e+02 (1 at u_0)) | certificate: certificate solve not converg
+       continuation, last factorization (shift diag(T/U)/dtau, dtau 5.857e-02): relative smallest pivot per pipe 1.809e-02, Schur complement (13 x 13) 2.488e-05
+       certificate, last factorization (unshifted): relative smallest pivot per pipe 4.792e-10, Schur complement (13 x 13) 2.592e-14
+      (cap-lifted repetition of D45: set STDG_STEADY_LIFTED_CAP)
+  wrapper, inner 5   10   failed            200         0     201       1205     201           1  4.743e-04 (bound 1.489e-02)
+      final dtau 5.860e-02; max_steps reached (200 step(s), 0 rejected, 0 polish attempt(s), dt = 5.860e-02; ||f_scale(u_0) H||_inf = 2.640e+02 (1 at u_0)) | certificate: certificate solve not converg
+       continuation, last factorization (shift diag(T/U)/dtau, dtau 5.857e-02): relative smallest pivot per pipe 1.809e-02, Schur complement (13 x 13) 2.488e-05
+       certificate, last factorization (unshifted): relative smallest pivot per pipe 4.791e-10, Schur complement (13 x 13) 2.592e-14
+      (cap-lifted repetition of D45: set STDG_STEADY_LIFTED_CAP)
+  T8 Alg. 4.8        10   certified          40         0     145        307     202           1  -6.790e-18 (bound 1.631e-11)
+      final dtau 5.833e+10;  | certificate: KIN_INITIAL_GUESS_OK
+       continuation, last factorization (shift diag(T/U)/dtau, dtau 1.390e+09): relative smallest pivot per pipe 3.328e-09, Schur complement (13 x 13) 2.590e-12
+       certificate, last factorization: no factorization
+  wrapper, inner 1   20   failed            200         0     200       1205     200           1  -1.554e-03 (bound 2.423e-02)
+      final dtau 2.995e-02; max_steps reached (200 step(s), 0 rejected, 0 polish attempt(s), dt = 2.995e-02; ||f_scale(u_0) H||_inf = 7.493e+01 (1 at u_0)) | certificate: certificate solve not converg
+       continuation, last factorization (shift diag(T/U)/dtau, dtau 3.000e-02): relative smallest pivot per pipe 9.407e-02, Schur complement (13 x 13) 7.408e-05
+       certificate, last factorization (unshifted): relative smallest pivot per pipe 3.564e-09, Schur complement (13 x 13) 7.205e-15
+      (cap-lifted repetition of D45: set STDG_STEADY_LIFTED_CAP)
+  wrapper, inner 5   20   failed            200         0     201       1205     201           1  -1.554e-03 (bound 2.423e-02)
+      final dtau 2.995e-02; max_steps reached (200 step(s), 0 rejected, 0 polish attempt(s), dt = 2.995e-02; ||f_scale(u_0) H||_inf = 7.493e+01 (1 at u_0)) | certificate: certificate solve not converg
+       continuation, last factorization (shift diag(T/U)/dtau, dtau 3.000e-02): relative smallest pivot per pipe 9.407e-02, Schur complement (13 x 13) 7.408e-05
+       certificate, last factorization (unshifted): relative smallest pivot per pipe 3.564e-09, Schur complement (13 x 13) 7.217e-15
