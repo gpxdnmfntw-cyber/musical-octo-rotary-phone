@@ -2,9 +2,9 @@
 
 Status: Accepted
 
-Source: user requirement of 2026-12-17 ("This is a physic solver for a simulator so we need speed for realtime and robustness for user experience."); measurements below; PRs #145, #148, #150; issues #91, #108, #139
+Source: user requirement of 2026-12-17 ("This is a physic solver for a simulator so we need speed for realtime and robustness for user experience."); user decisions of 2026-12-17 on the targets (§3: hardware "Typical PC and laptop"; frame "25 Hz"; breaks "Always returns, speed reported"; a missed RT2 "Relax the target"); measurements below; PRs #145, #148, #150; issues #91, #108, #139
 
-Summary: **stdg is the solver of a simulator: wall-clock speed and a step that always returns are requirements of the same rank as accuracy.** Two named profiles of one code: *verification* (the gates, unchanged: D16, D24, D29, Δt ∝ h, design orders) and *production* (fixed frame, degree and budgets set for speed). Targets, on one core of the target hardware: frame 100 ms; mean wall time per frame at most half the frame, worst case at most one frame; RT1 for the M1 model, RT2 for the M2 model, RT3 (breaks, two-phase primary) reported, not promised. A budget is a counted resource limit (iterations, evaluations, factorizations), never a tolerance and never the wall clock: it cannot make an iterate `converged` (D16 and D24 stand), and a run is reproducible. Every frame returns an admissible state with a status, through a fixed chain: budgeted Newton with a lagged preconditioner, refresh, low-order rows, binary subdivision, and a terminal linearized step cut to the admissible set, which is accepted as `degraded` and counted. No pseudo-transient retry, no round-off level and no steady solve in a frame. Measured today: the APR1400 primary network (121 elements, single phase, no heat structures) needs 0.40, 1.3, 4.8 and 11 s of wall time per simulated second for N = 1, 2, 3, 4 at a 100 ms slab; about two thirds of a slab is Jacobian assembly and factorization, and the residual is under 2 %. Serial (D11) stands for RT1 and is re-examined with data at RT2. Work packages WP-PERF, WP-RT, WP-ROB, WP-OFFLINE; none blocks gate M1. The offline and online split is ADR 0053. ADR 0052.
+Summary: **stdg is the solver of a simulator: wall-clock speed and a step that always returns are requirements of the same rank as accuracy.** Two named profiles of one code: *verification* (the gates, unchanged: D16, D24, D29, Δt ∝ h, design orders) and *production* (fixed frame, degree and budgets set for speed). Targets, by user decision on one core of a typical PC or laptop: frame 40 ms (25 Hz); mean wall time per frame at most half the frame, worst case at most one frame; RT1 for the M1 model, RT2 for the M2 model, RT3 (breaks, two-phase primary) always returns with its speed reported. A budget is a counted resource limit (iterations, evaluations, factorizations), never a tolerance and never the wall clock: it cannot make an iterate `converged` (D16 and D24 stand), and a run is reproducible. Every frame returns an admissible state with a status, through a fixed chain: budgeted Newton with a lagged preconditioner, refresh, low-order rows, binary subdivision, and a terminal linearized step cut to the admissible set, which is accepted as `degraded` and counted. No pseudo-transient retry, no round-off level and no steady solve in a frame. Measured today: the APR1400 primary network (121 elements, single phase, no heat structures) costs about 33, 110, 440 and 1000 ms per slab for N = 1, 2, 3, 4, whatever the step, against a mean budget of 20 ms: no degree meets the 40 ms frame on the code as it is. About two thirds of a slab is Jacobian assembly and factorization and the residual is under 2 %, so keeping the factorization across frames is mandatory, not an optimization. Serial (D11) stands unconditionally: if RT2 misses on one core, the target relaxes, not the threading (user decision). Work packages WP-PERF, WP-RT, WP-ROB, WP-OFFLINE; none blocks gate M1. The offline and online split is ADR 0053. ADR 0052.
 
 ## Context
 
@@ -80,11 +80,12 @@ All slabs converged, also the first one after the jump at the nodes. At Δt = 20
 
 1. The cost of a slab is the cost of linearizing and factorizing, not of evaluating physics. Tuning kernels changes little; the number of assemblies and factorizations per simulated second decides.
 2. On the code as it is, the single-phase primary network meets real time at a 100 ms slab for N = 1 only (0.40), is close for N = 2 (1.3) and is far for N = 3 and 4 (4.8 and 11).
+   **At the 40 ms frame the user chose (§3) no degree meets the target.** No run was made at 40 ms; the wall time per slab barely depends on the step (E2), and the runs at 10 ms and 50 ms bracket it (`0052_rt_bench_output.txt`): 32 and 33 ms per slab for N = 1 (worst 37 and 45 ms), 116 and 108 ms for N = 2, 435 and 437 ms for N = 3, 1.03 and 1.01 s for N = 4. Against a mean budget of 20 ms and a worst case of 40 ms that is a factor 1.6 (N = 1), 5.5 (N = 2), 22 (N = 3) and 50 (N = 4) on the mean, and N = 1 also misses the worst case. A shorter frame does not make a slab cheaper, because each slab pays the same set-up.
 3. With smooth data, Newton needs 1 to 2 iterations per slab at any step up to 200 ms; after a disturbance 4 to 11. A Krylov solve with a current exact factorization needs 1 to 4 iterations.
-4. Projection, not a measurement: with the factorization kept across frames, a frame costs residuals, tangent products and triangular solves. For the 121-element network that is about 0.3 ms per Krylov iteration at N = 2 and 0.9 ms at N = 3 from E1, against 6.4 + 15 ms and 24 + 77 ms for one refresh. A frame of 4 Newton iterations with 2 Krylov iterations each would be about 5 ms (N = 2) and 11 ms (N = 3) without a refresh. This is the largest single lever and it is issue #108.
+4. Projection, not a measurement: with the factorization kept across frames, a frame costs residuals, tangent products and triangular solves. For the 121-element network that is about 0.3 ms per Krylov iteration at N = 2 and 0.9 ms at N = 3 from E1, against 6.4 + 15 ms and 24 + 77 ms for one refresh. A frame of 4 Newton iterations with 2 Krylov iterations each would be about 2.5 ms (N = 1), 5 ms (N = 2) and 11 ms (N = 3) without a refresh; a full refresh adds about 3, 21 and 101 ms. This is the largest single lever and it is issue #108. At a 40 ms frame it is the only way any degree meets the target.
 5. Two-phase elements are an order of magnitude more expensive per element (block 44 to 176 against 12 to 48), and the L3 failure cases are three orders of magnitude from real time.
 
-No public source for the frame period of training simulators was read for this record. A search returned titles on RELAP5-based real-time simulators (a paper of the 2001 RELAP5 seminar, US patent 5619433); their host could not be reached from this session and nothing from them is used. The frame period below is engineering judgement, marked as such, and the user may replace it.
+No public source for the frame period of training simulators was read for this record. A search returned titles on RELAP5-based real-time simulators (a paper of the 2001 RELAP5 seminar, US patent 5619433); their host could not be reached from this session and nothing from them is used. The frame period of §3 is therefore not taken from a source: it is the user's decision.
 
 ## Decision
 
@@ -101,7 +102,7 @@ A profile is a named set of inputs. There is one code path for the equations, th
 |---|---|---|
 | Purpose | gates (L, M), order and identity tests, the 1 % claim | the simulator |
 | Time step | set by the case, Δt ∝ h in order tests | the fixed frame Δt_f; binary subdivision inside a frame only |
-| Degree N | the degree of the gate (3, 4, per-pipe values of the net file) | one degree N_p for the network, an input of the profile, initial value 2 |
+| Degree N | the degree of the gate (3, 4, per-pipe values of the net file) | one degree N_p for the network, an input of the profile, initial value 2 (§2.2) |
 | Elements | the model's | the same elements |
 | Solve level | default and `roundoff` (D29) | default, under a budget (§4) |
 | Failure handling | D24 §3: PTC retry, opt-in subdivision, stop | the chain of §5 |
@@ -109,32 +110,45 @@ A profile is a named set of inputs. There is one code path for the equations, th
 | Statuses | D24 | D24 plus `degraded` (§5) |
 
 1. The degree of a pipe in a `stdg-net` file is the verification default. A profile may set one degree for the whole network. This is what `test_jct_apr1400` already does.
-2. N_p = 2 is an initial value from E3 and item 4 above, not a result. WP-PERF reports the frame cost for N_p = 1, 2, 3 after its first two items, and the value is then fixed by the rule: the largest N_p that meets §3 on the target hardware.
+2. N_p at the 40 ms frame, from the measured table and the projection of item 4 above:
+   - without reuse of the factorization no N_p meets §3 (33 ms per slab at N = 1 against 20 ms);
+   - with reuse, N_p = 1 and N_p = 2 fit the mean (projected 2.5 and 5 ms) and a full refresh inside one frame (3 and 21 ms);
+   - N_p = 3 fits the mean (projected 11 ms) only if a refresh never falls into one frame: a full refresh is about 101 ms, 2.5 frames. It needs the refresh spread over frames pipe by pipe or the smaller blocks of WP-PERF item 4;
+   - N_p = 4 is out of reach on one core without item 4.
+
+   N_p = 2 stays the initial value, conditional on WP-PERF items 2 and 3; N_p = 1 is the fallback. These are projections on the benchmark host for a model without heat structures, friction or IF97. WP-PERF reports the frame cost for N_p = 1, 2, 3 on the reference core of §3 after its items 2 and 3, and the value is then fixed by the rule: the largest N_p that meets §3 there.
 3. The element count is not lowered for speed. It is set by the geometry (element boundaries at area jumps, junctions, structure ends, D51) and by `h_max`. A coarser production mesh is a different model with its own offline package (ADR 0053) and is not excluded, but is not the default.
 4. **Accuracy of the production profile.** The offline tool solves the steady state on the production discretization itself (ADR 0053 §2) and reports, for every class P quantity of D21, the difference to the verification-profile value. The 1 % claim of D21 is a claim of the verification profile. The production profile states its own figures, and a production value outside the D21 tolerance is reported as such, not hidden.
-5. Acoustics are not resolved in the production profile (acoustic CFL of the order of 10² to 10³ at 100 ms). The implicit slab damps them. Water hammer and other pressure-wave cases are verification-profile cases.
+5. Acoustics are not resolved in the production profile (acoustic CFL of the order of 10² at 40 ms on the primary network). The implicit slab damps them. Water hammer and other pressure-wave cases are verification-profile cases.
 
 ### 3. Targets
 
-These are the numbers the user may override. They are engineering judgement.
+Four of these are **user decisions** of 2026-12-17 and are marked (U). The rest is engineering judgement that the user may override.
 
 | Quantity | Target |
 |---|---|
-| Frame period Δt_f | 100 ms; an input, intended range 50 to 200 ms |
-| Mean wall time per frame, one core | ≤ 0.5 Δt_f over each scenario of the milestone |
-| Worst wall time of any frame | ≤ Δt_f |
+| Hardware (U) | one core of a typical consumer PC or laptop ("Typical PC and laptop"), not of a workstation or server |
+| Frame period Δt_f (U) | 40 ms ("25 Hz"); an input of the profile |
+| Mean wall time per frame | ≤ 0.5 Δt_f = 20 ms over each scenario of the milestone |
+| Worst wall time of any frame | ≤ Δt_f = 40 ms |
 | Frames that end `degraded` | counted and reported per scenario; 0 in the RT1 scenarios |
 | Frames without a returned state | 0, always |
+| RT3: breaks and two-phase flow in the primary (U) | always returns; speed reported, not a target ("Always returns, speed reported") |
+| RT2 missed on one core after WP-PERF (U) | the target relaxes ("Relax the target"); serial stays (§9) |
 
 The factor 0.5 leaves the other half of the frame to whatever else the simulator runs and gives a 2× fast-time mode.
+
+**Hardware and the benchmark host.** Every time in this record was measured on a shared 2.1 GHz Xeon core under a load average of 9 to 20. A current laptop core is expected to be faster than that, so the figures are a conservative proxy, but this is an expectation and not a measurement. WP-PERF declares a reference laptop-class machine (model, core, compiler, flags) and reports every figure of its harness on one core of it; the targets are judged there and nowhere else.
+
+**Are 0.5 and 1 frame consistent with the evidence at 40 ms?** The mean target is consistent with the projection with a held factorization (2.5, 5, 11 ms for N_p = 1, 2, 3) and inconsistent with the code as it is (33 ms at N = 1). The worst-case target is kept, with one inconsistency stated: the counted worst case of the chain of §5 with the initial budgets of §4.5 does not fit 40 ms at N_p = 2. Level 0 alone, run to its full budget of 8 Newton iterations with 10 Krylov iterations each, is about 31 ms by the unit costs of E1, and a refresh adds 21 ms. At N_p = 1 the same is about 11 ms and 3 ms. The target does not give way here; the budgets do: WP-RT sets them from the unit costs on the reference core so that the counted worst case of the whole chain is at most one frame, and N_p falls to 1 if no such budget leaves the chain useful.
 
 Milestones:
 
 | Milestone | Model | Scenarios | Status of the target |
 |---|---|---|---|
 | RT1 | the M1 model, production profile | null transient from a loaded snapshot; trip of one and of four pumps with coastdown; reactor trip; a valve stroke; a 10 % step in secondary heat removal | required |
-| RT2 | the M2 model (boiling secondary side, two-phase pressurizer) | the RT1 set; loss of feedwater; a pressurizer in-surge and out-surge | required; D11 re-examined here (§9) |
-| RT3 | breaks (D18) and two-phase flow in the primary | small break through a critical-flow junction; double-ended break through open ends | robustness required (§5, §6); the real-time factor is reported, not promised |
+| RT2 | the M2 model (boiling secondary side, two-phase pressurizer) | the RT1 set; loss of feedwater; a pressurizer in-surge and out-surge | required; if missed on one core after WP-PERF, the target relaxes (user decision, §9) |
+| RT3 | breaks (D18) and two-phase flow in the primary | small break through a critical-flow junction; double-ended break through open ends | always returns (§5, §6); speed reported (user decision) |
 
 ### 4. A budget is a resource limit
 
@@ -142,7 +156,7 @@ Milestones:
 2. A **budget** limits work: Newton iterations per attempt, Krylov iterations per Newton iteration, preconditioner refreshes per frame, subdivision depth, certificate boxes (D25). It is a path parameter in the sense of D24 §2: it cannot change which iterates are accepted as `converged`. It is listed in `docs/solver.md` with its value, a result says when a budget ended an attempt, and no test asserts a tuned value.
 3. Budgets are **counted, not timed**. The wall clock never steers the solver. Two runs of the same scenario on the same build give the same states, whatever the load of the machine. The wall-clock bound of §3 follows from the counted budget times the unit costs measured on the target hardware (WP-PERF), and the driver reports the measured wall time and the overruns of every frame.
 4. What a budget may do that a tolerance may not: end an attempt early. What it may not do: turn the iterate at which it ended into a converged one. The iterate goes to the next level of §5 or is accepted only under the name `degraded`.
-5. Initial values of the production profile, from E2 and E3 at a 100 ms frame (1 to 2 Newton iterations with smooth data, up to 10 after the jump at the nodes; 1 to 4 Krylov iterations), to be replaced by WP-RT with its own measurements: 8 Newton iterations per attempt, 10 Krylov iterations per Newton iteration, one refresh per frame at level 1, subdivision depth 2. KINSOL's 200 iterations stay the limit of the verification profile.
+5. Initial values of the production profile, from E2 and E3 at slabs of 10 to 100 ms (1 to 2 Newton iterations with smooth data, up to 10 after the jump at the nodes; 1 to 4 Krylov iterations), to be replaced by WP-RT with its own measurements and under the worst-case rule of §3: 8 Newton iterations per attempt, 10 Krylov iterations per Newton iteration, one refresh per frame at level 1, subdivision depth 2. KINSOL's 200 iterations stay the limit of the verification profile.
 
 ### 5. Every frame returns a state: the chain
 
@@ -176,15 +190,17 @@ The frame driver advances the model by exactly Δt_f per call and returns a stat
    - the cost of that frame is within §3.
 4. The same holds for the D17 quantity T = |J| U, which today needs one extra Jacobian assembly per slab (E3). The production profile needs T from the linearization that the preconditioner holds. Whether D17 allows a T that is one or more frames old is put to the same ruling on #91; until it is answered WP-PERF measures both.
 
+5. **Answered** (ADRs 0054 and 0055, merged after this record). The residual scale gets one factor per field (ADR 0054), which removes the stall of the first slab; a strong jump then ends the DG attempt early and the low-order rows take the slab, and a frame that exceeds its budget leaves through the chain (ADR 0055 §8). No ramp is a library default. In the production profile T may be the one stored with the held linearization, with its age reported per frame; WP-PERF measures the effect and the permission is confirmed or withdrawn with that number (ADR 0054 §5). Items 3 and 4 above are kept as the questions that were asked.
+
 ### 7. Interaction with earlier decisions
 
 | Decision | Effect |
 |---|---|
-| D2 | Unchanged. The implicit slab is what allows a 100 ms frame at an acoustic CFL of several hundred (E2). |
-| D11 serial | Stands for RT1. See §9. |
+| D2 | Unchanged. The implicit slab is what allows a 40 ms frame at an acoustic CFL of about one hundred (E2, E3). |
+| D11 serial | Stands, unconditionally (user decision). See §9. |
 | D15 | Unchanged. |
 | D16 | Unchanged; §4 states why a budget is not a tolerance. |
-| D17 | Not amended here. Two requirements are passed to the ruling on #91 (§6.3, §6.4). |
+| D17 | Not amended here. Two requirements were passed to the ruling on #91 (§6.3, §6.4) and are answered by ADRs 0054 and 0055 (§6.5). |
 | D19 | Unchanged, and now also a property of every returned state: the driver never returns an inadmissible state, and the terminal step is cut to the admissible set. `extended` states are counted per frame as before. |
 | D24 | §1, §2, §5, §6 unchanged. §3 (recovery in `march()`) is the verification profile; the production profile uses the chain of §5, in which subdivision is a level and the PTC retry is absent. One status is added for the frame driver only: `degraded`, for which `converged()` is false. D24's cap of 5 subdivision levels stays the upper limit of the budget. |
 | D25 | Unchanged as a rule (only exact conditions flag). In the production profile the a-posteriori loop is bounded: one re-solve per level, sticky flags as now, and an undecided certificate goes to the low-order rows as D25 already says. The cost of a failed DG attempt is bounded by the Newton budget instead of KINSOL's 200 iterations. |
@@ -192,14 +208,14 @@ The frame driver advances the model by exactly Δt_f per call and returns a stat
 | D29 | The `roundoff` level is a verification and offline level. The production profile runs the default level. The algebraic error of the default level (about 10⁻⁷ at N = 4, ADR 0029) is far below anything a simulator shows. |
 | D41 | A design brief also states the cost of what it adds to the frame path (evaluations per call, whether a loop inside has a fixed bound). |
 | D42 | The performance job of §8 reports and never gates. |
-| Issues #108, #139 | Reuse of the linearization and the factorization across slabs becomes the first item of WP-PERF and a requirement of the production profile, not a P2 follow-up. |
+| Issues #108, #139 | Reuse of the linearization and the factorization across slabs is mandatory for the production profile at a 40 ms frame (no degree meets the target without it) and is the first solver item of WP-PERF, not a P2 follow-up. |
 | EOS choice (D4, D34) | The cost per evaluation and the existence of a fixed bound on inner iterations are criteria of the (A)/(B) decision. Candidate (B) solves for T by an inner Newton iteration; an inner iteration in the frame path needs a counted bound and a defined result when the bound is reached. |
 
 ### 8. Work packages
 
 | WP | Content | Starts | Needed for |
 |---|---|---|---|
-| WP-PERF | (1) benchmark harness `benchmarks/rt` from the evidence sources of this record: unit costs per element (residual, J v, assembly, factorization, solve), frame cost on `primary.net`, a forced worst-case frame; a CI job that publishes the table as an artifact and a job summary and never fails on a number; (2) one linearization per Newton iterate shared by scaling, preconditioner and J v, with J v from the tangent kernel; (3) reuse of the factorization across slabs with a counted refresh policy (#108), including a refresh spread over frames pipe by pipe; (4) block factorization cost: the τ-decoupled preconditioners of T7 (`TauMeanLinearization` exists), which replace a block of m (N+1)² by blocks of m (N+1); (5) allocation-free frame path; (6) data layout and vectorization of the element kernels, last, since the residual is under 2 % | now | RT1 |
+| WP-PERF | (1) benchmark harness `benchmarks/rt` from the evidence sources of this record: unit costs per element (residual, J v, assembly, factorization, solve), frame cost on `primary.net`, a forced worst-case frame; every figure reported on one core of a declared reference laptop-class machine (§3); a CI job that publishes the table as an artifact and a job summary and never fails on a number; (2) one linearization per Newton iterate shared by scaling, preconditioner and J v, with J v from the tangent kernel; (3) **mandatory**: reuse of the factorization across slabs with a counted refresh policy (#108), including a refresh spread over frames pipe by pipe; (4) block factorization cost: the τ-decoupled preconditioners of T7 (`TauMeanLinearization` exists), which replace a block of m (N+1)² by blocks of m (N+1); (5) allocation-free frame path; (6) data layout and vectorization of the element kernels, last, since the residual is under 2 % | now | RT1 |
 | WP-OFFLINE | model package and IC snapshot of ADR 0053: the offline tool, the loader, the validation at load | when the M1 driver (PR #153) can write a certified state | RT1 |
 | WP-ROB | (1) the first frame after discontinuous data: implementation of the ruling on #91, with the requirements of §6.3; (2) theory note and implementation of the terminal step; (3) failure-cost bounds: the Newton budget on DG attempts, the bounded a-posteriori loop; (4) an operator-action test set on a small network (trip, stroke, break opening) that reports the level of §5 reached per frame; (5) a guard on every callback so that no exception leaves a frame (the unguarded scaling hook noted in the review of #148) | item 1 now, with #91; the rest with WP-RT | item 1: L3 gate and RT1; rest: RT1 |
 | WP-RT | the frame driver: profile, budgets, the chain of §5, statuses and counters, input sampling at frame boundaries, wall-time report, the RT1 scenario set | after WP-PERF items 1 to 3 and WP-OFFLINE | RT1, RT2 |
@@ -217,21 +233,23 @@ M2 ─────────────────────────�
 
 ### 9. Serial (D11)
 
-D11 stands. The evidence: the single-phase network is within a factor 1.3 of real time at N = 2 before any of the items of WP-PERF, and the projected frame cost with a held factorization is a twentieth of the frame.
+D11 stands, without a condition. This is a user decision: if the M2 model misses §3 on one core after WP-PERF, **the target relaxes, not the threading**. Nothing is built for threads, and no later milestone reopens the question by itself.
 
-D11 is re-examined at RT2 with measured data. The M2 model adds two-phase elements whose set-up costs 0.9 ms (N = 1) to 36 ms (N = 3) per element (E1), heat structures and the IF97 surrogates, none of which is in E3. If RT2 misses §3 on one core after WP-PERF items 2 to 4, the question goes to the user: relax the target, lower N_p, or allow threads. The network solver already factorizes pipe by pipe with a Schur complement on the nodes, so the pipes are independent work. Nothing is built for threads before that decision.
+What relaxing means is fixed here so that it is not improvised at RT2. The order is: first N_p is lowered to 1; then the mean and worst-case factors are raised and the achieved figures are stated in the RT2 report; the frame period of 25 Hz is the user's and is changed only by the user. A relaxed RT2 is reported as relaxed, with the measured mean and worst frame time on the reference core.
+
+The evidence that this is not hopeless for RT1: with a held factorization the projected frame cost of the single-phase network is 2.5 to 11 ms against 20 ms. The evidence that RT2 is at risk: the M2 model adds two-phase elements whose set-up costs 0.9 ms (N = 1) to 36 ms (N = 3) per element (E1), heat structures and the IF97 surrogates, none of which is in E3.
 
 ## Alternatives considered
 
 - **A wall-clock deadline that cuts the solve.** Rejected: the result of a run would depend on the load of the machine, a scenario could not be replayed, and a test could not assert anything about it. The counted budget gives the same bound once the unit costs are known.
 - **A looser `fnormtol` in the production profile.** Rejected: it is a hand-picked tolerance (D16), it changes what `converged` means between profiles, and E2 shows that the tolerance is not what costs time (1 to 2 Newton iterations per smooth slab).
-- **Explicit or semi-implicit time stepping for speed.** Rejected: the acoustic CFL limit is 0.4 ms on this network, 250 steps per frame; D2 stands.
+- **Explicit or semi-implicit time stepping for speed.** Rejected: the acoustic CFL limit is 0.4 ms on this network, 100 steps per 40 ms frame; D2 stands.
 - **Returning the last Newton iterate when the budget ends.** Rejected as the terminal rule: an iterate of a failed nonlinear solve has no conservation property and may be inadmissible. The terminal step has a bounded cost and a stated property.
 - **Stopping the simulator on a failed frame, or holding the state until a retry succeeds.** Rejected: both are the stall the user rules out. Holding survives only as the θ = 0 end of the terminal step.
 - **Pseudo-transient retry inside a frame.** Rejected: up to 200 pseudo steps by default and no bound on its success (PR #145).
-- **One profile.** Rejected: N = 4 is 8 to 11 times slower than real time today (E3), before the `roundoff` level is added, and N = 2 with a budget cannot carry an order gate.
+- **One profile.** Rejected: N = 4 costs about 1 s per slab today (E3), 25 frames, before the `roundoff` level is added, and N = 2 with a budget cannot carry an order gate.
 - **Fewer elements instead of a lower degree.** Not the default: element boundaries are fixed by the geometry and by D51, and the block cost falls as (N+1)⁶ with the degree but only linearly with the element count.
-- **Parallelism now.** Rejected for now: the measured gap is closed more cheaply by not repeating assemblies and factorizations, and threads would hide that.
+- **Parallelism.** Rejected by the user's decision (§9). The measured gap is in any case closed more cheaply by not repeating assemblies and factorizations, and threads would hide that.
 - **A CI gate on performance.** Rejected: hosted runners are shared and their timing varies; a failing number would block merges for reasons unrelated to the change (D42). The job reports.
 
 ## Consequences
@@ -244,4 +262,5 @@ D11 is re-examined at RT2 with measured data. The M2 model adds two-phase elemen
 - Issue #92 (WP-CLOS): a closure in the frame path is an explicit function with a fixed operation count or a loop with a counted bound and a defined result at the bound; its cost per call is reported in the PR.
 - The (A)/(B) EOS decision reports the cost per evaluation in the slab and the iteration bound.
 - New issues: WP-PERF, WP-OFFLINE, WP-ROB, WP-RT.
-- Open for the user: the target hardware; the frame period and the factor 0.5; whether RT3 must be real time; whether serial must yield if RT2 misses the target; whether a `degraded` frame is acceptable in a training scenario or must stop it.
+- Decided by the user and recorded in §3 and §9: the hardware, the frame rate, the RT3 target, and what yields if RT2 misses.
+- Still open for the user, and not needed before WP-RT starts: whether a `degraded` frame is acceptable in a training scenario or must stop it (§5 keeps returning states and raises an alarm until this is answered); the operating points of the IC library and whether packages and snapshots must be portable between builds (ADR 0053).
