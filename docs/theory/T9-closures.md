@@ -12,7 +12,7 @@ Scope: two phases, liquid water $k=1$ and steam $k=2$, pre-CHF upflow in a heate
 |---|---|---|
 | T9-D1 | Wall heat has three channels: liquid sensible, vapour sensible, and a wall evaporation process $\mathsf W$ that creates vapour at the saturation enthalpy $h_2(p_2,T_s)$ with the two-pressure saturation temperature $T_s(p_1,p_2)$ (Def. 2.2, 2.3). Wall contact weights $w_1=\alpha_1/(\alpha_1+\alpha_{\rm dry})$, $w_2=\alpha_2(1-w_1)$. | Vapour created at its bulk enthalpy, or $T_s(p_1)$: both violate the entropy inequality (negative controls, §2). |
 | T9-D2 | Convection: the single-phase Nusselt function of WP-HS evaluated with the phase velocity $u_1$ (resp. $u_2$). No Martinelli parameter, no quality. | Chen's $F(X_{tt})$: needs flow quality, is not a function of the local BN state alone, and its usual fit is discontinuous (§3.2). |
-| T9-D3 | Nucleate boiling flux $q''_{nb}=B(p)\,(T_w-T_s)_+^{m(p)}$ added to convection without suppression factor. Baseline law: Gorenflo, as printed in [NUREG/IA-0522] for TRACE (read); the law of the M2 gate (D36). Thom and Jens–Lottes behind the same interface; Jens–Lottes is not admissible as the law of the M2 gate (D36). | Chen with suppression factor: database $\le35$ bar, under-predicts SG bundle boiling, and would require a negative fouling resistance to meet the DCD coefficient (§3.3, §7.2). |
+| T9-D3 | Nucleate boiling flux $q''_{nb}=B(p)\,(T_w-T_s)_+^{m(p)}$ added to convection without suppression factor. Baseline law: Gorenflo, as printed in [NUREG/IA-0522] for TRACE (read); the law of the M2 gate (D36). Thom and Jens–Lottes behind the same interface; Jens–Lottes is not admissible as the law of the M2 gate (D36); Thom is `not read`, may not be chosen as the law of M1 or M2 while so, and does not hold M2 (D76). | Chen with suppression factor: database $\le35$ bar, under-predicts SG bundle boiling, and would require a negative fouling resistance to meet the DCD coefficient (§3.3, §7.2). |
 | T9-D4 | Saturation cap: the part $h_c\psi_\delta(T_w-T_s)$ of the convective flux evaporates liquid at the wall; no onset-of-boiling offset and no net-vapour-generation switch. | All convective heat as liquid sensible heat: 3 K bulk liquid superheat at the channel exit and 1.5 % duty sensitivity to the interphase rate (§6). |
 | T9-D5 | Interfacial drag $F=C_i\lvert u_2-u_1\rvert(u_2-u_1)$ with $C_i=\alpha_1\alpha_2g\Delta\rho\,[\alpha_1^2/V_{gj}^2+\alpha_2^2/V_{dj}^2]$: sum of a bubbly/churn and a droplet/annular topology, no regime switch. Bundles: Bestion drift velocity. | Regime map with transition criteria: needs switches; drag on the profile-slip velocity $C_1u_2-C_0u_1$: not entropy-consistent (Prop. 5.2). |
 | T9-D6 | Interphase heat and mass transfer in the T2 form $(\mathsf T,\mathsf G)$ with $K^T=H_1H_2/(H_1+H_2)$, $\nu^G=(H_1+H_2)T_s^2/h_{fg}^2$, $e^I=\omega h_{1s}+(1-\omega)h_{2s}$, $\omega=H_2/(H_1+H_2)$; conductances $H_k$ from one length scale $d=c_d\,\ell_{\rm La}$, $c_d=2$. | Two-resistance interface model written directly as sources: equivalent to first order (Prop. 5.4) but its entropy sign is not guaranteed far from equilibrium. |
@@ -90,7 +90,7 @@ $m\ge2.61$, $2$, $4$ respectively over 1–15 MPa (`t9_smoothness.py`), so $q''_
 
 Evidence for the choice, at 6.895 MPa (`t9_correlations.py`), boiling coefficient $q''/\Delta T$ in kW/m²K:
 
-| $q''$ [kW/m²] | Gorenflo | Thom | Jens–Lottes | Forster–Zuber (Chen, $S=1$) |
+| $q''$ [kW/m²] | Gorenflo | Thom (`not read`) | Jens–Lottes | Forster–Zuber (Chen, $S=1$) |
 |---|---|---|---|---|
 | 50 | 19.8 | 21.8 | 12.8 | 20.6 |
 | 131.6 (SG mean, F1/area) | 37.1 | 35.4 | 26.5 | 33.4 |
@@ -98,7 +98,7 @@ Evidence for the choice, at 6.895 MPa (`t9_correlations.py`), boiling coefficien
 
 The law of the gate (Gorenflo, read) and two comparison laws (Thom, not read; Forster–Zuber with $S=1$, as printed in [Chen62]) agree within 11 % at the SG mean flux. Jens–Lottes is 29 % lower; the SG flux is at the low end of its data. With Chen's suppression factor ($S=0.14$ at $x=0.15$) the coefficient falls from 43.1 to 23.7 kW/m²K (convection included). [NUREG/IA-0106] (read) reports for RELAP5/MOD2, which uses Chen in the SG bundle, that the boiling coefficient is under-predicted, that the plant models needed more heat transfer area or a lower secondary pressure to match plant data, and cites an analysis in which Thom, Jens–Lottes and Rohsenow–Bergles fall within the plant uncertainty and Chen with $S=1$ agrees well. Chen's own water data cover 8–505 psia [Chen62] (read). §7.2 adds a test that is independent of these reports: only the laws without suppression leave a non-negative fouling resistance under the DCD coefficient.
 
-**Decision T9-D3.** Total wetted-wall flux $=h_c(T_w-T_1)+q''_{nb}$, plain superposition, Gorenflo as baseline. The law is a run-time choice among the three; results at M2 are reported with the law named. Under D36 the M2 gate uses Gorenflo; the fouling resistance is also reported with Thom; Jens–Lottes is not admissible for the gate.
+**Decision T9-D3.** Total wetted-wall flux $=h_c(T_w-T_1)+q''_{nb}$, plain superposition, Gorenflo as baseline. The law is a run-time choice among the three; results at M2 are reported with the law named. Under D36 the M2 gate uses Gorenflo; the fouling resistance is also reported with Thom, printed as a comparison column labelled `not read` (D76: Thom is not on the path of a gate and does not hold M2); Jens–Lottes is not admissible for the gate.
 
 ### 3.4 Partition with saturation cap (T9-D4)
 
@@ -194,7 +194,7 @@ Sensitivities with the primary temperature imposed ($T_p-T_s=17$ K through the p
 
 | Change | Duty | Exit quality | Mean void | Fluid mass | Pressure drop |
 |---|---|---|---|---|---|
-| boiling law Thom | +0.21 % | +0.0007 | +0.0002 | −0.05 % | −0.0 % |
+| boiling law Thom (`not read`) | +0.21 % | +0.0007 | +0.0002 | −0.05 % | −0.0 % |
 | boiling law Jens–Lottes | −6.98 % | −0.0223 | −0.0205 | +4.79 % | +2.1 % |
 | convective coefficient ×0.7 | −1.19 % | −0.0037 | −0.0012 | +0.29 % | −0.0 % |
 | convective coefficient ×1.3 | +1.13 % | +0.0035 | +0.0012 | −0.30 % | −0.0 % |
@@ -248,7 +248,7 @@ With the assumed pitch the bundle holds about 21,000 kg, 21 % of F7. Drag ×0.5 
 
 | Closure | Enters at M2 through | Size against the 1 % / 0.33 K tolerances | Status |
 |---|---|---|---|
-| Nucleate boiling law (T9-D3) | $U$, hence calibrated fouling | 0.1 % of $U$ (Thom) to 6.8 % (Jens–Lottes) | Gorenflo is the law of the gate (D36); fouling also reported with Thom |
+| Nucleate boiling law (T9-D3) | $U$, hence calibrated fouling | 0.1 % of $U$ (Thom) to 6.8 % (Jens–Lottes) | Gorenflo is the law of the gate (D36); fouling also reported with Thom, labelled `not read` (D76) |
 | Convection (T9-D2) | $U$ | about 1.2 % of duty per 30 % | absorbed by fouling |
 | Saturation cap (T9-D4) | duty, void | 2.55 % of duty if dropped | fixed by decision |
 | Interphase conductances, $c_d$ (T9-D6) | void, inventory | 0.2 % duty, 0.3–0.4 % of F7 per decade | reported constant, not calibrated |
@@ -314,7 +314,7 @@ Requirements passed to WP-VOL2: (1) $y_{co}$, $y_{cu}$, $K_{sep}$ are inputs wit
 1. Implement the functions of `t9_common.py` as the reference: `wall_weights`, `h_conv`, `NB_LAWS`/`q_nb`, `onset_superheat`, `soft_plus`, `wall_heat`, `wall_friction`, `drag_coeff`, `interphase_conductances`, `t2_rates_from_conductances`, `xg_affinity`, `ts2`; each with exact derivatives with respect to the BN state and $T_w$ (T7), verified against finite differences.
 2. $T_s(p_1,p_2)$ by Newton on $g_1=g_2$ with the implicit derivatives of Def. 2.2; with the runtime EOS surrogate the saturation pair must be the one of that surrogate, so that Prop. 2.4 holds exactly. Prop. 2.4 assumes $c_p>0$ along the isobar, which holds for `in_table` states; `extended` surrogate states can have $c_v\le0$ or $(\partial p/\partial\rho)_T\le0$ (#72 build report), so the bound is claimed for `in_table` states only. At the M2 secondary state (6.9 MPa) the pair lies outside the transition bands; at the pressurizer (15.513 MPa) the surrogate pair is within 0.5 mK of IF97 region 4 (D35 measurement, PR #122).
 3. The process $\mathsf W$ with the stoichiometry of Def. 2.3 (vapour at $h_{2s}$ and $u_1$), and $e^I$ of Prop. 5.4 with saturation enthalpies.
-4. Run-time choices, each recorded in the output: boiling law (Gorenflo, Thom, Jens–Lottes), $\Phi$, $c_d$, bundle or pipe drift velocity, $\delta_c$.
+4. Run-time choices, each recorded in the output: boiling law (Gorenflo, Thom, Jens–Lottes; Thom may not be the law of M1 or M2 while `not read`, D76), $\Phi$, $c_d$, bundle or pipe drift velocity, $\delta_c$.
 5. Tests: the published values of `t9_correlations.py`; the entropy sign of each source and of the groups of Prop. 3.4 on random states including metastable ones; the negative controls; sources per $\alpha_k$ bounded down to $\alpha_{\min}$; the channel problem of §6 with its balances and the exit quality against the energy balance.
 6. For M2: report the calibrated fouling resistance with each boiling law, and the level with the drag law named.
 
