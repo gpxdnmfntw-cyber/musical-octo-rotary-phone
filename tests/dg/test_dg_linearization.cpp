@@ -11,6 +11,7 @@
 
 #include "stdg/dg/dg.hpp"
 #include "stdg/dg/euler_law.hpp"
+#include "stdg/dg/subcell_slab.hpp"
 #include "test_util.hpp"
 
 using namespace stdg;
@@ -137,6 +138,94 @@ STDG_TEST(held_preconditioner_and_held_terms) {
   const Run c = run(P::block_jacobi, S::held, true, 4);
   STDG_CHECK(c.converged);
   STDG_CHECK(c.lin.scaling_recomputed == c.slabs);
+}
+
+STDG_TEST(invalidation_after_a_change_of_dt_recomputes_the_terms) {
+  // PR #162 review B1: a held T or a held factorization must not outlive the system it was
+  // taken from. After set_dt, invalidate_preconditioner() and invalidate_linearization() make
+  // the next solve start from a fresh setup with T assembled at its own predictor.
+  auto s = water_pipe(12);
+  s.set_dt(0.1);
+  SlabSystem sys;
+  sys.add(s);
+  solver::KinsolOptions ko;
+  ko.reuse.hold = true;  // the subject of the test (the default is no reuse)
+  solver::Context ctx;
+  solver::KinsolSolver kin(ctx, sys.problem({SlabSystem::Preconditioner::line, true,
+                                             SlabSystem::ScalingSource::held}), ko);
+  std::vector<real> U(static_cast<std::size_t>(sys.size()));
+  auto step = [&] {
+    s.initial_guess(U);
+    const auto r = kin.solve(U);
+    STDG_CHECK(r.converged());
+    s.accept(U);
+    return r;
+  };
+  step();
+  step();
+  const auto before = sys.linearization_stats();
+  STDG_CHECK(before.scaling_held == 1);  // the second slab took T from the first slab's setup
+  STDG_CHECK(kin.holds_preconditioner());
+
+  s.set_dt(0.05);
+  kin.invalidate_preconditioner();
+  sys.invalidate_linearization();
+  STDG_CHECK(!kin.holds_preconditioner());
+  const auto r = step();
+  const auto after = sys.linearization_stats();
+  STDG_CHECK(after.invalidations == before.invalidations + 1);
+  STDG_CHECK(after.scaling_recomputed == before.scaling_recomputed + 1);
+  STDG_CHECK(after.scaling_held == before.scaling_held);
+  STDG_CHECK(r.stats.held_starts == 0);
+  STDG_CHECK(after.shared == before.shared + 1);  // the fresh setup factorizes T's assembly
+
+  // The next slab at the new dt holds again.
+  const auto r2 = step();
+  STDG_CHECK(r2.stats.held_starts == 1);
+  STDG_CHECK(sys.linearization_stats().scaling_held == after.scaling_held + 1);
+}
+
+STDG_TEST(subcell_march_invalidates_on_flag_and_dt_changes) {
+  // march_subcell with a held preconditioner (PR #162 review B1): troubled flags and halve_dt
+  // change the system between solves on one solver; every change invalidates the held
+  // factorization and linearizations, and the march accepts the same slabs as without reuse.
+  constexpr std::size_t M = 3;
+  constexpr index_t K = 16;
+  auto march = [](bool hold, bool halve, index_t steps, real dt, int max_iter) {
+    solver::Context ctx;
+    SubcellScalarSlab<Burgers, M> s(Burgers{}, PeriodicMesh{K, 1.0, 0.0});
+    s.set_initial_project([](real x) { return 0.5 + std::sin(2 * pi * x); });
+    const auto [lo, hi] = s.data_range();
+    s.set_admissible_range(lo, hi);
+    SubcellMarchOptions mo;
+    mo.kinsol.reuse.hold = hold;  // the subject of the test (default: no reuse)
+    mo.kinsol.reuse.krylov_budget = hold ? 10 : 0;
+    if (halve) {
+      // as recovery_ptc_retry_and_subdivision in test_dg_subcell: force subdivision (D16 override,
+      // reason: the test needs the halve_dt path)
+      mo.kinsol.ptc.mode = solver::PtcMode::off;
+      mo.ptc_retry = false;
+      mo.halve_dt = true;
+    }
+    if (max_iter > 0) mo.kinsol.max_iterations = max_iter;  // D16 override, same reason
+    const SubcellMarchStats st = march_subcell(ctx, s, steps, dt, mo);
+    std::printf("  subcell hold=%d halve=%d: converged %d slabs %ld solves %ld FV element-slabs %ld "
+                "subdivisions %ld invalidations %ld\n",
+                hold ? 1 : 0, halve ? 1 : 0, st.converged ? 1 : 0, static_cast<long>(st.slabs),
+                st.solves, st.troubled_element_slabs, st.subdivisions, st.invalidations);
+    return st;
+  };
+  // Shock forms at t = 1/(2 pi): flags appear and are released between solves.
+  const auto a = march(false, false, 20, 0.02, 0);
+  const auto b = march(true, false, 20, 0.02, 0);
+  STDG_CHECK(a.converged && b.converged);
+  STDG_CHECK(b.slabs == a.slabs);
+  STDG_CHECK(b.troubled_element_slabs > 0);
+  STDG_CHECK(b.invalidations > 0);
+  // Subdivision: dt changes between solves on the same solver.
+  const auto c = march(true, true, 1, 0.2, 6);
+  STDG_CHECK(c.converged && c.subdivisions > 0);
+  STDG_CHECK(c.invalidations >= c.subdivisions);
 }
 
 int main() { return stdg::test::run_all(); }

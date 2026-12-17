@@ -297,7 +297,11 @@ preconditioner, and after a failed linear solve (`kinsol.c` `KINLinSolDrv`, `KIN
 
 `SolveStats` reports `held_starts`, `budget_refreshes` and `failure_refreshes`, and
 `dg::MarchStats` sums them. `KinsolSolver::invalidate_preconditioner()` forgets the held
-factors; call it when the system changes in a way the caller knows of (time step, topology).
+factors; call it when the system changes in a way the caller knows of (time step, topology,
+troubled flags). `SlabSystem::invalidate_linearization()` drops the held linearizations of the
+system (the shared scaling assembly and the Jacobian a held T is taken from); call both.
+`dg::march_subcell` does so whenever it changes the flags, the start encoding or the slab size
+(`halve_dt`).
 
 **Shared linearization** (`dg::SlabSystem`, always on): the D17 scaling assembles J(u₀) for
 T. A preconditioner setup at bitwise the same u factorizes that assembly instead of assembling
@@ -308,7 +312,9 @@ and the source of T.
 **Source of T** (`SlabSystem::ProblemOptions::scaling_source`, `MarchOptions::scaling_source`):
 `recompute` (default) assembles J(u₀) at every solve, as D17 states. With `held`, T = |J_s| U(u₀),
 where J_s is the unfactorized linearization of the last preconditioner setup. The ruling on #91
-(ADR 0052 §6.4) decides whether that is allowed. Until then the harness measures both.
+(ADR 0052 §6.4) decides whether that is allowed. A held T changes `f_scale`, the scaling of
+KINSOL's stopping test, so it changes what is accepted: it is not a path parameter (D24 §2).
+Until the ruling the harness measures both and the default stays `recompute`.
 
 Benchmarks: `benchmarks/perf/` (`bench_perf`), run by the workflow `perf.yml`, which reports
 and never gates (D42).

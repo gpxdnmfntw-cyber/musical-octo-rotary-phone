@@ -163,6 +163,7 @@ public:
     long shared = 0;              ///< setups that factorized the scaling's assembly at the same u
     long scaling_recomputed = 0;  ///< component scalings with T from an assembly at u0
     long scaling_held = 0;        ///< component scalings with T from a held linearization
+    long invalidations = 0;       ///< calls of invalidate_linearization()
   };
   struct ProblemOptions {
     Preconditioner preconditioner = Preconditioner::block_jacobi;
@@ -170,7 +171,10 @@ public:
     /// tangent is linearized at the current iterate with fixed branches (T1 C10); a
     /// difference quotient differentiates max(), |.|, Godunov cases across their kinks.
     bool exact_jv = true;
-    /// Source of T in the D17 scaling. Path parameter (D24 §2): T enters f_scale only.
+    /// Source of T in the D17 scaling. NOT a path parameter (D24 §2): T enters f_scale, the
+    /// scaling of KINSOL's stopping test, so `held` changes the D17 acceptance scaling and
+    /// with it what is accepted. Whether that is allowed is pending the ruling on #91 (R2 of
+    /// #154, ADR 0052 §6.4); until then use only the default `recompute` outside benchmarks.
     ScalingSource scaling_source = ScalingSource::recompute;
   };
   /// Nonlinear problem for KINSOL. Captures `this` (the system must outlive the solver).
@@ -180,6 +184,13 @@ public:
   [[nodiscard]] solver::NonlinearProblem problem(ProblemOptions opt) const;
 
   [[nodiscard]] const LinearizationStats& linearization_stats() const noexcept { return lstats_; }
+
+  /// Drop every kept or held linearization: the scaling assembly shared with the next setup,
+  /// the held line factorizations and element blocks used for a held T. Call it, together
+  /// with solver::KinsolSolver::invalidate_preconditioner(), whenever the system changes
+  /// between solves (time step, troubled flags, degree, boundary type): the next scaling then
+  /// recomputes T at its initial guess (ScalingSource::held included).
+  void invalidate_linearization() const noexcept;
 
 private:
   /// D17 scaling of component c at u0 (see SlabComponent::magnitude); false if c does not

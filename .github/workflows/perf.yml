@@ -5,10 +5,11 @@
 
 name: perf
 
+# No push trigger: a run on the integration branch must not be read as its CI state
+# (tools/ci/merge_ready.sh reads ci.yml only; PR #162 review B3). Run it on the integration
+# branch by hand (workflow_dispatch) for a reference report.
 on:
   pull_request:
-  push:
-    branches: ["claude/serene-cray-nyaihk"]
   workflow_dispatch:
 
 concurrency:
