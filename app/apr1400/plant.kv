@@ -1,0 +1,334 @@
+# APR1400 public plant data for the stdg steady-state model (WP-DATA, issue #79).
+#
+# Format: plain text, one entry per line:
+#     key = value | unit | source | note
+# Lines starting with '#' and blank lines are ignored. Fields are separated by ' | '.
+#   value   a number, a word, or the literal  not_public  (looked for, not in the sources named in README.md)
+#   unit    SI unit, '-' for dimensionless, 'text' for a descriptive value
+#   source  <id> p.<page> T<table> or S<section> (ids below; the full citation is in README.md);
+#           'derived' means computed here from the entries named in the note, not read from a document.
+# Values are converted to SI; the DCD gives them in metric and US units, the metric value is used
+# (pressures in kg/cm2A are converted: 1 kg/cm2 = 98066.5 Pa).
+# The reference elevation of the DCD RCS geometry is the reactor vessel nozzle centreline, z = 0.
+# Steady-state TARGET values (power, temperatures, flows, pressures) are NOT repeated here: see
+# app/apr1400/validation/steady-state.md.
+#
+# Source ids (all NRC public documents, DCD Tier 2 Revision 3, August 2018):
+#   D1   Chapter 1  ML18228A648    D4   Chapter 4  ML18228A651    D5   Chapter 5  ML18228A652
+#   D10  Chapter 10 ML18228A657    D15  Chapter 15 ML18228A662
+#   D5r0 Chapter 5, Revision 0 (December 2014) ML15006A044        FSER5 ML18211A569 (Chapter 5 FSER)
+
+# ---------------------------------------------------------------- RCS layout
+rcs.loops                       = 2            | -   | D5 p.5.1-1 S5.1.2 and D1 T1.3-1 (9 of 13) p.1.3-10 | two heat transfer loops, one SG each
+rcs.hot_legs                    = 2            | -   | D5 p.5.4-30 S5.4.3.2        | one per loop
+rcs.suction_legs                = 4            | -   | D5 p.5.4-30 S5.4.3.2        | two per loop, SG outlet nozzle to RCP suction
+rcs.discharge_legs              = 4            | -   | D5 p.5.4-30 S5.4.3.2        | "cold legs": RCP discharge to RV inlet nozzle
+rcs.rcps                        = 4            | -   | D5 p.5.4-90 T5.4.1-1        | two per loop
+rcs.pressurizer_loop            = 2            | -   | D5 p.5.1-2..3 S5.1.1        | surge line joins the hot leg of Loop 2
+rcs.spray_lines_to_cold_legs    = 2            | -   | D5 p.5.4-67 S5.4.10.2.1     | spray taken from two RCP discharge legs
+rcs.design_pressure             = 1.7237e7     | Pa  | D5 p.5.1-6 T5.1.1-1         | 175.8 kg/cm2A = 2500 psia (design, not operating)
+rcs.design_temperature          = 616.45       | K   | D5 p.5.1-6 T5.1.1-1         | 343.3 C (pressurizer 371.1 C)
+rcs.total_water_volume          = 453.4        | m3  | D5 p.5.1-6 T5.1.1-1         | with pressurizer, cold; Rev 0 gave 455.3 (D5r0 T5.1.1-1)
+rcs.volume.reactor_vessel       = 164.48       | m3  | D5 p.5.1-8 T5.1.1-3         | cold 21 C; Rev 0 gave 166.3
+rcs.volume.steam_generator      = 86.81        | m3  | D5 p.5.1-8 T5.1.1-3         | each, without tube plugging, cold; T5.4.2-1 gives 86.84 at 20 C
+rcs.volume.rcp                  = 3.26         | m3  | D5 p.5.1-8 T5.1.1-3         | each
+rcs.volume.pressurizer          = 67.96        | m3  | D5 p.5.1-8 T5.1.1-3         | total internal
+rcs.volume.hot_leg              = 3.84         | m3  | D5 p.5.1-8 T5.1.1-3         | each; also D4 p.4.4-39 T4.4-8
+rcs.volume.cold_leg             = 6.23         | m3  | D5 p.5.1-8 T5.1.1-3         | each, suction leg + discharge leg (3.53 + 2.70 per T4.4-8 is 6.23)
+rcs.volume.surge_line           = 1.17         | m3  | D5 p.5.1-8 T5.1.1-3         | nominal; Rev 0 gave 1.3
+rcs.volume.spray_line           = 0.45         | m3  | D5 p.5.1-8 T5.1.1-3         | Rev 0 gave 0.5
+rcs.volume.check_sum            = 453.3        | m3  | derived                     | 164.48 + 2*86.81 + 4*3.26 + 67.96 + 2*3.84 + 4*6.23 + 1.17 + 0.45 = 453.3, agrees with the stated 453.4 (cold leg volume is per suction+discharge pair)
+
+# hot leg (RV outlet nozzle -> SG inlet nozzle), per loop
+hot_leg.id                      = 1.0668       | m   | D5 p.5.4-30 S5.4.3.2; D1 p.1.3-10 T1.3-1 | 42 in internal diameter
+hot_leg.length                  = 4.3          | m   | D4 p.4.4-39 T4.4-8          | "flow path length"
+hot_leg.flow_area               = 0.89         | m2  | D4 p.4.4-39 T4.4-8          | minimum flow area; pi/4 ID^2 = 0.8938
+hot_leg.top_elevation           = 0.73         | m   | D4 p.4.4-39 T4.4-8          | outer envelope, reference: RV nozzle centreline
+hot_leg.bottom_elevation        = -0.53        | m   | D4 p.4.4-39 T4.4-8
+hot_leg.volume                  = 3.84         | m3  | D4 p.4.4-39 T4.4-8
+hot_leg.elbows_35deg            = 1            | -   | D4 p.4.4-37 T4.4-6          | 2 elbows 35 deg, 106.68 cm, R 160.02 cm for the two loops (one per hot leg is derived)
+hot_leg.elbow_35deg.radius      = 1.6002       | m   | D4 p.4.4-37 T4.4-6
+hot_leg.surge_nozzle_position   = not_public   | m   | D5 S5.4.3, S5.4.10; D4 T4.4-8 | distance of the surge nozzle from the RV along the Loop 2 hot leg
+hot_leg.roughness               = 5e-5         | m   | assumed                     | 0.05 mm, wall roughness of the clad pipe is not public (D5 S5.4.3, D4 S4.4); assumption U2 of ADR 0023, used for the hot, suction and discharge legs and the surge line
+
+# suction leg (SG outlet nozzle -> RCP suction), 2 per loop
+suction_leg.id                  = 0.762        | m   | D5 p.5.4-30 S5.4.3.2; D1 p.1.3-10 T1.3-1 | 30 in
+suction_leg.length              = 7.67         | m   | D4 p.4.4-39 T4.4-8
+suction_leg.flow_area           = 0.46         | m2  | D4 p.4.4-39 T4.4-8          | pi/4 ID^2 = 0.4560
+suction_leg.top_elevation       = 0.30         | m   | D4 p.4.4-39 T4.4-8
+suction_leg.bottom_elevation    = -3.04        | m   | D4 p.4.4-39 T4.4-8
+suction_leg.volume              = 3.53         | m3  | D4 p.4.4-39 T4.4-8
+suction_leg.low_run_centreline_elevation = -2.66 | m | derived                  | bottom_elevation + ID/2 = -3.04 + 0.381: centreline of the lowest run of the suction leg, NOT a pump nozzle elevation
+suction_leg.pump_nozzle_elevation = not_public | m | D4 T4.4-8, D5 S5.4.1  | the DCD gives no RCP suction nozzle elevation
+
+# discharge ("cold") leg (RCP discharge -> RV inlet nozzle), 2 per loop
+discharge_leg.id                = 0.762        | m   | D5 p.5.4-30 S5.4.3.2
+discharge_leg.length            = 5.88         | m   | D4 p.4.4-39 T4.4-8
+discharge_leg.flow_area         = 0.46         | m2  | D4 p.4.4-39 T4.4-8
+discharge_leg.top_elevation     = 0.38         | m   | D4 p.4.4-39 T4.4-8
+discharge_leg.bottom_elevation  = -0.38        | m   | D4 p.4.4-39 T4.4-8          | horizontal at the nozzle elevation, centreline 0
+discharge_leg.volume            = 2.70         | m3  | D4 p.4.4-39 T4.4-8
+
+# RCS pipe fittings (counts for the whole plant, no loss coefficients published)
+fittings.elbow_50deg_30in       = 4            | -   | D4 p.4.4-37 T4.4-6          | R 114.3 cm
+fittings.elbow_90deg_30in       = 8            | -   | D4 p.4.4-37 T4.4-6          | R 114.3 cm
+fittings.elbow_44deg10min_30in  = 4            | -   | D4 p.4.4-37 T4.4-6          | R 114.3 cm
+fittings.elbows_on_suction_leg  = 4            | -   | D4 p.4.4-37 T4.4-6          | per pump: 1 x 50 deg, 2 x 90 deg, 1 x 44 deg 10 min (16 in all over 4 pumps); all four are on the suction leg, the discharge leg is straight (ADR 0023 s2, U3); assignment, not DCD fact
+fittings.loss_coefficients      = not_public   | -   | D4 T4.4-6, S4.4.2.6; D5 S5.4.3 | no K values for elbows, nozzles or RCS piping
+rcs.loop_horizontal_layout      = not_public   | m   | D5 Fig. 5.1.3-1, 5.1.3-2 (drawings only), D4 T4.4-8 | plan-view positions; only lengths and elevations are tabulated
+
+# pressurizer surge line
+surge_line.id_nominal           = 0.300        | m   | D5 p.5.4-30 S5.4.3.2        | "300 mm (12 in)"; nozzle is 12 in schedule 160 (D5 p.5.4-109 T5.4.10-1)
+surge_line.flow_area            = 0.0520       | m2  | D4 p.4.4-39 T4.4-8 (0.56 ft2 value) | the m2 cell prints 0.05, which times 22.45 m gives 1.12 m3; the ft2 value 0.56 = 0.0520 m2 gives 1.17 m3 as tabulated. Equivalent ID 0.257 m (derived), smaller than 0.300: use the area for hydraulics
+surge_line.length               = 22.45        | m   | D4 p.4.4-39 T4.4-8
+surge_line.top_elevation        = 6.08         | m   | D4 p.4.4-39 T4.4-8
+surge_line.bottom_elevation     = 0.54         | m   | D4 p.4.4-39 T4.4-8          | continuously rising to the pressurizer (D5 p.5.4-68 S5.4.10.2.1)
+surge_line.volume               = 1.17         | m3  | D4 p.4.4-39 T4.4-8; D5 p.5.1-8 T5.1.1-3
+spray_line.id_at_pressurizer    = 0.100        | m   | D5 p.5.4-30 S5.4.3.2        | 4 in at the pressurizer end, reduced to 3 in (0.080 m) at the cold legs
+spray_line.id_at_cold_legs      = 0.080        | m   | D5 p.5.4-30 S5.4.3.2
+spray_line.length               = not_public   | m   | D5 S5.4.10, D4 T4.4-8       | volume 0.45 m3 only
+
+# ---------------------------------------------------------------- reactor vessel
+vessel.inside_diameter_shell    = 4.63         | m   | D1 p.1.3-9 T1.3-1 (8 of 13) | 182-1/4 in
+vessel.outside_diameter_inlet_nozzles = 6.88   | m   | D1 p.1.3-9 T1.3-1 (8 of 13)
+vessel.overall_height           = 14.83        | m   | D1 p.1.3-9 T1.3-1 (8 of 13) | including closure head and instrument nozzles
+vessel.cladding_min_thickness   = 0.00318      | m   | D1 p.1.3-9 T1.3-1 (8 of 13) | the DCD prints "0.318 (1/8) m": 1/8 in = 3.18 mm, so unit read as cm (derived)
+vessel.outlet_nozzles           = 2            | -   | D5 p.5.3-29 S5.3.3.1        | ID 1.067 m (42 in)
+vessel.outlet_nozzle.id         = 1.067        | m   | D5 p.5.3-29 S5.3.3.1
+vessel.inlet_nozzles            = 4            | -   | D5 p.5.3-29 S5.3.3.1        | ID 0.762 m (30 in)
+vessel.inlet_nozzle.id          = 0.762        | m   | D5 p.5.3-29 S5.3.3.1
+vessel.dvi_nozzles              = 4            | -   | D5 p.5.3-29 S5.3.3.1        | ID 0.216 m (8.5 in), above the nozzle centreline
+vessel.ici_nozzles              = 61           | -   | D5 p.5.3-29 S5.3.3.1
+vessel.cedm_nozzles             = 101          | -   | D5 p.5.3-30 S5.3.3.1
+vessel.volume.total_cold        = 164.48       | m3  | D5 p.5.1-8 T5.1.1-3
+# regions (D4 T4.4-8, p.4.4-39): length, top elevation, bottom elevation, minimum flow area, volume
+vessel.inlet_nozzle.length      = 1.13         | m   | D4 p.4.4-39 T4.4-8          | each; elev. +0.45 .. -0.45, area 0.46 m2, volume 0.59 m3
+vessel.inlet_nozzle.volume      = 0.59         | m3  | D4 p.4.4-39 T4.4-8
+vessel.downcomer.length         = 6.07         | m   | D4 p.4.4-39 T4.4-8
+vessel.downcomer.top_elevation  = 3.57         | m   | D4 p.4.4-39 T4.4-8
+vessel.downcomer.bottom_elevation = -6.89      | m   | D4 p.4.4-39 T4.4-8
+vessel.downcomer.flow_area      = 3.14         | m2  | D4 p.4.4-39 T4.4-8
+vessel.downcomer.volume         = 33.13        | m3  | D4 p.4.4-39 T4.4-8
+vessel.lower_plenum.length      = 1.68         | m   | D4 p.4.4-39 T4.4-8
+vessel.lower_plenum.top_elevation = -6.28      | m   | D4 p.4.4-39 T4.4-8
+vessel.lower_plenum.bottom_elevation = -7.89   | m   | D4 p.4.4-39 T4.4-8
+vessel.lower_plenum.flow_area   = 3.02         | m2  | D4 p.4.4-39 T4.4-8
+vessel.lower_plenum.volume      = 12.3         | m3  | D4 p.4.4-39 T4.4-8
+vessel.core.length              = 3.81         | m   | D4 p.4.4-39 T4.4-8          | active core
+vessel.core.top_elevation       = -1.55        | m   | D4 p.4.4-39 T4.4-8
+vessel.core.bottom_elevation    = -5.36        | m   | D4 p.4.4-39 T4.4-8
+vessel.core.flow_area           = 5.825        | m2  | D4 p.4.1-3 T4.1-1; D4 p.4.4-30 T4.4-1 | APR1400 value (D23). T4.4-8 prints 5.65 m2 (60.8 ft2), which T4.4-1 lists as the System 80+ value; see core.flow_area
+vessel.core.volume              = 23.1         | m3  | D4 p.4.4-39 T4.4-8
+vessel.upper_plenum.length      = 1.74         | m   | D4 p.4.4-39 T4.4-8          | "Outlet plenum" in the DCD: fuel alignment plate region
+vessel.upper_plenum.top_elevation = 0.58       | m   | D4 p.4.4-39 T4.4-8
+vessel.upper_plenum.bottom_elevation = -0.83   | m   | D4 p.4.4-39 T4.4-8
+vessel.upper_plenum.flow_area   = 2.47         | m2  | D4 p.4.4-39 T4.4-8
+vessel.upper_plenum.volume      = 12.51        | m3  | D4 p.4.4-39 T4.4-8
+vessel.upper_head.length        = 0.98         | m   | D4 p.4.4-39 T4.4-8          | "Top head"
+vessel.upper_head.top_elevation = 6.07         | m   | D4 p.4.4-39 T4.4-8
+vessel.upper_head.bottom_elevation = 3.87      | m   | D4 p.4.4-39 T4.4-8
+vessel.upper_head.flow_area     = 0.72         | m2  | D4 p.4.4-39 T4.4-8
+vessel.upper_head.volume        = 13.26        | m3  | D4 p.4.4-39 T4.4-8
+vessel.outlet_nozzle.length     = 1.22         | m   | D4 p.4.4-39 T4.4-8          | each; area 0.89 m2, volume 1.21 m3
+vessel.outlet_nozzle.top_elevation = 0.57      | m   | D4 p.4.4-39 T4.4-8          | read in the ADAMS text of ML18228A651; reference: RV nozzle centreline
+vessel.outlet_nozzle.bottom_elevation = -0.57 | m   | D4 p.4.4-39 T4.4-8
+vessel.outlet_nozzle.flow_area  = 0.89         | m2  | D4 p.4.4-39 T4.4-8
+vessel.outlet_nozzle.volume     = 1.21         | m3  | D4 p.4.4-39 T4.4-8
+vessel.dvi_nozzle.volume        = 0.03         | m3  | D4 p.4.4-39 T4.4-8          | each; area 0.04 m2
+vessel.dvi_nozzle.length        = 0.53         | m   | D4 p.4.4-39 T4.4-8          | each
+vessel.dvi_nozzle.top_elevation = 2.21         | m   | D4 p.4.4-39 T4.4-8
+vessel.dvi_nozzle.bottom_elevation = 1.99       | m   | D4 p.4.4-39 T4.4-8
+vessel.dvi_nozzle.flow_area     = 0.04         | m2  | D4 p.4.4-39 T4.4-8
+vessel.region_volume_sum        = 99.2         | m3  | derived                     | 4*0.59 + 33.13 + 12.3 + 23.1 + 12.51 + 13.26 + 2*1.21 + 4*0.03 = 99.2 m3: the T4.4-8 regions cover 60 % of the 164.48 m3 cold vessel volume; the rest (internals' displaced volume is excluded in T4.4-8; cold volume incl. structures) is not itemised
+vessel.internal_volume_not_itemised = 65.28   | m3  | derived                     | 164.48 - 99.2. Not itemised by the DCD; ADR 0023 s6 spreads it over the three elevation gaps (lower plenum -> core -6.28..-5.36, core -> outlet plenum -1.55..-0.83, outlet plenum -> top head 0.58..3.87 m; heights 0.92, 0.72, 3.29 m) in proportion to height, as volume without resistance; in primary.net the bypass pipe volume is taken from it first
+# core bypass (D4 p.4.4-33 T4.4-3), percent of total vessel flow; design maximum (best estimate)
+bypass.outlet_nozzle_clearances = 1.4          | %   | D4 p.4.4-33 T4.4-3          | best estimate 1.1
+bypass.alignment_keyways        = 0.5          | %   | D4 p.4.4-33 T4.4-3          | best estimate 0.4
+bypass.core_shroud_annulus      = 0.4          | %   | D4 p.4.4-33 T4.4-3          | best estimate 0.3
+bypass.guide_tubes              = 0.7          | %   | D4 p.4.4-33 T4.4-3          | best estimate 0.6
+bypass.total_design_maximum     = 3.0          | %   | D4 p.4.4-33 T4.4-3; also D4 p.4.4-30 T4.4-1 | best estimate total 2.4
+bypass.total_best_estimate      = 2.4          | %   | D4 p.4.4-33 T4.4-3
+bypass.flow_areas               = not_public   | m2  | D4 S4.4.2.6, Fig. 4.4-6     | path areas, path loss coefficients
+bypass.model_flow_area          = 0.18         | m2  | assumed                     | primary.net only (ADR 0023 U6): one unheated channel at the core velocity, 5.825 m2 x 3.0/97 = 0.180 m2; only K/A^2 is identified
+# best-estimate vessel pressure losses at 100 % power (D4 p.4.4-34 T4.4-4), kg/cm2D -> Pa
+vessel.dp.inlet_nozzle_turn     = 5.30e4       | Pa  | D4 p.4.4-34 T4.4-4          | 0.54 kg/cm2D = 7.7 psid
+vessel.dp.downcomer_lowerplenum_support = 1.03e5 | Pa | D4 p.4.4-34 T4.4-4        | 1.05 kg/cm2D = 15.0 psid
+vessel.dp.fuel_assembly         = 1.37e5       | Pa  | D4 p.4.4-34 T4.4-4          | 1.40 kg/cm2D = 19.9 psid
+vessel.dp.core_outlet_to_outlet_nozzle = 1.18e5 | Pa | D4 p.4.4-34 T4.4-4         | 1.20 kg/cm2D = 17.1 psid
+vessel.dp.total                 = 4.11e5       | Pa  | D4 p.4.4-34 T4.4-4          | 4.19 kg/cm2D = 59.7 psid
+vessel.loss_coefficients        = not_public   | -   | D4 S4.4.2.6, T4.4-4         | only the pressure drops are tabulated, not K values or flow areas of each restriction
+
+# ---------------------------------------------------------------- core
+core.assemblies                 = 241          | -   | D4 p.4.1-3 T4.1-1; D1 p.1.3-2 T1.3-1
+core.cea_count                  = 93           | -   | D4 p.4.1-3 T4.1-1           | 48 twelve-element, 33 four-element full strength, 12 part strength (T4.2-1)
+core.rod_array                  = 16x16        | text| D4 p.4.2-47 T4.2-1 (1 of 5)
+core.rod_positions_per_assembly = 236          | -   | D4 p.4.1-1 S4.1; D1 p.1.3-2 T1.3-1 | 256 - 236 = 20 positions displaced: 16 by the 4 guide thimbles (stated); the other 4 for the instrument tube/centre are derived, not stated. Some positions carry Gd2O3 absorber rods in the first core
+core.guide_thimbles_per_assembly = 4           | -   | D4 p.4.1-1 S4.1             | each displaces four rod positions
+core.instrument_tubes_per_assembly = 1         | -   | D4 p.4.1-1 S4.1
+core.fuel_rod_locations         = 56876        | -   | D4 p.4.1-3 T4.1-1           | derived check: 241 x 236 = 56,876
+core.fuel_rod_pitch             = 0.012852     | m   | D4 p.4.2-47 T4.2-1 (1 of 5) | 0.506 in
+core.assembly_pitch_rod_to_rod  = 0.2023       | m   | D4 p.4.2-47 T4.2-1 (1 of 5) | outside dimension 20.23 x 20.23 cm
+core.active_length              = 3.810        | m   | D4 p.4.2-48 T4.2-1 (2 of 5); D4 p.4.1-1 S4.1 | 150 in
+core.equivalent_diameter        = 3.647        | m   | D4 p.4.1-3 T4.1-1
+core.circumscribed_diameter     = 3.873        | m   | D4 p.4.1-3 T4.1-1
+core.total_core_area            = 10.433       | m2  | D4 p.4.1-3 T4.1-1
+core.gap_assembly_to_assembly   = 0.00549       | m  | D4 p.4.1-3 T4.1-1           | rod surface to rod surface across the assembly gap
+core.gap_rod_to_shroud          = 0.00554       | m  | D4 p.4.1-3 T4.1-1
+core.flow_area                  = 5.825        | m2  | D4 p.4.1-3 T4.1-1           | excluding guide thimble tubes; T4.4-1: 5.83 m2 (62.7 ft2) for the APR1400 and 5.65 m2 (60.8 ft2) for System 80+; T4.4-8 prints the System 80+ pair. Check: mass velocity 12.60e6 kg/h-m2 x 5.825 m2 = 73.3e6 kg/h, the core flow; with 5.65 m2 it is not (review of PR #98, ADR 0023 E7)
+core.hydraulic_diameter         = 0.01264      | m   | D4 p.4.1-3 T4.1-1; D4 p.4.4-30 T4.4-1 | nominal (matrix) channel
+core.heat_transfer_area         = 6454         | m2  | D4 p.4.4-30 T4.4-1          | 69,470 ft2 (rod surface)
+core.heat_transfer_area_check   = 6467         | m2  | derived                     | 56,876 pi (0.00950 m) (3.81 m); 0.2 % above the DCD value
+fuel.pellet_material            = UO2          | text| D4 p.4.2-48 T4.2-1 (2 of 5)
+fuel.pellet_diameter            = 0.008192     | m   | D4 p.4.2-48 T4.2-1 (2 of 5)
+fuel.pellet_length              = 0.0098       | m   | D4 p.4.2-48 T4.2-1 (2 of 5)
+fuel.pellet_density             = 10440        | kg/m3 | D4 p.4.2-48 T4.2-1 (2 of 5) | 95.25 % of theoretical 10.96 g/cm3
+fuel.pellet_theoretical_density = 10960        | kg/m3 | D4 p.4.2-48 T4.2-1 (2 of 5)
+clad.material                   = ZIRLO        | text| D4 p.4.2-48 T4.2-1 (2 of 5)
+clad.outside_diameter           = 0.00950      | m   | D4 p.4.2-48 T4.2-1 (2 of 5) | 0.374 in
+clad.inside_diameter            = 0.008357     | m   | D4 p.4.2-48 T4.2-1 (2 of 5)
+clad.thickness                  = 0.0005715    | m   | D4 p.4.2-48 T4.2-1 (2 of 5)
+gap.diametral_cold              = 0.0001651    | m   | D4 p.4.2-48 T4.2-1 (2 of 5) | clad ID - pellet OD = 0.008357 - 0.008192 = 0.000165 (consistent)
+gap.fill_gas_and_conductance    = not_public   | -   | D4 S4.2, T4.2-1             | fill gas composition and pressure are in the proprietary fuel-performance reports
+rod.plenum_length               = 0.254        | m   | D4 p.4.2-48 T4.2-1 (2 of 5)
+assembly.weight                 = 638.9        | kg  | D4 p.4.2-47 T4.2-1 (1 of 5)
+assembly.mid_grids              = 9            | -   | D4 p.4.2-47 T4.2-1 (1 of 5) | ZIRLO, conformal spring, 0.89 kg each; plus 2 top/bottom grids and 1 protective grid in Inconel 718 (12 grids in total, D4 S4.2.1)
+assembly.guide_thimble_dimensions = not_public | m  | D4 T4.2-1, S4.2.2.3.3       | thimble ID/OD (CEA channel geometry); material ZIRLO (D4 S4.2.1.2)
+core.total_fuel_mass_uo2        = 117800       | kg  | D4 p.4.1-3 T4.1-1           | assuming all 56,876 locations are fuel rods
+core.total_zirconium_alloy_mass = 29511        | kg  | D4 p.4.1-3 T4.1-1
+core.fuel_volume                = 11.42        | m3  | D4 p.4.1-3 T4.1-1           | including dishes
+core.grid_loss_coefficient      = not_public   | -   | D4 S4.4.2.6.2, S4.4.4.2 (text names the approach, no value) | spacer grid and nozzle K
+# power distribution (peaking) factors as published (D4 p.4.4-31 T4.4-1 (2 of 2) unless noted)
+core.rod_radial_power_factor    = 1.55         | -   | D4 p.4.4-31 T4.4-1 (2 of 2) | thermal-margin basis, not an expected value
+core.nuclear_power_factor       = 2.28         | -   | D4 p.4.4-31 T4.4-1 (2 of 2)
+core.total_heat_flux_factor     = 2.35         | -   | D4 p.4.4-31 T4.4-1 (2 of 2)
+core.engineering_heat_flux_factor = 1.03       | -   | D4 p.4.4-31 T4.4-1 (2 of 2)
+core.engineering_enthalpy_rise_factor = 1.03   | -   | D4 p.4.4-31 T4.4-1 (2 of 2)
+core.max_unrodded_fq_limit      = 2.43         | -   | D4 p.4.1-5 T4.1-3           | acceptance criterion for the initial core
+core.axial_shape_for_dnb        = 1.26         | -   | D4 p.4.4-5 S4.4.2.2         | peak of the 1.26-peaked axial power shape (Fig. 4.4-3) used in the DNBR evaluation
+core.unrodded_frn_boc           = 1.42         | -   | D4 p.4.3-54 T4.3-10         | maximum rod radial peaking, unrodded, 0 MWD/MTU (1.30 at 17,571 MWD/MTU)
+core.energy_deposition_fraction = 0.975        | -   | D4 p.4.4-30 T4.4-1          | fraction of fission power deposited in the fuel rods
+core.radial_power_map           = not_public   | -   | D4 Fig. 4.4-1, 4.4-2, 4.3-4..4.3-27 | assembly-by-assembly relative power at the core positions: the numbers are in figures; the text layer gives them without the grid, so they cannot be assigned to positions (see the next entries)
+core.sample_dnb_assembly_avg_rod_radial_factor_range = 0.61..1.22 | - | D4 p.4.4-43 Fig. 4.4-1 (text layer) | 69 pairs "ASSY AVG. / ASSY MAX. ROD RADIAL POWER FACTOR" of a quadrant for the sample DNB analysis; average of the 69 assembly averages 1.003; position of each pair NOT readable from the text
+core.sample_dnb_assembly_max_rod_radial_factor_range = 0.95..1.31 | - | D4 p.4.4-43 Fig. 4.4-1 (text layer) | maximum rod radial factor within an assembly; largest printed 1.31, below the 1.55 design basis of core.rod_radial_power_factor
+core.hot_assembly_rod_factors   = not_public   | -   | D4 p.4.4-44 Fig. 4.4-2      | the text layer of Figure 4.4-2 contains no numbers (caption only); the review of PR #98 expected some, none could be read
+core.axial_power_profile        = not_public   | -   | D4 Fig. 4.4-3 (figure only) | only the peak value 1.26 is stated in text
+core.first_cycle_enrichments    = 3.64,3.14,2.64,1.71 | w/o U-235 | D4 p.4.1-4 T4.1-2 | Gd2O3 absorber rods 8.0 w/o, 12 or 16 per assembly
+core.channel_loss_and_crossflow_model = not_public | - | D4 S4.4.4; TORC topical reports are not in the DCD | subchannel layouts
+
+# ---------------------------------------------------------------- steam generators (per SG, 2 SGs)
+sg.count                        = 2            | -   | D5 p.5.4-91 T5.4.2-1 (1 of 2)
+sg.type                         = vertical_U-tube_recirculating_with_integral_economizer | text | D5 p.5.4-13 S5.4.2.1.2.1; D1 p.1.3-12 T1.3-1 (11 of 13)
+sg.tubes                        = 13102        | -   | D5 p.5.4-91 T5.4.2-1 (1 of 2) | per SG
+sg.tube_outside_diameter        = 0.01905      | m   | D5 p.5.4-91 T5.4.2-1 (1 of 2); D5 p.5.4-11 S5.4.2
+sg.tube_wall_thickness          = 0.0010668    | m   | D5 p.5.4-91 T5.4.2-1 (1 of 2) | nominal, 0.042 in
+sg.tube_inside_diameter         = 0.0169164    | m   | derived                     | OD - 2 t
+sg.tube_flow_area_each          = 2.2475e-4    | m2  | derived                     | pi/4 ID^2; D4 T4.4-8 prints 0.0002 m2
+sg.tube_flow_area_total         = 2.9447       | m2  | derived                     | 13,102 x 2.2475e-4
+sg.tube_material                = Alloy_690TT_(SB-163_NiCrFe) | text | D5 p.5.4-11 S5.4.2; D1 p.1.3-12 T1.3-1 (11 of 13)
+sg.tube_pitch_straight          = 0.0254       | m   | D5 p.5.4-12 S5.4.2          | triangular array
+sg.tube_pitch_ubend             = 0.03127      | m   | D5 p.5.4-12 S5.4.2          | rotated square array
+sg.tube_average_active_length   = 19.391       | m   | D5 p.5.4-91 T5.4.2-1 (1 of 2) | per tube, average
+sg.tube_length_flow_path        = 20.7         | m   | D4 p.4.4-39 T4.4-8          | tube flow-path length (tubesheet to tubesheet)
+sg.tube_top_elevation           = 11.54        | m   | D4 p.4.4-39 T4.4-8
+sg.tube_bottom_elevation        = 2.05         | m   | D4 p.4.4-39 T4.4-8
+sg.tube_ubend_leg_length        = 7.98         | m   | derived                     | D23: straight leg from the tubesheet (2.05 m) to the start of the bend; 11.54 - 2.05 - 1.507 = 7.983
+sg.tube_ubend_radius            = 1.507        | m   | derived                     | D23: semicircle, apex 11.54 m; 2 x 7.98 + pi x 1.507 = 20.694 m against the flow path 20.7 m
+sg.tube_volume                  = 60.80        | m3  | D4 p.4.4-39 T4.4-8          | 2147 ft3; derived check 2.9447 x 20.7 = 60.96
+sg.heat_transfer_area           = 15205        | m2  | D5 p.5.4-91 T5.4.2-1 (1 of 2) | approximate, per SG; derived check pi OD L N = 15,205
+sg.plugging_margin              = 10           | %   | D5 p.5.4-14 S5.4.2.1.2.1    | "margin of 10 percent of the total heat transfer surface area for the plugging"
+sg.tubesheet_clad_thickness     = 0.0048       | m   | D5 p.5.4-13 S5.4.2.1.1      | base metal 0.6477 m minimum
+sg.tubesheet_base_thickness     = 0.6477       | m   | D5 p.5.4-13 S5.4.2.1.1
+sg.primary_volume               = 86.84        | m3  | D5 p.5.4-91 T5.4.2-1 (1 of 2) | per SG at 20 C (68 F), without plugging; 86.81 m3 in T5.1.1-3
+sg.inlet_plenum.volume          = 12.31        | m3  | D4 p.4.4-39 T4.4-8          | 434.56 ft3. Two plenums + tubes (60.80) = 85.42 m3, 1.39 m3 below the 86.81 of T5.1.1-3; D23 gives the 1.39 m3 to the plenums (primary.net: plenum = (86.81 - A x L of the tube pipe)/2 = 12.935 m3)
+sg.inlet_plenum.length          = 1.44         | m   | D4 p.4.4-39 T4.4-8
+sg.inlet_plenum.flow_area       = 1.77         | m2  | D4 p.4.4-39 T4.4-8
+sg.inlet_plenum.top_elevation   = 2.05         | m   | D4 p.4.4-39 T4.4-8
+sg.inlet_plenum.bottom_elevation = -0.16       | m   | D4 p.4.4-39 T4.4-8
+sg.outlet_plenum.volume         = 12.31        | m3  | D4 p.4.4-39 T4.4-8
+sg.outlet_plenum.flow_area      = 0.9          | m2  | D4 p.4.4-39 T4.4-8
+sg.outlet_plenum.top_elevation  = 2.05         | m   | D4 p.4.4-39 T4.4-8
+sg.outlet_plenum.bottom_elevation = -0.16      | m   | D4 p.4.4-39 T4.4-8
+sg.primary_inlet_nozzle.count   = 1            | -   | D5 p.5.4-91 T5.4.2-1 (1 of 2) | ID 1.0668 m
+sg.primary_outlet_nozzle.count  = 2            | -   | D5 p.5.4-91 T5.4.2-1 (1 of 2) | ID 0.762 m
+sg.design_pressure_primary      = 1.7237e7     | Pa  | D5 p.5.4-91 T5.4.2-1 (1 of 2)
+sg.design_pressure_secondary    = 8.273e6      | Pa  | D5 p.5.4-91 T5.4.2-1 (1 of 2) | 84.36 kg/cm2A = 1200 psia; design temperature 298.88 C (570 F)
+sg.secondary.steam_pressure_full_power = 6.894e6 | Pa | D5 p.5.4-91 T5.4.2-1 (1 of 2) | 70.3 kg/cm2A = 1000 psia at the steam dome; 69.74 kg/cm2A at the nozzle outlet (D10 p.10.1-7 T10.1-1)
+sg.steam_flow_each              = 1.1306e3     | kg/s | D5 p.5.4-91 T5.4.2-1 (1 of 2) | 4.070e6 kg/h per SG at 0.25 % moisture
+sg.steam_nozzles                = 2            | -   | D5 p.5.4-91 T5.4.2-1 (1 of 2) | ID 0.7112 m (28 in) in the table; 0.72662 m (28.607 in) in D5 p.5.4-81 S5.4.13.2 and the steam line (D10 T10.3.2-1)
+sg.steam_flow_restrictor_throat = 0.3896       | m   | D5 p.5.4-81 S5.4.13.2       | venturi, at the 0.72662 m nozzle
+sg.feedwater_nozzles_economizer = 2            | -   | D5 p.5.4-91 T5.4.2-1 (1 of 2) | 14 in schedule 120
+sg.feedwater_nozzles_downcomer  = 1            | -   | D5 p.5.4-91 T5.4.2-1 (1 of 2) | 6 in (special schedule)
+sg.feedwater_split_downcomer    = 0.10         | -   | D10 p.10.1-7 T10.1-1        | downcomer flow 8.16e5 of 8.16e6 kg/h total (MGR, both SGs, with 0.2 % blowdown); ratio is derived
+sg.feedwater_split_economizer   = 0.90         | -   | D10 p.10.1-7 T10.1-1        | economizer flow 7.34e6 kg/h; derived ratio 0.8995
+sg.feedwater_below_20pct_power  = downcomer_only | text | D5 p.5.4-16 S5.4.2.1.2    | at less than 20 % power all feedwater goes through the downcomer nozzle (not full power)
+sg.blowdown                     = 0.2          | %   | D5 p.5.4-91 T5.4.2-1 note 1; D10 p.10.1-7 T10.1-1 | of steam flow, continuous
+sg.moisture_carryover_max       = 0.25         | %   | D5 p.5.4-91 T5.4.2-1 (1 of 2)
+sg.overall_htc_evaporator       = 7541         | W/m2K | D5 p.5.4-92 T5.4.2-1 (2 of 2) | 6,483.864 kcal/h m2 C = 1328 Btu/h ft2 F
+sg.overall_htc_economizer       = 3345         | W/m2K | D5 p.5.4-92 T5.4.2-1 (2 of 2) | 2,875.750 kcal/h m2 C = 589 Btu/h ft2 F
+sg.secondary_inventory_normal   = 98895        | kg  | D5 p.5.4-92 T5.4.2-1 (2 of 2) | per SG at normal water level, full power (total liquid + steam mass as defined by the DCD; Ch.15 radiological cases use 89,721 kg liquid, D15 p.15.2-33 T15.2.8-3)
+sg.secondary_volume             = not_public   | m3  | D5 T5.4.2-1, D4 T4.4-8, D1 T1.3-1 | shell-side volume, tube bundle region, riser, separator, dome
+sg.secondary_water_level_geometry = not_public | m   | D5 S5.4.2, D15; level elevations and narrow range span are in figures only
+sg.downcomer_geometry           = not_public   | m   | D5 S5.4.2.1.2.1, Fig. 5.4.2-1..3 | downcomer flow area, riser, separator volumes
+sg.recirculation_ratio          = not_public   | -   | D5 S5.4.2.1.2.1 names the calculation but gives no value
+sg.tube_support_geometry        = not_public   | -   | D5 S5.4.2.1.2 (strip bars described, spacing not tabulated)
+sg.secondary_loss_coefficients  = not_public   | -   | D5 S5.4.2, D10
+
+# main steam and feedwater (D10)
+steam.lines                     = 4            | -   | D10 p.10.3-29 T10.3.2-1 (1 of 2) | two per SG
+steam.line_id                   = 0.72662      | m   | D10 p.10.3-29 T10.3.2-1 (1 of 2)
+steam.operating_pressure_nozzle = 6.839e6      | Pa  | D10 p.10.1-7 T10.1-1        | 69.74 kg/cm2A at the SG steam nozzle outlet
+steam.operating_temperature_nozzle = 557.35    | K   | D10 p.10.1-7 T10.1-1        | 284.2 C
+steam.flow_total                = 2.261e3      | kg/s | D10 p.10.1-7 T10.1-1       | 8.14e6 kg/h (MGR condition); 4.070e6 kg/h per SG in D5 T5.4.2-1
+feedwater.temperature_full_power = 505.37      | K   | D5 p.5.4-91 T5.4.2-1 (1 of 2); D10 p.10.1-7 T10.1-1 | 232.2 C (450 F)
+feedwater.flow_total            = 2.267e3      | kg/s | D10 p.10.1-7 T10.1-1       | 8.16e6 kg/h with 0.2 % blowdown
+feedwater.pressure_piping       = 7.274e6      | Pa  | D10 p.10.3-35 T10.3.2-5     | 74.17 kg/cm2A at the feedwater piping, steam-generator inlet side
+feedwater.line_geometry_to_sg   = not_public   | m   | D10 T10.3.2-4 gives pipe sizes only up to the FW header; no lengths or elevations of the SG feed lines
+steam.line_lengths_elevations   = not_public   | m   | D10 T10.3.2-2, Fig. 10.3.2-1 (drawing only)
+
+# ---------------------------------------------------------------- reactor coolant pumps
+rcp.count                       = 4            | -   | D5 p.5.4-90 T5.4.1-1
+rcp.type                        = vertical_single-stage_centrifugal_bottom_suction_horizontal_discharge | text | D5 p.5.4-4 S5.4.1.2
+rcp.rated_head                  = 109.7        | m   | D5 p.5.4-90 T5.4.1-1        | total dynamic head, 360 ft
+rcp.rated_volumetric_flow       = 7.671        | m3/s | D5 p.5.4-90 T5.4.1-1       | 460,256 L/min = 27,615 m3/h = 121,600 gpm (D4 T4.4-9 prints 27,618.4 m3/h)
+rcp.rated_speed                 = 1190         | rpm | D5 p.5.4-90 T5.4.1-1        | four-pump, full-power conditions; motor synchronous speed 1200 rpm, 60 Hz
+rcp.rated_brake_power           = 7.457e6      | W   | D5 p.5.4-90 T5.4.1-1        | 10,000 hp, hot; cold rating 10.067e6 W (13,500 hp)
+rcp.motor_cold_rating           = 1.0067e7     | W   | D5 p.5.4-90 T5.4.1-1
+rcp.rotating_inertia_min        = 6717         | kg m2 | D5 p.5.4-90 T5.4.1-1      | pump + motor assembly, minimum (159,400 lbm ft2), including flywheel
+rcp.water_volume                = 3.26         | m3  | D5 p.5.4-90 T5.4.1-1        | each
+rcp.npsh_available              = 152.4        | m   | D5 p.5.4-90 T5.4.1-1        | at rated flow
+rcp.design_pressure             = 1.7237e7     | Pa  | D5 p.5.4-90 T5.4.1-1
+rcp.starting_current            = 3426         | A   | D5 p.5.4-90 T5.4.1-1        | at 100 % voltage; 13.2 kV, 3 phase
+rcp.heat_input_to_rcs           = 2.46e7       | W   | D4 p.4.4-41 T4.4-9 (2 of 3) | "RCP heat input to RCS, MWt 24.6" for the four pumps; equals 4 rho g H Q at the rated point with rho = 744.9 kg/m3 (ADR 0023 E2); read in the ADAMS text of ML18228A651
+rcp.rated_head_pressure_rise    = 8.014e5      | Pa  | derived                     | rho g H with rho = 744.9 kg/m3 (D4 p.4.4-40 T4.4-9, RV inlet density) and H = 109.7 m; the DCD process data (T5.1.1-2: 156.1 -> 163.8 kg/cm2A, 7.55e5 Pa) differ by 6 %
+rcp.homologous_curves           = not_public   | -   | D5 S5.4.1, T5.4.1-1, D15 S15.0.2.2.2 (COAST uses four-quadrant curves, not published), FSER5 | head and torque curves (single- and two-phase), full-speed head-flow curve
+rcp.head_flow_curve             = not_public   | -   | D5 S5.4.1, D15 S15.0.2.2.2, FSER5
+rcp.efficiency                  = not_public   | -   | D5 T5.4.1-1                 | motor power at rated point is given, hydraulic efficiency is not
+rcp.coastdown_curve             = not_public   | -   | D15 (list of figures: flow vs time plots only), D5 S5.4.1.1 | no tabulated coastdown; only the inertia is given
+
+# ---------------------------------------------------------------- pressurizer
+pzr.free_volume                 = 68.0         | m3  | D5 p.5.4-109 T5.4.10-1; D5 p.5.1-8 T5.1.1-3 (67.96)
+pzr.water_volume_full_power     = 33.2         | m3  | D5 p.5.4-109 T5.4.10-1      | 33.16 m3 in D4 T4.4-8
+pzr.steam_volume_full_power     = 35.7         | m3  | D5 p.5.4-109 T5.4.10-1
+pzr.cross_section_area          = 4.69         | m2  | D4 p.4.4-39 T4.4-8          | the "flow area" column of the liquid-level row; derived inside diameter 2.44 m
+pzr.liquid_level_top_elevation  = 14.14        | m   | D4 p.4.4-39 T4.4-8          | full power, RV nozzle reference
+pzr.liquid_level_height         = 7.07         | m   | derived                     | 33.16 m3 / 4.69 m2
+pzr.liquid_bottom_elevation     = 7.07         | m   | derived                     | 14.14 - 7.07
+pzr.steam_top_elevation         = 21.75        | m   | derived                     | 14.14 + 35.7/4.69 (cylinder only, heads not separated)
+pzr.heater_capacity             = 2.4e6        | W   | D5 p.5.4-109 T5.4.10-1      | installed, immersion type
+pzr.heater_unit_rating          = 5.0e4        | W   | D4 p.4.4-41 T4.4-9 (2 of 3) | "Type and rating of heaters, kW: Immersion/50"; 2400 kW / 48 = 50 kW (derived check)
+pzr.heater_count                = 48           | -   | D5 p.5.4-135 Fig. 5.4.10-1  | nozzle schedule, item 8 HEATER, quantity 48
+pzr.heater_od                   = 0.03175      | m   | D5 p.5.4-109 T5.4.10-1      | 1-1/4 in
+pzr.spray_flow_design_min       = 0.02838      | m3/s | D5 p.5.4-109 T5.4.10-1    | 1,703.4 L/min = 450 gpm
+pzr.spray_flow_bypass_continuous = 3.2e-5..3.8e-4 | m3/s | D5 p.5.4-109 T5.4.10-1 | 1.9 to 22.7 L/min
+pzr.spray_line_max_pressure_drop = 1.59e5      | Pa  | D5 p.5.4-68 S5.4.10.2.1     | 1.62 kg/cm2D at 28.4 L/s, 290.6 C
+pzr.nozzle.surge                = 12_in_sch160 | text| D5 p.5.4-109 T5.4.10-1
+pzr.nozzle.spray                = 4_in_sch160  | text| D5 p.5.4-109 T5.4.10-1
+pzr.posrv_count                 = 4            | -   | D5 p.5.1-4 S5.1.2
+pzr.design_pressure             = 1.7237e7     | Pa  | D5 p.5.4-109 T5.4.10-1
+pzr.design_temperature          = 644.26       | K   | D5 p.5.4-109 T5.4.10-1      | 371.1 C
+pzr.wall_thickness_and_mass     = not_public   | m   | D5 S5.4.10, T5.2-2          | metal thickness, heat capacity (wall heat exchange)
+pzr.heater_group_split          = not_public   | -   | D5 S5.4.10.2.3              | proportional vs on-off heaters: text only, counts not given
+pzr.spray_valve_cv              = not_public   | -   | D5 S5.4.10
+
+# ---------------------------------------------------------------- not covered (other work packages)
+# Steady-state targets, boron, power, temperature program: app/apr1400/validation/steady-state.md.

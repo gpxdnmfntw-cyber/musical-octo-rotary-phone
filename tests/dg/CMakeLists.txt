@@ -7,6 +7,7 @@ if(TARGET stdg::sundials)
   stdg_add_test(test_dg_burgers SOURCES test_dg_burgers.cpp LIBS stdg::dg LABELS dg)
   stdg_add_test(test_dg_solver SOURCES test_dg_solver.cpp LIBS stdg::dg LABELS dg)
   stdg_add_test(test_dg_theory SOURCES test_dg_theory.cpp LIBS stdg::dg LABELS dg)
+  stdg_add_test(test_dg_subcell SOURCES test_dg_subcell.cpp LIBS stdg::dg LABELS dg)
 
   # Systems slab (WP L1-B).
   foreach(t IN ITEMS test_dg_system_jacobian test_dg_system_euler test_dg_system_acoustics

@@ -3,6 +3,7 @@
 
 #include "stdg/cheb/basis.hpp"     // IWYU pragma: export
 #include "stdg/cheb/calculus.hpp"  // IWYU pragma: export
+#include "stdg/cheb/jets.hpp"      // IWYU pragma: export
 #include "stdg/cheb/legendre.hpp"  // IWYU pragma: export
 #include "stdg/cheb/lifting.hpp"   // IWYU pragma: export
 #include "stdg/cheb/matrix.hpp"    // IWYU pragma: export
