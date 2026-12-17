@@ -18,7 +18,7 @@ Per layer (layer definitions and gates: PLAN.md §3). "Merged" means merged into
 
 Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and critical flow) and T7 (analytic Jacobians and Chebyshev-structured preconditioners) are under review in open pull requests. Decision D17 (solver scaling) is adopted (PLAN.md §1, ADR 0017); its implementation is in progress. Decision D19 (admissibility, `in_table`/`extended`/`invalid` semantics, $\alpha_{\min}$) is adopted (ADR 0019). Decision D24 (what a converged KINSOL solve is, recovery after a failed slab, steady-state certificate) is adopted (ADR 0024); the wrapper changes it requires are in progress.
 
-First application goal: the APR1400 full-power steady state within 1 % of the DCD, as defined in `app/apr1400/validation/steady-state.md`; the path to it is in `docs/roadmap-dcd-steady.md`. No plant model exists yet. Design decisions are taken and recorded by the decision authority (PLAN.md D20–D36, ADRs 0020–0036).
+First application goal: the APR1400 full-power steady state within 1 % of the DCD, as defined in `app/apr1400/validation/steady-state.md`; the path to it is in `docs/roadmap-dcd-steady.md`. No plant model exists yet. Design decisions are taken and recorded by the decision authority (PLAN.md D20–D40, ADRs 0020–0040).
 
 ## Repository layout
 
@@ -110,9 +110,9 @@ result of a PR, and its summary must be posted on the PR before merging. See
 
 ## Documentation
 
-- [PLAN.md](PLAN.md): design decisions D1–D36, governing equations, layered roadmap, mathematics track, open benchmark items.
+- [PLAN.md](PLAN.md): design decisions D1–D40, governing equations, layered roadmap, mathematics track, open benchmark items.
 - [CONTRIBUTING.md](CONTRIBUTING.md): issue, branch, pull request, CI and gate workflow, code rules.
-- [docs/decisions/](docs/decisions/README.md): architecture decision records 0001–0036.
+- [docs/decisions/](docs/decisions/README.md): architecture decision records 0001–0040.
 - [docs/theory/](docs/theory/README.md): theory manual, the mathematical reference the code is reviewed against.
   - [T1 space-time DG](docs/theory/T1-spacetime-dg.md)
   - [T2 n-phase Baer–Nunziato model](docs/theory/T2-nphase-bn.md)
