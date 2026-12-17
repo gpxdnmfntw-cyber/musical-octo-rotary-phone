@@ -12,6 +12,7 @@
 // K_VESSEL_C4, H_SECONDARY [kW/(m^2 K), the unit of the registry].
 
 #include <memory>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -69,6 +70,12 @@ public:
   /// KINSOL defaults, ADR 0054 scaling); report.certificate is the certificate of the solved
   /// system's last solve.
   Stage1 stage1(solver::Context& ctx, std::vector<real> w, const std::vector<real>& theta);
+  /// Restartable form: the continuation runs in chunks of `chunk` pseudo steps (accepted plus
+  /// rejected), `on_chunk(w, report)` is called after each (to write the state file); the next
+  /// chunk restarts Algorithm 4.8 from the state reached (its step size dtau starts again). The
+  /// counts of the report are summed over the chunks.
+  Stage1 stage1_chunked(solver::Context& ctx, std::vector<real> w, const std::vector<real>& theta, long chunk,
+                        const std::function<void(const std::vector<real>&, const steady::ContinuationReport&)>& on_chunk);
 
   /// ADR 0082 (a) to (d) at w, the figures of the stagnation bound, the rank of the solved
   /// system.
@@ -97,6 +104,11 @@ public:
   /// Wall time (s) of one steady residual evaluation at w (development aid).
   /// Star-solve and inverse-map counters of one residual evaluation at w (development aid).
   [[nodiscard]] std::string counter_report(const std::vector<real>& w, const std::vector<real>& theta) const;
+  /// Times (s) of one Jacobian assembly, one factorization, one Jv product and one preconditioner
+  /// solve at w, each averaged over `reps` (development aid, ADR 0091 s8).
+  [[nodiscard]] std::string cost_report(const std::vector<real>& w, const std::vector<real>& theta, int reps = 3) const;
+  /// Runs `reps` Jacobian assemblies (for sampling profilers).
+  void assemble_loop(const std::vector<real>& w, const std::vector<real>& theta, int reps) const;
   [[nodiscard]] double time_residual(const std::vector<real>& w, const std::vector<real>& theta, int reps = 3) const;
   [[nodiscard]] std::string eos_description() const;
 

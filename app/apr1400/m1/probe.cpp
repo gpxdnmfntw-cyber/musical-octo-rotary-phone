@@ -1,9 +1,10 @@
 // Development probe of the M1 model: stage 1 solve, certificate (a)-(d), rank, state report.
-//   apr1400_m1_probe --net F --plant F --eos F [--hfactor X] [--no-rank] [--as-drawn]
+//   apr1400_m1_probe --net F --plant F --eos F [--hfactor X] [--no-rank] [--as-drawn] [--state-file F --chunk K] [--cost] [--assemble-loop N]
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <string>
 
 #include "model.hpp"
@@ -15,7 +16,10 @@ int main(int argc, char** argv) {
   M1Options opt;
   std::string eos;
   real hf = 1;
-  bool rank = true, drawn = false;
+  bool rank = true, drawn = false, cost = false;
+  std::string state_file;
+  long chunk = 0;
+  int aloop = 0;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--net") opt.net_path = argv[++i];
@@ -24,6 +28,10 @@ int main(int argc, char** argv) {
     else if (a == "--hfactor") hf = std::stod(argv[++i]);
     else if (a == "--no-rank") rank = false;
     else if (a == "--as-drawn") drawn = true;
+    else if (a == "--state-file") state_file = argv[++i];
+    else if (a == "--chunk") chunk = std::stol(argv[++i]);
+    else if (a == "--cost") cost = true;
+    else if (a == "--assemble-loop") aloop = std::stoi(argv[++i]);
   }
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   const auto t0 = std::chrono::steady_clock::now();
@@ -38,12 +46,40 @@ int main(int argc, char** argv) {
   std::printf("initial state built [%.1f s]\n%s", el(), m.state_report(w).c_str());
   std::printf("%s\n", m.counter_report(w, theta).c_str());
   if (getenv("P4_TIME_ONLY")) return 0;
-  auto s1 = m.stage1(ctx, w, theta);
+  if (cost) {
+    std::printf("%s\n", m.cost_report(w, theta, 3).c_str());
+    return 0;
+  }
+  if (aloop > 0) {
+    m.assemble_loop(w, theta, aloop);
+    return 0;
+  }
+  bool resumed = false;
+  if (!state_file.empty()) {
+    std::ifstream in(state_file, std::ios::binary);
+    if (in) {
+      in.read(reinterpret_cast<char*>(w.data()), static_cast<std::streamsize>(w.size() * sizeof(real)));
+      resumed = static_cast<std::size_t>(in.gcount()) == w.size() * sizeof(real);
+      std::printf("state %s from %s [%.1f s]\n", resumed ? "read" : "NOT read (size)", state_file.c_str(), el());
+    }
+  }
+  auto save = [&](const std::vector<real>& x, const steady::ContinuationReport& rp) {
+    std::printf("chunk done [%.1f s]: %ld pseudo steps (%ld rejected), Newton %ld, residuals %ld, krylov %ld, prec setups %ld, status %s\n", el(),
+                rp.pseudo_steps, rp.rejected_steps, rp.counts.newton, rp.counts.residuals, rp.counts.krylov, rp.counts.prec_setups,
+                steady::to_string(rp.status));
+    if (state_file.empty()) return;
+    std::ofstream out(state_file + ".tmp", std::ios::binary);
+    out.write(reinterpret_cast<const char*>(x.data()), static_cast<std::streamsize>(x.size() * sizeof(real)));
+    out.close();
+    std::rename((state_file + ".tmp").c_str(), state_file.c_str());
+  };
+  auto s1 = chunk > 0 ? m.stage1_chunked(ctx, w, theta, chunk, save) : m.stage1(ctx, w, theta);
+  std::printf("%s\n", m.counter_report(s1.w, theta).c_str());
   const auto& r = s1.report;
-  std::printf("stage 1: %s, %ld pseudo steps (%ld rejected), Newton %ld, residuals %ld, krylov %ld; certificate %s, "
+  std::printf("stage 1: %s, %ld pseudo steps (%ld rejected), Newton %ld, residuals %ld, krylov %ld, prec setups %ld; certificate %s, "
               "max scaled residual %.3e [%.1f s]\n  %s\n",
               steady::to_string(r.status), r.pseudo_steps, r.rejected_steps, r.counts.newton, r.counts.residuals,
-              r.counts.krylov, steady::to_string(r.certificate.status), r.certificate.max_scaled_residual, el(),
+              r.counts.krylov, r.counts.prec_setups, steady::to_string(r.certificate.status), r.certificate.max_scaled_residual, el(),
               r.message.c_str());
   std::printf("%s", m.state_report(s1.w).c_str());
   if (rank) {

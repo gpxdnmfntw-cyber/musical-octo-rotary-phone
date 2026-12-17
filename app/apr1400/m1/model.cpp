@@ -375,6 +375,72 @@ M1Model::Stage1 M1Model::stage1(solver::Context& ctx, std::vector<real> w, const
   return r;
 }
 
+M1Model::Stage1 M1Model::stage1_chunked(
+    solver::Context& ctx, std::vector<real> w, const std::vector<real>& theta, long chunk,
+    const std::function<void(const std::vector<real>&, const steady::ContinuationReport&)>& on_chunk) {
+  Stage1 total;
+  for (;;) {
+    steady::SteadyDriver drv(ctx, *impl_->sys, {}, parameters(theta));
+    steady::ContinuationOptions co;
+    co.max_pseudo_steps = chunk;
+    auto rep = drv.continuation(w, co);
+    const bool capped = rep.status == steady::Status::failed && rep.message == "max_pseudo_steps reached";
+    const auto keep = total.report.counts;
+    const long ps = total.report.pseudo_steps, rj = total.report.rejected_steps;
+    total.report = rep;
+    total.report.counts.add(keep);
+    total.report.pseudo_steps += ps;
+    total.report.rejected_steps += rj;
+    if (on_chunk) on_chunk(w, total.report);
+    if (!capped) break;
+  }
+  total.w = std::move(w);
+  return total;
+}
+
+std::string M1Model::cost_report(const std::vector<real>& w, const std::vector<real>& theta, int reps) const {
+  auto& S = *impl_->sys;
+  precond::NetworkMatrix M(S.structure());
+  std::vector<real> v(w.size(), 1.0), y(w.size());
+  auto clock = [] { return std::chrono::steady_clock::now(); };
+  auto sec = [&](auto t0) { return std::chrono::duration<double>(clock() - t0).count() / reps; };
+  S.reset_junction_statistics();
+  auto t0 = clock();
+  for (int i = 0; i < reps; ++i) {
+    M.set_zero();
+    S.jacobian(w, theta, M);
+  }
+  const double tj = sec(t0);
+  const std::string jr = S.junction_report();
+  precond::NetworkSolver ns(M);
+  t0 = clock();
+  for (int i = 0; i < reps; ++i) ns.factorize();
+  const double tf = sec(t0);
+  t0 = clock();
+  for (int i = 0; i < reps; ++i) M.apply(v, y);
+  const double ta = sec(t0);
+  t0 = clock();
+  for (int i = 0; i < reps; ++i) {
+    std::fill(y.begin(), y.end(), 1.0);
+    ns.solve_in_place(y);
+  }
+  const double ts = sec(t0);
+  char b[400];
+  std::snprintf(b, sizeof b,
+                "Jacobian assembly %.3f s, factorization %.3f s, Jv %.5f s, preconditioner solve %.5f s (mean of %d); "
+                "Krylov iteration = Jv + solve = %.5f s\nassembly counters (all reps): ",
+                tj, tf, ta, ts, reps, ta + ts);
+  return b + jr;
+}
+
+void M1Model::assemble_loop(const std::vector<real>& w, const std::vector<real>& theta, int reps) const {
+  precond::NetworkMatrix M(impl_->sys->structure());
+  for (int i = 0; i < reps; ++i) {
+    M.set_zero();
+    impl_->sys->jacobian(w, theta, M);
+  }
+}
+
 steady::NetworkCertificate M1Model::certify(solver::Context& ctx, std::vector<real>& w,
                                             const std::vector<real>& theta) {
   return impl_->sys->certify(ctx, w, {}, parameters(theta));
