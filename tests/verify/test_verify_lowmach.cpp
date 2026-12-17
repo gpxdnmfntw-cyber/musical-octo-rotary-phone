@@ -428,4 +428,89 @@ STDG_TEST(slab_system_d17_matches_slab_scaling) {
   STDG_CHECK(r.stats.initial_guess_returns == 0);
 }
 
+// ADR 0054 section 4 (reported, not gated): a quiet low-Mach nozzle (slow inlet ramp at
+// M = 1e-4, LM-3 setting) solved in one SlabSystem with an active nozzle (inlet velocity
+// step at M = 1e-2). Both carry the same law; FvComponent declares no field family, so each
+// keeps its own fields (one factor per field and component); with a shared family the quiet
+// rows take the active pipe's factor B_f/T_f and are accepted at u^(1/3) B_f/T_f T_i.
+// Reported: the quiet pipe's algebraic pressure error dp/(rho u^2) against a dense converged
+// solve, alone and with the active pipe, for own and shared fields. The roundoff level of
+// D29 is not implemented on this branch; its column is not available.
+namespace {
+struct SharedFvComponent final : dg::SlabComponent {
+  FvComponent inner;
+  explicit SharedFvComponent(FvNozzle& m) : inner(m) {}
+  [[nodiscard]] index_t size() const override { return inner.size(); }
+  [[nodiscard]] std::vector<index_t> block_sizes() const override { return inner.block_sizes(); }
+  void residual(const dg::SlabState& u, index_t s, std::span<real> r) const override { inner.residual(u, s, r); }
+  void block_jacobian(const dg::SlabState& u, index_t s, sv::BlockJacobi& P, index_t f) const override {
+    inner.block_jacobian(u, s, P, f);
+  }
+  [[nodiscard]] LineShape line_shape() const override { return inner.line_shape(); }
+  void line_jacobian(const dg::SlabState& u, index_t s, dg::BlockTridiagonal& T) const override {
+    inner.line_jacobian(u, s, T);
+  }
+  bool magnitude(const dg::SlabState& u0, index_t s, std::span<real> U) const override {
+    return inner.magnitude(u0, s, U);
+  }
+  void residual_fields(std::span<index_t> f) const override { inner.residual_fields(f); }
+  [[nodiscard]] const void* residual_field_family() const override { return &n_ops; }
+  [[nodiscard]] long operation_count() const override { return n_ops; }
+};
+
+/// Max dp/(rho u^2) algebraic error of the quiet nozzle over `nslab` ramp slabs, solved alone
+/// (active == nullptr) or with the active nozzle in one SlabSystem.
+template <class Comp>
+real quiet_pipe_error(sv::Context& ctx, FvNozzle& quiet, std::vector<real> q, real u0,
+                      FvNozzle* active, std::vector<real> qa, real ua, index_t nslab) {
+  Comp cq(quiet);
+  std::unique_ptr<Comp> ca;
+  dg::SlabSystem sys;
+  sys.add(cq);
+  if (active) {
+    ca = std::make_unique<Comp>(*active);
+    sys.add(*ca);
+  }
+  sv::KinsolSolver kin(ctx, sys.problem({dg::SlabSystem::Preconditioner::line, false}));
+  real worst = 0;
+  for (index_t s = 0; s < nslab; ++s) {
+    quiet.qn = q;
+    quiet.u_in = u0 * (1 + 2e-4 * static_cast<real>(s + 1));
+    std::vector<real> U(q);
+    if (active) {
+      active->qn = qa;
+      active->u_in = ua * 1.5;  // step of the inlet velocity at the first slab, then held
+      U.insert(U.end(), qa.begin(), qa.end());
+    }
+    const auto r = kin.solve(U);
+    STDG_CHECK(r.converged());
+    STDG_CHECK(r.stats.initial_guess_returns == 0);
+    q.assign(U.begin(), U.begin() + static_cast<std::ptrdiff_t>(quiet.size()));
+    const auto ref = converge_dense(quiet, q);
+    worst = std::max(worst, compare(quiet, q, ref).dp);
+    if (active) qa.assign(U.begin() + static_cast<std::ptrdiff_t>(quiet.size()), U.end());
+  }
+  return worst;
+}
+}  // namespace
+
+STDG_TEST(quiet_low_mach_pipe_next_to_active_pipe_reported) {
+  sv::Context ctx;
+  FvNozzle quiet(48, 0.3), active(48, 0.3);
+  const real c = quiet.sound_speed();
+  quiet.nu = 1.0 / c;
+  active.nu = 1.0 / c;
+  const real uq = 1e-4 * c, ua = 1e-2 * c;
+  const auto q0 = steady_state(quiet, uq);
+  const auto qa0 = steady_state(active, ua);
+  constexpr index_t ns = 10;
+  const real alone = quiet_pipe_error<FvComponent>(ctx, quiet, q0, uq, nullptr, {}, 0, ns);
+  const real own = quiet_pipe_error<FvComponent>(ctx, quiet, q0, uq, &active, qa0, ua, ns);
+  const real shared = quiet_pipe_error<SharedFvComponent>(ctx, quiet, q0, uq, &active, qa0, ua, ns);
+  std::printf("  quiet M = 1e-4 nozzle, %lld ramp slabs, max algebraic dp/(rho u^2): alone %.2e | with an "
+              "active M = 1e-2 nozzle: own fields %.2e, shared fields %.2e | roundoff level: not "
+              "available\n",
+              static_cast<long long>(ns), alone, own, shared);
+}
+
 int main() { return stdg::test::run_all(); }

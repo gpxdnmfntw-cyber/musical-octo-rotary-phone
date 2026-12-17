@@ -1,4 +1,4 @@
-// Per-slab D17 scaling of network slabs. WP L1-E (PLAN.md D17, ADR 0017).
+// Per-slab D17 scaling of network slabs. WP L1-E (PLAN.md D17, ADR 0017 amended by ADR 0054).
 
 #include "stdg/precond/slab_scaling.hpp"
 
@@ -23,7 +23,7 @@ void SlabScaling::compute(const NetworkMatrix& J, std::span<const real> U,
   T_.assign(n, 0.0);
   J.abs_apply(U_, T_);
   B_.assign(n, 0.0);
-  solver::residual_group_max(r0, group, B_);
+  solver::field_predictor_scale(r0, T_, group, B_);  // T_i B_f / T_f (ADR 0054)
   us_.assign(n, 1.0);
   fs_.assign(n, 1.0);
   mass_.assign(n, 1.0);
@@ -51,16 +51,16 @@ std::vector<index_t> network_residual_groups(const NetworkMatrix& J, index_t fie
   expects(fields > 0, "network_residual_groups: fields > 0");
   const auto& st = J.structure();
   std::vector<index_t> g(static_cast<std::size_t>(J.size()), 0);
-  index_t next = 0;
+  // ADR 0054: field k of every pipe is one residual field of the solve.
   for (index_t p = 0; p < static_cast<index_t>(st.pipes.size()); ++p) {
     const index_t b = st.pipes[static_cast<std::size_t>(p)].block_size;
     expects(b % fields == 0, "network_residual_groups: block size must be a multiple of fields");
     const index_t per = b / fields, o = J.pipe_offset(p);
     const index_t len = st.pipes[static_cast<std::size_t>(p)].elements * b;
-    for (index_t i = 0; i < len; ++i) g[static_cast<std::size_t>(o + i)] = next + (i % b) / per;
-    next += fields;
+    for (index_t i = 0; i < len; ++i) g[static_cast<std::size_t>(o + i)] = (i % b) / per;
   }
-  for (index_t i = J.size() - J.border_size(); i < J.size(); ++i) g[static_cast<std::size_t>(i)] = next++;
+  index_t k = fields;
+  for (index_t i = J.size() - J.border_size(); i < J.size(); ++i) g[static_cast<std::size_t>(i)] = k++;
   return g;
 }
 

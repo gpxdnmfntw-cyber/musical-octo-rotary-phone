@@ -108,14 +108,19 @@ node and per face τ-node. `tau_mean_linearization(U)` returns their τ-means (C
 element the $m(N+1)\times m(N+1)$ ξ-operator of $V'$, per face the τ-mean fluctuation Jacobians,
 and $\nu_i$.
 
-**KINSOL scaling (PLAN.md D17, ADR 0017).** The slab implements the `SlabComponent` hooks of the
-shared D17 helper (`include/stdg/solver/scaling.hpp`, PR #99). `SlabSystem` then sets
-$u_{scale}=1/U$ and $f_{scale}=1/\max(B,100\,\gamma_nT/u^{1/3})$:
+**KINSOL scaling (PLAN.md D17, ADR 0017 amended by ADR 0054).** The slab implements the
+`SlabComponent` hooks of the shared D17 helper (`include/stdg/solver/scaling.hpp`, PR #99).
+`SlabSystem` then sets $u_{scale}=1/U$ and $f_{scale}=1/S_i$,
+$S_i=T_i\max(B_f/T_f,\,100\,\gamma_n/u^{1/3})$, with $B_f=\max_{j\in f}|F_j(u^0)|$ and
+$T_f=\max_{j\in f}T_j$ over every row of field $f$ in the solve:
 - `magnitude`: $U$ per element and component, the maximum of `law.magnitude` over the CGL nodes of the
   slab-start state (Euler: `stdg::euler::magnitude`, $A\rho(1,c,c^2)$);
-- `residual_fields`: one field per element and component, so $B$ is the largest predictor residual of
-  $(e,c)$. The predictor is `initial_guess()`, the slab-start state held constant in time, with this
-  slab's boundary data;
+- `residual_fields`: one field per law component $c$, the same in every element, and
+  `residual_field_family` one key per `Law`, so a field spans all elements of every `SystemSlab` of
+  that law in the solve. (Until ADR 0054 the field was $(e,c)$: rows of uniform data next to a jump
+  had $B=0$ and sat at the round-off floor, $10^6$ times the weight of the rows at the jump, and
+  the line search stalled the first slab of jump data; `test_dg_system_first_slab`.) The predictor
+  is `initial_guess()`, the slab-start state held constant in time, with this slab's boundary data;
 - `operation_count`: the law's pointwise count (`euler::pointwise_operation_count` $=64$) plus the
   accumulation chain $3M_x+2M_t+2N+6$, as in `euler::element_kernel::operation_count`.
 
