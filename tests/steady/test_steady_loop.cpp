@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,13 @@ using namespace stdg::steady_test;
 namespace {
 
 constexpr std::size_t N = 3;
+// D45: a wrapper run that reaches PtcOptions::max_steps is repeated once with the cap lifted.
+// The lifted runs take tens of minutes (docs/steady.md section 3), so they run only when
+// STDG_STEADY_LIFTED_CAP gives the lifted cap (the table in docs/steady.md used 20000).
+long lifted_max_steps() {
+  const char* v = std::getenv("STDG_STEADY_LIFTED_CAP");
+  return v ? std::atol(v) : 0;
+}
 solver::Context& ctx() {
   static solver::Context c;
   return c;
@@ -66,6 +74,33 @@ std::array<real, M + 1> cc_weights() {
   return r;
 }
 
+void print_pivots(const char* what, const steady::PivotReport& p) {
+  if (!p.available) {
+    std::printf("       %s: no factorization\n", what);
+    return;
+  }
+  if (p.shifted)
+    std::printf("       %s (shift diag(T/U)/dtau, dtau %.3e): relative smallest pivot per pipe", what, p.dtau);
+  else
+    std::printf("       %s (unshifted): relative smallest pivot per pipe", what);
+  for (const real v : p.pipe_min_pivot) std::printf(" %.3e", v);
+  std::printf(", Schur complement (%td x %td) %.3e%s\n", p.schur_size, p.schur_size, p.schur_min_pivot,
+              p.failed_pipe >= 0 || p.schur_failed ? " FAILED" : "");
+}
+
+void print_row(const char* name, std::size_t K, const steady::ContinuationReport& rep) {
+  std::printf("  %-17s %3zu   %-14s %6ld  %8ld  %6ld  %9ld  %6ld  %10ld  %.3e (bound %.3e)\n", name, K,
+              steady::to_string(rep.status), rep.pseudo_steps, rep.rejected_steps, rep.counts.newton,
+              rep.counts.residuals, rep.counts.krylov, rep.certificate.calls,
+              rep.certificate.lambda.empty() ? 0.0 : rep.certificate.lambda[0],
+              rep.certificate.lambda_bound.empty() ? 0.0 : rep.certificate.lambda_bound[0]);
+  std::printf("      final dtau %.3e; %s | certificate: %s\n", rep.final_dtau, rep.message.c_str(),
+              rep.certificate.message.c_str());
+  print_pivots("continuation, last factorization", rep.pivots);
+  print_pivots("certificate, last factorization", rep.certificate.pivots);
+  std::fflush(stdout);
+}
+
 }  // namespace
 
 STDG_TEST(loop_from_rest_candidates) {
@@ -75,12 +110,21 @@ STDG_TEST(loop_from_rest_candidates) {
       Loop<N> loop(K);
       std::vector<real> w = loop.start();
       steady::SteadyDriver drv(ctx(), *loop.sys, {loop.border(w)}, {loop.parameter(1.0)});
-      const auto rep = drv.continuation(w, candidate(which));
-      std::printf("  %-17s %3zu   %-14s %6ld  %8ld  %6ld  %9ld  %6ld  %10ld  %.3e\n", candidate_name(which), K,
-                  steady::to_string(rep.status), rep.pseudo_steps, rep.rejected_steps, rep.counts.newton,
-                  rep.counts.residuals, rep.counts.krylov, rep.certificate.calls, drv.multipliers()[0]);
-      std::printf("      final dtau %.3e; %s | certificate: %s\n", rep.final_dtau, rep.message.c_str(),
-                  rep.certificate.message.c_str());
+      auto opt = candidate(which);
+      auto rep = drv.continuation(w, opt);
+      print_row(candidate_name(which), K, rep);
+      // D45: a wrapper run that ends at max_steps is repeated once with the cap lifted.
+      if (which < 2 && rep.message.rfind("max_steps reached", 0) == 0) {
+        if (lifted_max_steps() > 0) {
+          w = loop.start();
+          steady::SteadyDriver d2(ctx(), *loop.sys, {loop.border(w)}, {loop.parameter(1.0)});
+          opt.ptc.max_steps = lifted_max_steps();
+          rep = d2.continuation(w, opt);
+          print_row("  cap lifted", K, rep);
+        } else {
+          std::printf("      (cap-lifted repetition of D45: set STDG_STEADY_LIFTED_CAP)\n");
+        }
+      }
       // D24/D26: the wrapper form is reported, not asserted (path parameters); Algorithm 4.8
       // is the candidate that certifies the loop from rest.
       if (which == 2) {
@@ -205,9 +249,16 @@ STDG_TEST(loop_calibration_recovers_K) {
     std::printf("; failed solves %ld; Sigma %.4e (scaled %.4e, sign %+d as declared: %s); admissible %s\n",
                 rep.failed_solves, rep.sensitivity.sigma[0], rep.sensitivity.scaled[0], rep.sensitivity.sign[0],
                 rep.sensitivity.sign_as_declared[0] ? "yes" : "no", rep.admissible[0] ? "yes" : "no");
+    print_pivots("stage 2, last factorization", rep.stage2_pivots);
+    std::printf("       stage 2: %ld Newton, %ld Krylov iterations: %.3f Krylov per Newton (D26 section 4)\n",
+                rep.counts.newton, rep.counts.krylov, rep.counts.krylov_per_newton());
     STDG_CHECK(rep.status == steady::Status::certified);
     STDG_CHECK(rep.admissible[0]);
     STDG_CHECK(rep.sensitivity.sign_as_declared[0]);
+    // D47: reported, not judged, except a zero or non-finite pivot.
+    STDG_CHECK(rep.stage2_pivots.available && rep.stage2_pivots.failed_pipe < 0 && !rep.stage2_pivots.schur_failed);
+    for (const real pv : rep.stage2_pivots.pipe_min_pivot) STDG_CHECK(std::isfinite(pv) && pv > 0);
+    STDG_CHECK(std::isfinite(rep.stage2_pivots.schur_min_pivot) && rep.stage2_pivots.schur_min_pivot > 0);
     // Bound: x_c and the manufactured x* are approximate roots of the same stage 2 system
     // (its target row is exact at x*), with scaled residuals msr gamma_n each, so
     // |K_c - K*| / U_K <= ||Jhat^-1||_inf gamma_n (msr_c + msr_*) <= sqrt(n) gamma_n
@@ -332,6 +383,7 @@ STDG_TEST(loop_null_transient_and_evidence) {
   ev.quantities = {{"MDOT", m0}};
   ev.calibrated = steady::calibrated_values(drv.parameters());
   ev.certificate = cert;
+  ev.outcome = cert.status;
   ev.null_transient = nt;
   ev.reference_times = {{"loop_transit", transit}, {"fuel_rod", 0.0}};
   const std::string js = steady::to_json(ev);
@@ -342,6 +394,83 @@ STDG_TEST(loop_null_transient_and_evidence) {
                           "\"initial_guess_returns\"", "\"drift\"", "\"calibrated\"", "\"K_FORM\""})
     STDG_CHECK(js.find(key) != std::string::npos);
   steady::write_json(ev, "steady_loop_evidence.json");
+}
+
+// D48: the results file carries only certified, not_certified and stalled. Every driver outcome
+// is written: the certificate of the state the run describes, not_certified with
+// max_scaled_residual null if the run has none; the outcome itself goes to solver_report.
+STDG_TEST(evidence_every_outcome) {
+  Solved s(10);
+  auto& loop = s.loop;
+  struct Case {
+    std::string name;
+    steady::Status outcome;
+    steady::Certificate cert;
+    const char* written;
+  };
+  std::vector<Case> cases;
+  {  // certified: the certified loop state
+    steady::SteadyDriver drv(ctx(), *loop.sys, {loop.border(s.w)}, {loop.parameter(1.0)});
+    drv.set_multipliers(s.lambda);
+    std::vector<real> w = s.w;
+    const auto c = drv.certify(w);
+    cases.push_back({"certified", c.status, c, "certified"});
+  }
+  {  // not_certified: the probe of a perturbed state
+    steady::SteadyDriver drv(ctx(), *loop.sys, {loop.border(s.w)}, {loop.parameter(1.0)});
+    drv.set_multipliers(s.lambda);
+    std::vector<real> w = s.w;
+    w[1] *= 1.01;
+    const auto c = drv.probe(w);
+    cases.push_back({"not_certified", c.status, c, "not_certified"});
+  }
+  {  // failed: the wrapper form stopped at max_steps = 1; its state's certificate is written
+    Loop<N> l2(10);
+    std::vector<real> w = l2.start();
+    steady::SteadyDriver drv(ctx(), *l2.sys, {l2.border(w)}, {l2.parameter(1.0)});
+    steady::ContinuationOptions o;
+    o.method = steady::Continuation::wrapper;
+    o.ptc.max_steps = 1;
+    const auto rep = drv.continuation(w, o);
+    STDG_CHECK(rep.status == steady::Status::failed);
+    cases.push_back({"failed", rep.status, rep.certificate, "not_certified"});
+  }
+  {  // unsolvable: no stage 2 solve, no certificate
+    Solved u(10, 1.0, 1.74, /*form_loss=*/false);
+    steady::SteadyDriver drv(ctx(), *u.loop.sys, {u.loop.border(u.w)}, {u.loop.parameter(1.0)},
+                             {u.loop.flow_target(0, 1.1 * face_mass_flow(u.loop, u.w, 0))});
+    drv.set_multipliers(u.lambda);
+    std::vector<real> w = u.w;
+    const auto rep = drv.calibrate(w);
+    STDG_CHECK(rep.status == steady::Status::unsolvable && rep.certificate.calls == 0);
+    cases.push_back({"unsolvable", rep.status, rep.certificate, "not_certified"});
+  }
+  {  // stalled: the status as the driver reports it (Algorithm 4.8 / target path)
+    steady::Certificate c;
+    c.status = steady::Status::stalled;
+    c.calls = 1;
+    c.max_scaled_residual = 2;
+    cases.push_back({"stalled", steady::Status::stalled, c, "stalled"});
+  }
+  for (const auto& c : cases) {
+    steady::Evidence ev;
+    ev.gate = "M1";
+    ev.quantities = {{"MDOT", face_mass_flow(loop, s.w, 0)}};
+    ev.certificate = c.cert;
+    ev.outcome = c.outcome;
+    ev.reference_times = {{"loop_transit", 1.0}, {"fuel_rod", 0.0}};
+    const std::string js = steady::to_json(ev);
+    const std::string want = std::string("\"status\": \"") + c.written + "\"";
+    const std::string outcome = std::string("\"outcome\": \"") + steady::to_string(c.outcome) + "\"";
+    std::printf("  %-14s -> certificate %s, calls %ld%s\n", c.name.c_str(), c.written, c.cert.calls,
+                c.cert.calls == 0 ? ", max_scaled_residual null" : "");
+    STDG_CHECK(js.find(want) != std::string::npos);
+    STDG_CHECK(js.find(outcome) != std::string::npos);
+    for (const char* bad : {"\"status\": \"failed\"", "\"status\": \"unsolvable\""})
+      STDG_CHECK(js.find(bad) == std::string::npos);
+    STDG_CHECK((c.cert.calls == 0) == (js.find("\"max_scaled_residual\": null") != std::string::npos));
+    steady::write_json(ev, "steady_outcome_" + c.name + ".json");
+  }
 }
 
 int main() { return stdg::test::run_all(); }

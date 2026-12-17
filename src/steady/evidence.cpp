@@ -35,7 +35,34 @@ std::string object(const std::vector<std::pair<std::string, real>>& kv, const st
   return r + ind + "}";
 }
 
+std::string pivots(const PivotReport& p) {
+  if (!p.available) return "null";
+  std::string r = "{\"shifted\": " + std::string(p.shifted ? "true" : "false") + ", \"dtau\": " + num(p.dtau) +
+                  ", \"pipe_min_pivot\": [";
+  for (std::size_t i = 0; i < p.pipe_min_pivot.size(); ++i) r += (i ? ", " : "") + num(p.pipe_min_pivot[i]);
+  r += "], \"schur_size\": " + std::to_string(p.schur_size) + ", \"schur_min_pivot\": " + num(p.schur_min_pivot) +
+       ", \"failed_pipe\": " + (p.failed_pipe >= 0 ? std::to_string(p.failed_pipe) : "null") +
+       ", \"schur_failed\": " + (p.schur_failed ? "true" : "false") + "}";
+  return r;
+}
+
+std::string array(const std::vector<real>& v) {
+  std::string r = "[";
+  for (std::size_t i = 0; i < v.size(); ++i) r += (i ? ", " : "") + num(v[i]);
+  return r + "]";
+}
+
 }  // namespace
+
+const char* evidence_status(const Certificate& c) noexcept {
+  if (c.calls == 0) return "not_certified";
+  switch (c.status) {
+    case Status::certified:
+    case Status::not_certified:
+    case Status::stalled: return to_string(c.status);
+    default: return "not_certified";
+  }
+}
 
 std::vector<CalibratedValue> calibrated_values(const std::vector<Parameter>& params) {
   std::vector<CalibratedValue> r;
@@ -57,9 +84,9 @@ std::string to_json(const Evidence& ev) {
   }
   r += ev.calibrated.empty() ? "},\n" : "\n  },\n";
   r += "  \"steady_state\": {\n";
-  r += "    \"certificate\": {\"status\": " + str(to_string(c.status)) +
-       ", \"repeated_solves\": " + std::to_string(c.calls) +
-       ", \"max_scaled_residual\": " + num(c.max_scaled_residual) + "},\n";
+  r += "    \"certificate\": {\"status\": " + str(evidence_status(c)) +
+       ", \"repeated_solves\": " + std::to_string(c.calls) + ", \"max_scaled_residual\": " +
+       (c.calls == 0 ? std::string("null") : num(c.max_scaled_residual)) + "},\n";
   r += "    \"null_transient\": {\n";
   r += "      \"duration\": " + num(nt.duration) + ",\n";
   r += "      \"reference_times\": " + object(ev.reference_times, "      ") + ",\n";
@@ -69,7 +96,14 @@ std::string to_json(const Evidence& ev) {
   r += "      \"slabs\": " + std::to_string(nt.slabs) + ",\n";
   r += "      \"initial_guess_returns\": " + std::to_string(nt.initial_guess_returns) + ",\n";
   r += "      \"drift\": " + object(nt.drift, "      ") + "\n";
-  r += "    }\n  }\n}\n";
+  r += "    }\n  },\n";
+  r += "  \"solver_report\": {\n";
+  r += "    \"outcome\": " + (ev.outcome ? str(to_string(*ev.outcome)) : std::string("null")) + ",\n";
+  r += "    \"certificate\": {\"pivots\": " + pivots(c.pivots) + ", \"lambda\": " + array(c.lambda) +
+       ", \"lambda_bound\": " + array(c.lambda_bound) + "},\n";
+  r += "    \"stage2\": {\"pivots\": " + pivots(ev.stage2_pivots) +
+       ", \"krylov_per_newton\": " + num(ev.stage2_krylov_per_newton) + "}\n";
+  r += "  }\n}\n";
   return r;
 }
 

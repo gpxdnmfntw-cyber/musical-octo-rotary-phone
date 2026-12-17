@@ -78,6 +78,7 @@ struct Loop {
     for (std::size_t e = 0; e < K; ++e)
       for (std::size_t a = 0; a < n1; ++a) b.row[e * 3 * n1 + a] = 0.5 * slab->ds(static_cast<index_t>(e)) * om[a];
     for (std::size_t i = 0; i < size(); ++i) b.level += b.row[i] * w[i];
+    b.invariant = b.row;  // D46: l = c' for the total-mass row
     return b;
   }
 

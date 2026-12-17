@@ -7,8 +7,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <limits>
 #include <numeric>
+#include <string>
 #include <utility>
 
 #include "stdg/dg/slab_system.hpp"
@@ -58,6 +60,20 @@ void SolveCounts::add(const solver::SolveStats& s) noexcept {
   initial_guess_returns += s.initial_guess_returns;
 }
 
+void SolveCounts::add(const SolveCounts& c) noexcept {
+  solves += c.solves;
+  newton += c.newton;
+  residuals += c.residuals;
+  krylov += c.krylov;
+  prec_setups += c.prec_setups;
+  initial_guess_returns += c.initial_guess_returns;
+}
+
+real SolveCounts::krylov_per_newton() const noexcept {
+  return newton > 0 ? static_cast<real>(krylov) / static_cast<real>(newton)
+                    : std::numeric_limits<real>::quiet_NaN();
+}
+
 // ------------------------------------------------------------------------------------------
 struct SteadyDriver::Impl {
   solver::Context& ctx;
@@ -81,6 +97,13 @@ struct SteadyDriver::Impl {
   };
   D17 last;
 
+  // D26 section 4 report: the last factorization, and the last unshifted one; the pseudo step
+  // of the factorization in progress (inf: unshifted).
+  PivotReport last_piv, last_unshifted_piv;
+  real cur_dtau = inf;
+  // Every evaluation of H, KINSOL's and the driver's (ContinuationReport::counts.residuals).
+  mutable long nres = 0;
+
   precond::NetworkStructure base;
   std::unique_ptr<precond::NetworkMatrix> Mj, Mp;
   std::unique_ptr<precond::NetworkSolver> ns;
@@ -96,8 +119,14 @@ struct SteadyDriver::Impl {
     expects(np == sys.parameters(), "SteadyDriver: one Parameter per system parameter");
     expects(targets.empty() || static_cast<index_t>(targets.size()) == np,
             "SteadyDriver: targets pair with parameters one to one");
-    for (const auto& bd : borders)
+    for (const auto& bd : borders) {
       expects(bd.column.size() == idx(n) && bd.row.size() == idx(n), "SteadyDriver: border sizes");
+      expects(bd.invariant.size() == idx(n),
+              "SteadyDriver: a level border declares its invariant l, size n (D46)");
+      real lb = 0;
+      for (sz i = 0; i < idx(n); ++i) lb += bd.invariant[i] * bd.column[i];
+      expects(lb != 0 && std::isfinite(lb), "SteadyDriver: l^T b != 0 (T8 Prop. 3.2)");
+    }
     for (const auto& pr : params)
       expects(std::isfinite(pr.magnitude) && pr.magnitude > 0,
               "SteadyDriver: every parameter needs a declared magnitude > 0 (T8 Rem. 8.10.3)");
@@ -145,6 +174,7 @@ struct SteadyDriver::Impl {
 
   // ---------------------------------------------------------------- residual
   void residual(std::span<const real> x, std::span<real> H) const {
+    ++nres;
     const auto w = x.first(idx(n));
     const auto th = theta_at(x);
     sys.residual(w, th, H.first(idx(n)));
@@ -257,9 +287,9 @@ struct SteadyDriver::Impl {
     std::vector<real> Tw(N, 0.0);
     Mj->abs_apply(d.U, Tw);  // globals have U = 0 here: field-only row magnitudes
     for (sz k = 0; k < idx(nl); ++k) {
-      real ul = 0;
+      real ul = inf;  // D46: the minimum over the rows of the column
       for (sz i = 0; i < idx(n); ++i)
-        if (borders[k].column[i] != 0) ul = std::max(ul, Tw[i] / std::abs(borders[k].column[i]));
+        if (borders[k].column[i] != 0) ul = std::min(ul, Tw[i] / std::abs(borders[k].column[i]));
       expects(std::isfinite(ul) && ul > 0, "SteadyDriver: border magnitude needs T > 0 on its column");
       d.U[idx(n) + k] = ul;
     }
@@ -294,6 +324,36 @@ struct SteadyDriver::Impl {
       r = std::max(r, d.T[i] > 0 ? std::abs(H[i]) / (g * d.T[i]) : inf);
     }
     return r;
+  }
+
+  // ---------------------------------------------------------------- D26 section 4 report
+  void record_pivots(bool shifted) {
+    const real nan = std::numeric_limits<real>::quiet_NaN();
+    PivotReport r;
+    r.available = true;
+    r.shifted = shifted;
+    r.dtau = shifted ? cur_dtau : inf;
+    const auto& st = ns->stats();
+    const auto np_ = static_cast<index_t>(Mp->structure().pipes.size());
+    for (index_t p = 0; p < np_; ++p) {
+      const auto& fs = Mp->pipe(p).stats();
+      const bool failed = st.failed_pipe == p || fs.failed_block >= 0;
+      // Pipes after a failed one were not factorized this time.
+      const bool reached = st.failed_pipe < 0 || p <= st.failed_pipe;
+      r.pipe_min_pivot.push_back(!reached ? nan
+                                 : failed ? 0.0
+                                 : fs.max_pivot_ratio > 0 ? 1 / fs.max_pivot_ratio
+                                                          : nan);
+    }
+    r.failed_pipe = st.failed_pipe;
+    r.schur_failed = st.schur_failed;
+    r.schur_size = st.schur_size;
+    r.schur_min_pivot = st.schur_failed             ? 0.0
+                        : st.schur_size == 0        ? nan
+                        : st.schur_pivot_ratio > 0 ? 1 / st.schur_pivot_ratio
+                                                    : nan;
+    last_piv = r;
+    if (!shifted) last_unshifted_piv = r;
   }
 
   // ---------------------------------------------------------------- KINSOL problem
@@ -336,7 +396,9 @@ struct SteadyDriver::Impl {
         for (sz i = 0; i < sh.size(); ++i)
           sh[i] = (shift.empty() ? 0.0 : shift[i]) + (wshift.empty() ? 0.0 : wshift[i]);
       }
-      return ns->factorize(sh) ? solver::CallbackStatus::ok : solver::CallbackStatus::unrecoverable;
+      const bool ok = ns->factorize(sh);
+      record_pivots(std::any_of(sh.begin(), sh.end(), [](real v) { return v != 0; }));
+      return ok ? solver::CallbackStatus::ok : solver::CallbackStatus::unrecoverable;
     };
     p.prec_solve = [this](std::span<const real> /*u*/, std::span<const real> /*f*/, std::span<real> v) {
       ns->solve_in_place(v);
@@ -394,6 +456,7 @@ struct SteadyDriver::Impl {
     shift.clear();
     fixed_scaling = false;
     c.bound = call_bound(x);
+    last_unshifted_piv = {};
     solver::KinsolSolver kin(ctx, problem(), defaults(krylov));
     for (;;) {
       const solver::SolveResult r = kin.solve(x);
@@ -417,7 +480,36 @@ struct SteadyDriver::Impl {
       }
     }
     c.max_scaled_residual = scaled_residual_at(x);
+    c.pivots = last_unshifted_piv;
+    lambda_check(x, c);
     return c;
+  }
+
+  // D46: |lambda_k| <= sum_i |l_i| (|H_i| + gamma_n T_i) / |l^T b| at the returned state, the
+  // bound of l^T (G + b lambda) = l^T b lambda with l^T G = 0 up to round-off.
+  void lambda_check(std::span<const real> x, Certificate& c) {
+    c.lambda.assign(x.begin() + n, x.begin() + n + nl);
+    c.lambda_bound.assign(idx(nl), 0.0);
+    if (nl == 0) return;
+    const D17 d = d17(x);
+    std::vector<real> H(x.size());
+    residual(x, H);
+    const real g = solver::rounding_bound(nops);
+    bool above = false;
+    for (sz k = 0; k < idx(nl); ++k) {
+      const auto& bd = borders[k];
+      real lb = 0, num = 0;
+      for (sz i = 0; i < idx(n); ++i) {
+        lb += bd.invariant[i] * bd.column[i];
+        num += std::abs(bd.invariant[i]) * (std::abs(H[i]) + g * d.T[i]);
+      }
+      c.lambda_bound[k] = num / std::abs(lb);
+      if (!(std::abs(c.lambda[k]) <= c.lambda_bound[k])) above = true;
+    }
+    if (above && c.status == Status::certified) {
+      c.status = Status::not_certified;
+      c.message = "lambda above its bound sum |l_i| (|H_i| + gamma_n T_i) / |l^T b| (D46): not a root of G";
+    }
   }
 
   // ---------------------------------------------------------------- Algorithm 4.8
@@ -426,6 +518,8 @@ struct SteadyDriver::Impl {
     const real fnormtol = solver::kinsol_default_fnormtol();
     const real igf = solver::kinsol_initial_guess_factor;
     real dtau = 0.5, last_finite = 0.5;
+    last_piv = {};
+    const long nres0 = nres;
     solver::KinsolSolver kin(ctx, problem(), defaults(opt.kinsol));
     const auto N = x.size();
     std::vector<real> Hk(N), H1(N), Jd(N), xk(N);
@@ -468,12 +562,14 @@ struct SteadyDriver::Impl {
       fx_us = us;
       fx_fs = fs;
       fixed_scaling = true;
+      cur_dtau = unshifted ? inf : dtau;
       xk = x;
       // Step 3: one default KINSOL solve.
       const solver::SolveResult r = kin.solve(x);
       rep.counts.add(r.stats);
       shift.clear();
       fixed_scaling = false;
+      cur_dtau = inf;
       if (!r.converged()) {  // Step 4
         x = xk;
         ++rep.rejected_steps;
@@ -500,28 +596,145 @@ struct SteadyDriver::Impl {
       dtau = theta > 0 ? dtau * std::max(real{1}, 1 / (2 * std::sqrt(theta))) : inf;
     }
     rep.final_dtau = dtau;
+    rep.pivots = last_piv;
+    rep.counts.residuals = nres - nres0;
     return rep;
   }
 
+  // The wrapper form in conforming form (D26 section 1, T8 R2; D45, option (a) of review B2):
+  // the step law of solver::PtcOptions (SER with growth and shrink caps, rejection rule,
+  // polish), run here so that in every pseudo step k the D17 scaling of the shifted problem
+  // and the mass diag(T/U) are those of u_k. Step k: one KINSOL line-search solve of
+  // H(u) + diag(T/U)(u - u_k)/dt with at most inner_iterations Newton iterations, accepted if
+  // KINSOL returned one of the flags the solver's PTC accepts and H is evaluable at the result.
+  // Convergence: ||f_scale H||_inf <= fnorm_tol with the unshifted D17 scaling at the iterate.
+  // SER compares ||f_scale H||_2 at u_k and u_{k+1} in the unshifted D17 scaling of u_k.
   ContinuationReport wrapper(std::vector<real>& x, const ContinuationOptions& opt) {
+    const solver::PtcOptions& po = opt.ptc;
+    expects(po.max_dt > 0 && po.max_dt_growth > 1 && po.min_dt_ratio > 0 && po.min_dt_ratio <= 1 &&
+                po.reject_shrink > 0 && po.reject_shrink < 1 && po.max_steps > 0 &&
+                po.max_rejections >= 0 && po.inner_iterations > 0 && po.polish_iterations > 0 &&
+                po.polish_reduction > 0 && po.polish_reduction < 1,
+            "SteadyDriver: PtcOptions out of range");
     ContinuationReport rep;
     shift.clear();
     fixed_scaling = false;
-    solver::KinsolOptions o = defaults(opt.kinsol);
-    o.ptc = opt.ptc;
-    o.ptc.mode = solver::PtcMode::only;
-    o.ptc.mass.clear();
-    solver::KinsolSolver kin(ctx, problem(), o);
-    const solver::SolveResult r = kin.solve(x);
-    rep.counts.add(r.stats);
-    rep.pseudo_steps = r.stats.ptc_steps;
-    rep.rejected_steps = r.stats.ptc_rejected_steps;
-    rep.final_dtau = r.stats.ptc_final_dt;
-    rep.message = r.message;
-    rep.status = r.converged() ? Status::not_certified
-                             : (r.status == solver::SolveStatus::stalled ? Status::stalled : Status::failed);
-    return rep;
+    last_piv = {};
+    const long nres0 = nres;
+    const real tol = solver::kinsol_default_fnormtol();
+    const real igf = solver::kinsol_initial_guess_factor;
+    solver::KinsolOptions os = defaults(opt.kinsol);
+    os.max_iterations = po.inner_iterations;
+    solver::KinsolOptions op = defaults(opt.kinsol);
+    op.max_iterations = po.polish_iterations;
+    solver::KinsolSolver step(ctx, problem(), os);
+    solver::KinsolSolver polish(ctx, problem(), op);
+    const auto N = x.size();
+    std::vector<real> H(N), xk(N), xp(N);
+    auto norms = [&](std::span<const real> f, std::span<const real> h, real& ninf, real& n2) {
+      ninf = 0;
+      n2 = 0;
+      for (sz i = 0; i < N; ++i) {
+        const real v = std::abs(f[i] * h[i]);
+        ninf = std::max(ninf, v);
+        n2 += v * v;
+      }
+      n2 = std::sqrt(n2);
+    };
+    auto evaluable = [&](std::span<const real> u) {
+      try {
+        residual(u, H);
+      } catch (const dg::InadmissibleState&) {
+        return false;
+      }
+      return std::all_of(H.begin(), H.end(), [](real v) { return std::isfinite(v); });
+    };
+    real finf = std::numeric_limits<real>::quiet_NaN(), f2 = 0;
+    std::vector<real> f_start;
+    auto finish = [&](Status st, const std::string& why, real dt) {
+      rep.status = st;
+      rep.final_dtau = dt;
+      char buf[200];
+      real f0 = 0, f0_2 = 0;
+      if (!f_start.empty() && evaluable(x)) norms(f_start, H, f0, f0_2);
+      std::snprintf(buf, sizeof buf,
+                    "%ld step(s), %ld rejected, %ld polish attempt(s), dt = %.3e; "
+                    "||f_scale(u_0) H||_inf = %.3e (1 at u_0)",
+                    rep.pseudo_steps, rep.rejected_steps, polish_attempts, dt, f0);
+      rep.message = why + " (" + buf + ")";
+      rep.pivots = last_piv;
+      rep.counts.residuals = nres - nres0;
+      return rep;
+    };
+    polish_attempts = 0;
+    if (!evaluable(x)) return finish(Status::failed, "residual not evaluable at the start", 0);
+    D17 d = d17(x);
+    residual(x, H);
+    norms(d.fs, H, finf, f2);
+    f_start = d.fs;
+    if (finf <= igf * tol) return finish(Status::not_certified, "start below 0.01 fnorm_tol", 0);
+    if (finf <= tol) return finish(Status::not_certified, "start below fnorm_tol", 0);
+    real uinf = 0;
+    for (sz i = 0; i < N; ++i) uinf = std::max(uinf, std::abs(d.us[i] * x[i]));
+    real dt = po.initial_dt > 0 ? po.initial_dt : std::max(real{1}, uinf) / std::max(finf, real{1e-300});
+    dt = std::min(dt, po.max_dt);
+    real polish_ref = f2;
+    long rejections = 0;
+    while (rep.pseudo_steps < po.max_steps) {
+      // Scaling and mass at u_k (d holds D17 at u_k, H(u_k) was evaluated with it).
+      residual(x, H);
+      real fk_inf = 0, fk2 = 0;
+      norms(d.fs, H, fk_inf, fk2);
+      std::vector<real> Ts(N), us(N), fs(N), ms(N);
+      for (sz i = 0; i < N; ++i) Ts[i] = d.T[i] * (1 + 1 / dt);
+      solver::d17_scales(d.U, Ts, d.B, nops, us, fs, ms);
+      shift.assign(N, 0.0);
+      for (sz i = 0; i < N; ++i) shift[i] = d.mass[i] / dt;
+      anchor = x;
+      fx_us = us;
+      fx_fs = fs;
+      fixed_scaling = true;
+      cur_dtau = dt;
+      xk = x;
+      const solver::SolveResult r = step.solve(x);
+      rep.counts.add(r.stats);
+      shift.clear();
+      fixed_scaling = false;
+      cur_dtau = inf;
+      const bool flag_ok = r.flag == KIN_SUCCESS || r.flag == KIN_INITIAL_GUESS_OK ||
+                           r.flag == KIN_MAXITER_REACHED || r.flag == KIN_STEP_LT_STPTOL;
+      if (!flag_ok || !evaluable(x)) {
+        x = xk;
+        ++rep.rejected_steps;
+        if (++rejections > po.max_rejections)
+          return finish(Status::failed, "too many consecutive rejected steps: " + r.message, dt);
+        dt *= po.reject_shrink;
+        continue;
+      }
+      rejections = 0;
+      ++rep.pseudo_steps;
+      real fn_inf = 0, fn2 = 0;
+      norms(d.fs, H, fn_inf, fn2);  // H(u_{k+1}) in the scaling of u_k (SER)
+      d = d17(x);
+      residual(x, H);
+      norms(d.fs, H, finf, f2);  // H(u_{k+1}) in its own scaling (convergence, polish)
+      if (finf <= tol) return finish(Status::not_certified, "converged", dt);
+      if (f2 <= po.polish_reduction * polish_ref) {
+        polish_ref = f2;
+        ++polish_attempts;
+        xp = x;
+        const solver::SolveResult rp = polish.solve(x);  // unshifted, D17 at the iterate
+        rep.counts.add(rp.stats);
+        if (rp.converged()) return finish(Status::not_certified, "converged by polish", dt);
+        x = xp;
+        residual(x, H);
+      }
+      const real ratio = std::clamp(fk2 / std::max(fn2, real{1e-300}), po.min_dt_ratio, po.max_dt_growth);
+      dt = std::min(dt * ratio, po.max_dt);
+    }
+    return finish(Status::failed, "max_steps reached", dt);
   }
+  long polish_attempts = 0;
 };
 
 // ------------------------------------------------------------------------------------------
@@ -645,12 +858,17 @@ Sensitivity SteadyDriver::sensitivity(std::span<const real> w) {
   std::vector<real> sv, V;
   bool finite = ok && rep.ok();
   if (finite) {
-    jacobi_svd(S.scaled, static_cast<index_t>(p), static_cast<index_t>(p), sv, V);
-    S.sigma_max = sv.front();
-    S.sigma_min = sv.back();
-    S.condition = S.sigma_min > 0 ? S.sigma_max / S.sigma_min : inf;
+    S.evaluated = jacobi_svd(S.scaled, static_cast<index_t>(p), static_cast<index_t>(p), sv, V);
+    if (S.evaluated) {
+      S.sigma_max = sv.front();
+      S.sigma_min = sv.back();
+      S.condition = S.sigma_min > 0 ? S.sigma_max / S.sigma_min : inf;
+    } else {
+      S.sigma_max = S.sigma_min = S.condition = std::numeric_limits<real>::quiet_NaN();
+    }
   }
-  S.deficient = !finite || S.sigma_min <= solver::rounding_bound(I.nops) * S.sigma_max;
+  // D49: without singular values (sweep cap) only the pivot test decides.
+  S.deficient = !finite || (S.evaluated && S.sigma_min <= solver::rounding_bound(I.nops) * S.sigma_max);
   S.sign.resize(p);
   S.sign_as_declared.resize(p);
   for (sz j = 0; j < p; ++j) {
@@ -674,6 +892,8 @@ CalibrationReport SteadyDriver::calibrate(std::span<real> w) {
   auto finish = [&](Status st, std::string msg) {
     rep.status = st;
     rep.message = std::move(msg);
+    if (!rep.sensitivity.evaluated)
+      rep.message += "; singular values of Sigma not evaluated (jacobi_svd sweep cap, D49): pivot test only";
     rep.theta = I.theta_values();
     rep.admissible.resize(p);
     for (sz k = 0; k < p; ++k) rep.admissible[k] = I.params[k].admissible();
@@ -686,6 +906,7 @@ CalibrationReport SteadyDriver::calibrate(std::span<real> w) {
                   "sensitivity matrix rank deficient (T8 Prop. 8.1): a target does not depend on "
                   "its parameter; not iterated on");
   I.active = true;
+  I.last_piv = {};
   real s = 0, ds = 1;
   std::vector<real> x = I.pack(w);  // [w, lambda, theta]
   for (;;) {
@@ -694,12 +915,8 @@ CalibrationReport SteadyDriver::calibrate(std::span<real> w) {
     for (sz j = 0; j < p; ++j) I.ybar[j] = rep.y0[j] + st * (I.targets[j].target - rep.y0[j]);
     std::vector<real> xt = x;
     Certificate c = I.certify_x(xt, {});
-    rep.counts.newton += c.counts.newton;
-    rep.counts.solves += c.counts.solves;
-    rep.counts.residuals += c.counts.residuals;
-    rep.counts.krylov += c.counts.krylov;
-    rep.counts.prec_setups += c.counts.prec_setups;
-    rep.counts.initial_guess_returns += c.counts.initial_guess_returns;
+    rep.counts.add(c.counts);
+    rep.stage2_pivots = I.last_piv;
     if (c.status == Status::certified) {
       x = xt;
       s = st;
@@ -743,7 +960,14 @@ RankReport SteadyDriver::rank_check(std::span<const real> w, bool calibration) {
   const solver::LuReport lr = solver::lu_factor_checked(lu, static_cast<index_t>(N), piv);
   r.pivot_failure = !lr.ok();
   std::vector<real> sv, V;
-  jacobi_svd(A, static_cast<index_t>(N), static_cast<index_t>(N), sv, V);
+  r.evaluated = jacobi_svd(A, static_cast<index_t>(N), static_cast<index_t>(N), sv, V);
+  if (!r.evaluated) {  // D49: "not evaluated"; the pivot test still applies
+    const real nan = std::numeric_limits<real>::quiet_NaN();
+    r.sigma_max = r.sigma_min = r.ratio = nan;
+    r.deficient = r.pivot_failure;
+    I.active = false;
+    return r;
+  }
   r.sigma_max = sv.front();
   r.sigma_min = sv.back();
   r.ratio = r.sigma_max > 0 ? r.sigma_min / r.sigma_max : 0;
@@ -762,7 +986,7 @@ RankReport SteadyDriver::rank_check(std::span<const real> w, bool calibration) {
 }
 
 // ------------------------------------------------------------------------------------------
-void jacobi_svd(std::span<const real> a, index_t rows, index_t cols, std::vector<real>& sigma,
+bool jacobi_svd(std::span<const real> a, index_t rows, index_t cols, std::vector<real>& sigma,
                 std::vector<real>& V) {
   const auto m = idx(rows), n = idx(cols);
   expects(a.size() == m * n, "jacobi_svd: size");
@@ -771,8 +995,9 @@ void jacobi_svd(std::span<const real> a, index_t rows, index_t cols, std::vector
   for (sz i = 0; i < m; ++i)
     for (sz j = 0; j < n; ++j) C[j * m + i] = a[i * n + j];
   for (sz j = 0; j < n; ++j) W[j * n + j] = 1;
-  // Resource limit (listed): at most 100 sweeps; Jacobi converges quadratically in practice.
-  for (int sweep = 0; sweep < 100; ++sweep) {
+  // Resource limit (D49, a path parameter): at most jacobi_max_sweeps sweeps.
+  bool converged = false;
+  for (int sweep = 0; sweep < jacobi_max_sweeps && !converged; ++sweep) {
     bool rotated = false;
     for (sz i = 0; i + 1 < n; ++i)
       for (sz j = i + 1; j < n; ++j) {
@@ -798,7 +1023,7 @@ void jacobi_svd(std::span<const real> a, index_t rows, index_t cols, std::vector
           W[j * n + k] = s * xi + c * xj;
         }
       }
-    if (!rotated) break;
+    if (!rotated) converged = true;
   }
   std::vector<real> sv(n);
   for (sz j = 0; j < n; ++j) {
@@ -815,6 +1040,7 @@ void jacobi_svd(std::span<const real> a, index_t rows, index_t cols, std::vector
     sigma[k] = sv[ord[k]];
     for (sz r = 0; r < n; ++r) V[r * n + k] = W[ord[k] * n + r];
   }
+  return converged;
 }
 
 }  // namespace stdg::steady

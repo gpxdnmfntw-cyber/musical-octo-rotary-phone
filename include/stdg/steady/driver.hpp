@@ -12,9 +12,9 @@
 //
 // Scaling (D17, T8 Sect. 1). At the start of every KINSOL solve, at its initial guess x0:
 //   U   field: SteadySystem::magnitude; theta_k: the declared magnitude (D28, T8 Rem. 8.10.3);
-//       lambda_k: max_i T^w_i / |b_ki| over the rows with b_ki != 0, T^w = |J| U_w the field
-//       row magnitudes (decision requested on issue #88: lambda is zero at the root and has no
-//       magnitude of its own);
+//       lambda_k: min_i T^w_i / |b_ki| over the rows with b_ki != 0, T^w = |J| U_w the field
+//       row magnitudes, so that T^w_i <= T_i <= 2 T^w_i on every field row (D46, ADR 0046:
+//       lambda is zero at the root and has no magnitude of its own; no declared magnitude);
 //   T   = |Jx| U with Jx the whole bordered Jacobian at x0 (NetworkMatrix::abs_apply);
 //   B   per residual field of the system, per level row and per calibration row, the largest
 //       |row| at x0;
@@ -22,15 +22,19 @@
 // u_scale = 1/U, f_scale = 1/max(B, 100 gamma_n T / u^(1/3)), PTC mass diag(T/U). KINSOL
 // tolerances are never set (D16).
 //
+// "D17-scaled" for the rank check (D26 section 5, D49) means T^-1 J U: the matrix scaled by its
+// row magnitudes T and the unknown magnitudes U. f_scale is not used there, because the floor B
+// in f_scale belongs to a residual, not to the matrix.
+//
 // Linear algebra (D26, T8 R10): the bordered Jacobian is assembled exactly as a
 // precond::NetworkMatrix (the system's pipes and nodes; lambda and theta are its globals) and
 // factorized by precond::NetworkSolver: one BlockLine per pipe and a dense Schur complement on
 // the border. It is the preconditioner of KINSOL's GMRES (exact, so GMRES needs one iteration
 // while the factors are current) and the matrix of the exact J v.
 //
-// Path parameters (D24 item 2): the PTC options of the wrapper form, the Krylov options, and the
-// optional cap on the pseudo steps of Algorithm 4.8. None of them can change which state is
-// accepted: acceptance is the certificate.
+// Path parameters (D24 item 2): the PTC options of the wrapper form, the Krylov options, the
+// optional cap on the pseudo steps of Algorithm 4.8, and the sweep cap of jacobi_svd (a resource
+// limit, D49). None of them can change which state is accepted: acceptance is the certificate.
 
 #include <functional>
 #include <limits>
@@ -47,12 +51,18 @@
 namespace stdg::steady {
 
 /// Level border of a closed system (T8 Prop. 3.2, Rem. 3.3): column b (size n), row c'
-/// (size n) and the prescribed level c' w = level.
+/// (size n) and the prescribed level c' w = level. The pair is constant for the life of a
+/// driver (D46): a state-dependent column is evaluated at the declaration state and frozen.
+/// `invariant` is the declared invariant l of the system, l^T G(w) = 0 for every w (for the
+/// total-mass row, l = c'); size n, required. At a certified state the driver checks
+/// |lambda| <= sum_i |l_i| (|H_i| + gamma_n T_i) / |l^T b| (D46); above it the state is not a root
+/// of G and the certificate is not_certified.
 struct Border {
   std::string id;
   std::vector<real> column;
   std::vector<real> row;
   real level = 0;
+  std::vector<real> invariant;
 };
 
 /// A class C parameter (D21, D28; T8 Rem. 8.10). `value` is the start value theta_0 and, after
@@ -91,7 +101,7 @@ enum class Status {
   not_certified,  ///< more than the r + 2 solves of T8 Prop. 5.2, or a certificate solve failed
   stalled,        ///< Algorithm 4.8: dtau rho < u^(2/3); calibration path: increment < u^(2/3)
   unsolvable,     ///< calibration: the sensitivity matrix is rank deficient (not iterated on)
-  failed,         ///< the continuation did not converge (wrapper form)
+  failed,         ///< the continuation did not converge (wrapper form, or max_pseudo_steps)
 };
 [[nodiscard]] const char* to_string(Status s) noexcept;
 
@@ -104,6 +114,26 @@ struct SolveCounts {
   long prec_setups = 0;
   long initial_guess_returns = 0;
   void add(const solver::SolveStats& s) noexcept;
+  void add(const SolveCounts& c) noexcept;
+  /// Krylov iterations per Newton iteration (NaN without Newton iterations).
+  [[nodiscard]] real krylov_per_newton() const noexcept;
+};
+
+/// D26 section 4 / T8 R10 report of one factorization of the bordered Jacobian by
+/// precond::NetworkSolver (D47). The relative smallest pivot of an LU is
+/// min|U_kk| / max|U_kk| over the pivots of the same block LU (the inverse of
+/// FactorStats::max_pivot_ratio / NetworkStats::schur_pivot_ratio). Reported, not judged, except
+/// a zero or non-finite pivot (failed_pipe, schur_failed).
+struct PivotReport {
+  bool available = false;  ///< false: no factorization of this kind was made
+  bool shifted = false;    ///< factorized with a pseudo-time shift
+  /// pseudo step of the shifted factorization (shift diag(T/U)/dtau); inf if unshifted
+  real dtau = std::numeric_limits<real>::infinity();
+  std::vector<real> pipe_min_pivot;  ///< per pipe, worst element block of its line LU
+  real schur_min_pivot = 0;          ///< Schur complement LU on the border (NaN if empty)
+  index_t schur_size = 0;
+  index_t failed_pipe = -1;
+  bool schur_failed = false;
 };
 
 /// T8 Def. 5.1, Prop. 5.2.
@@ -116,18 +146,27 @@ struct Certificate {
   real max_scaled_residual = 0;
   std::string message;
   SolveCounts counts;
+  /// Per border at the returned state: lambda and its bound
+  /// sum_i |l_i| (|H_i| + gamma_n T_i) / |l^T b| (D46). Above the bound: not_certified.
+  std::vector<real> lambda, lambda_bound;
+  PivotReport pivots;  ///< last factorization of the certificate solves (unshifted)
 };
 
 enum class Continuation {
-  wrapper,        ///< stdg::solver PTC (KinsolOptions::ptc, PtcMode::only) with mass diag(T/U)
-                  ///< at the start state; the default form of D24 item 4
-  algorithm_4_8,  ///< T8 Alg. 4.8: one default KINSOL solve per pseudo step (candidate, D26)
+  /// The wrapper form in conforming form (D26 section 1, T8 R2, D45): the SER step law and
+  /// rejection rule of solver::PtcOptions, run by the driver; in every pseudo step the D17
+  /// scaling of the shifted problem and the mass diag(T/U) are recomputed at u_k, and the step
+  /// is one KINSOL line-search solve of at most `inner_iterations` Newton iterations.
+  wrapper,
+  /// T8 Alg. 4.8: one default KINSOL solve per pseudo step. The default (D45: the conforming
+  /// table meets criterion (a), docs/steady.md section 3).
+  algorithm_4_8,
 };
 
 struct ContinuationOptions {
-  Continuation method = Continuation::wrapper;
-  /// Wrapper form: its path parameters (mode is forced to PtcMode::only). Default: the
-  /// current form (inner_iterations = 5).
+  Continuation method = Continuation::algorithm_4_8;
+  /// Wrapper form: its path parameters (mode and mass are not used; polish as in the
+  /// solver's PTC). Default: PtcOptions defaults (inner_iterations = 5).
   solver::PtcOptions ptc{};
   /// Krylov options (path parameters); tolerances, scaling and PTC fields are ignored.
   solver::KinsolOptions kinsol{};
@@ -142,7 +181,13 @@ struct ContinuationReport {
   long pseudo_steps = 0;           ///< accepted pseudo steps
   long rejected_steps = 0;
   real final_dtau = 0;
-  SolveCounts counts;              ///< continuation only (the certificate has its own)
+  /// Continuation only (the certificate has its own). `residuals` counts every evaluation of
+  /// the residual, KINSOL's and the driver's (scaling, step tests), so that the candidates are
+  /// compared on equal terms (D45).
+  SolveCounts counts;
+  /// Last factorization of the continuation (D26 section 4: the last pseudo steps, whose
+  /// shift diag(T/U)/dtau is reported with it); available = false if none.
+  PivotReport pivots;
   Certificate certificate;         ///< T8 Def. 5.1 at the returned state
   std::string message;
 };
@@ -155,6 +200,9 @@ struct Sensitivity {
   std::vector<real> scaled;  ///< row-major p x p
   real sigma_min = 0, sigma_max = 0;
   real condition = 0;        ///< sigma_max / sigma_min (inf if sigma_min = 0)
+  /// false: jacobi_svd reached its sweep cap, the singular values are not available (D49);
+  /// deficient then rests on the pivot test alone.
+  bool evaluated = true;
   bool deficient = false;    ///< zero/non-finite pivot or sigma_min <= gamma_n sigma_max (D26)
   std::vector<int> sign;     ///< sign of Sigma_jj
   std::vector<bool> sign_as_declared;  ///< sign == expected_sign (true if none declared)
@@ -169,12 +217,19 @@ struct CalibrationReport {
   std::vector<real> path;         ///< accepted target-path points s (T8 Alg. 8.7 fallback)
   long failed_solves = 0;
   Certificate certificate;        ///< of the last accepted point (stage 2, bordered system)
-  SolveCounts counts;
+  SolveCounts counts;             ///< stage 2 solves; counts.krylov_per_newton() is the D26
+                                  ///< section 4 Krylov report
+  /// D26 section 4 / T8 R10 (D47): last factorization of stage 2 (the bordered Jacobian with
+  /// lambda and theta as globals).
+  PivotReport stage2_pivots;
   std::string message;
 };
 
 /// T8 R9 / D26: singular values of the D17-scaled bordered steady Jacobian.
 struct RankReport {
+  /// false: jacobi_svd reached its sweep cap; the rank is "not evaluated" (D49), neither
+  /// regular nor deficient (deficient then reports the pivot test alone).
+  bool evaluated = true;
   bool deficient = false;
   bool pivot_failure = false;  ///< zero or non-finite pivot in the LU of the scaled matrix
   real sigma_min = 0, sigma_max = 0;
@@ -241,8 +296,11 @@ private:
 /// matrix by one-sided (Hestenes) Jacobi: column pairs are rotated while
 /// |a_i . a_j| > eps sqrt(|a_i|^2 |a_j|^2), eps the machine epsilon, until a sweep rotates no
 /// pair. Standard algorithm, written from its definition (no source re-read for this file).
-/// V is row-major cols x cols, column k the right singular vector of sigma[k].
-void jacobi_svd(std::span<const real> a, index_t rows, index_t cols, std::vector<real>& sigma,
+/// V is row-major cols x cols, column k the right singular vector of sigma[k]. The sweep cap
+/// (jacobi_max_sweeps) is a resource limit (D49): returns false if it was reached, and then the
+/// results are not singular values.
+inline constexpr int jacobi_max_sweeps = 100;
+bool jacobi_svd(std::span<const real> a, index_t rows, index_t cols, std::vector<real>& sigma,
                 std::vector<real>& V);
 
 }  // namespace stdg::steady
