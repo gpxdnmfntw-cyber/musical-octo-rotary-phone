@@ -56,7 +56,8 @@ Targets:
   slab (`stdg::dg::SlabSystem`, `stdg::precond::SlabScaling`, the L1-B system slab):
   `unit_roundoff`, `rounding_bound(n)` ($\gamma_n$), `kinsol_default_fnormtol()`,
   `kinsol_initial_guess_factor` (0.01), `d17_floor(T, n)` $=100\gamma_nT/u^{1/3}$,
-  `residual_group_max(r, group, B)`, and
+  `residual_group_max(r, group, B)` (ADR 0017's absolute $B$; the steady driver),
+  `field_predictor_scale(r, T, field, B)` ($B_i=T_iB_f/T_f$, ADR 0054; the slabs), and
   `d17_scales(U, T, B, n_ops, u_scale, f_scale, ptc_mass)`:
   $u_{scale}=1/U$, $f_{scale}=1/\max(B,100\gamma_nT/u^{1/3})$, PTC mass $T/U$.
   See "Solver scaling (D17)" below.
@@ -282,14 +283,25 @@ PLAN.md D17 (ADR 0017, assessment in issue #76): SI unknowns; two diagonal vecto
 solver boundary, recomputed every slab from the slab-start state $u_0$ (the canonical
 predictor) through the `scaling` hook:
 
-$$u_{scale}=1/U,\qquad f_{scale}=1/S,\quad S=\max\bigl(B,\;100\,\gamma_n T/u^{1/3}\bigr),\qquad T=|J(u_0)|\,U,$$
+$$u_{scale}=1/U,\qquad f_{scale,i}=1/S_i,\quad S_i=T_i\max\Bigl(\frac{B_f}{T_f},\;\frac{100\,\gamma_n}{u^{1/3}}\Bigr),\qquad T=|J(u_0)|\,U,$$
 
-with $U$ the magnitude of each unknown ($A\alpha_k\rho_k(1,c_k,c_k^2)$ for a fluid phase,
-`stdg::euler::magnitude`), $B$ the largest predictor residual $|F(u_0)|$ per component and field,
+(ADR 0054, amending ADR 0017) with $U$ the magnitude of each unknown
+($A\alpha_k\rho_k(1,c_k,c_k^2)$ for a fluid phase, `stdg::euler::magnitude`), $f$ the residual
+field of row $i$ (one unknown field of a law over every element of every component of the solve
+that carries the law; other unknown types are fields of their own), $B_f$ the largest predictor
+residual $|F(u_0)|$ and $T_f$ the largest $T$ over the field (the ratio of the maxima, not the
+maximum of the ratios; rows with $T_i=0$ enter neither and keep the scale 1),
 $\gamma_n$ the rounding bound of one residual entry with the kernel's declared operation count
 $n$, and 100 the inverse of KINSOL's initial-guess factor 0.01. With the default tolerances a
 transient slab is solved to $u^{1/3}$ of its predictor residual, and a slab whose predictor
-residual is at round-off ($\le\gamma_nT$) is accepted at iteration 0 — and no other slab is.
+residual is at round-off ($|F_i|\le\gamma_nT_i$ for every row) is accepted at iteration 0 — and no
+other slab is. No row is weighted by more than its own terms, so rows of uniform data next to a
+jump no longer decide the line search (ADR 0054 §2). A quiet region shares the factor of the most
+active rows of its field (ADR 0054 §4). `SlabSystem::ProblemOptions::terms` =
+`TermSource::held` (production profile only, ADR 0054 §5) reuses the $T$ of the last
+`refresh_terms()`, with $B$ and $U$ current; `terms_age()` reports its age in scaling calls.
+The verification profile, gates, the certificate and the `roundoff` level use the default
+`TermSource::current`.
 Wrapper support:
 
 - `NonlinearProblem::ptc_mass` (hook, called after `scaling`) and `PtcOptions::mass`: the PTC
@@ -356,7 +368,7 @@ single size check per call.
 | `test_kinsol_anderson` | Contractive fixed-point map: plain FP 2525 iterations, Anderson(3/5/10) 466/253/56; solution agrees with Newton within the a-posteriori contraction bound |
 | `test_kinsol_step_tolerance` | Issue #101: $F=c(u+1)$, $u\ge0$, $u_0=10^{-12}$, `Strategy::newton`: the constraint path returns `KIN_STEP_LT_STPTOL` at an unevaluated iterate; $c=1$: not converged (`stalled`), `fnorm_inf` $=1$ recomputed; $c=3\cdot10^{-6}$: the iterate passes KINSOL's test, `converged`, `fnorm_inf` $=3\cdot10^{-6}$ |
 | `test_kinsol_d17` | `initial_guess_returns` counts `KIN_INITIAL_GUESS_OK`; PTC entry: residual between $0.01\,$`fnorm_tol` and `fnorm_tol` → `converged`/`KIN_SUCCESS`, 0 steps, not counted; below $0.01\,$`fnorm_tol` → counted; PTC mass hook called once per solve with `PtcOptions::mass` preset, mass changes the PTC flow, invalid masses rejected |
-| `test_solver_scaling` | D17 helper (`scaling.hpp`): $\gamma_n$, floor, group maxima, scale vectors entry by entry |
+| `test_solver_scaling` | D17 helper (`scaling.hpp`): $\gamma_n$, floor, group maxima, the field factor of ADR 0054, scale vectors entry by entry |
 
 Bratu, $n=200$, $\lambda=1$, GMRES without restart, line search, preconditioner
 rebuilt every Newton step, $\|F\|_{scaled}\le10^{-10}$:

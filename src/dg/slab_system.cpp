@@ -2,8 +2,10 @@
 
 #include "stdg/dg/slab_system.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <utility>
 
 #include "stdg/solver/scaling.hpp"
 
@@ -42,16 +44,14 @@ void SlabSystem::residual(std::span<const real> u, std::span<real> f) const {
   }
 }
 
-bool SlabSystem::d17_scaling(const SlabState& u0, std::span<const real> f0, index_t c,
-                             std::span<real> us, std::span<real> fs, std::span<real> mass) const {
+bool SlabSystem::d17_terms(const SlabState& u0, index_t c, std::span<real> U,
+                           std::span<real> T) const {
   const SlabComponent& comp = *comp_[static_cast<std::size_t>(c)];
-  const auto n = static_cast<std::size_t>(comp.size());
-  std::vector<real> U(n, 0.0);
   if (!comp.magnitude(u0, c, U)) return false;
-  const long nops = comp.operation_count();
-  expects(nops > 0, "SlabSystem: a component with magnitude() needs operation_count() > 0");
+  expects(comp.operation_count() > 0,
+          "SlabSystem: a component with magnitude() needs operation_count() > 0");
   // T = |J| U from the own diagonal Jacobian block.
-  std::vector<real> T(n, 0.0);
+  std::fill(T.begin(), T.end(), 0.0);
   const auto bs = comp.block_sizes();
   if (comp.line_shape().available) {
     const auto K = static_cast<index_t>(bs.size());
@@ -85,15 +85,81 @@ bool SlabSystem::d17_scaling(const SlabState& u0, std::span<const real> f0, inde
         for (std::size_t k = 0; k < b; ++k) T[o + r] += std::abs(B[r * b + k]) * U[o + k];
     }
   }
-  // B: predictor residual, max per residual field of this component.
-  std::vector<index_t> field(n, 0);
-  comp.residual_fields(field);
-  std::vector<real> B(n, 0.0);
-  solver::residual_group_max(slice(f0, c), field, B);
-  for (const real x : B) expects(std::isfinite(x), "SlabSystem: D17 needs a finite predictor residual");
-  solver::d17_scales(U, T, B, nops, us, fs, mass);
   return true;
 }
+
+void SlabSystem::d17_scaling(const SlabState& u0, std::span<real> us, std::span<real> fs,
+                             TermSource terms) const {
+  const auto n = static_cast<std::size_t>(size());
+  ptc_mass_.assign(n, 0.0);
+  // 1. U and T of every component that provides magnitude(); the others keep scaling().
+  std::vector<real> U(n, 0.0), T(n, 0.0);
+  std::vector<char> d17(comp_.size(), 0);
+  for (std::size_t c = 0; c < comp_.size(); ++c) {
+    const auto ci = static_cast<index_t>(c);
+    d17[c] = d17_terms(u0, ci, slice(std::span<real>(U), ci), slice(std::span<real>(T), ci)) ? 1 : 0;
+    if (!d17[c]) {
+      comp_[c]->scaling(u0, ci, slice(us, ci), slice(fs, ci));
+      auto m = slice(std::span<real>(ptc_mass_), ci);
+      const auto uc = slice(std::span<const real>(us), ci);
+      const auto fc = slice(std::span<const real>(fs), ci);
+      for (std::size_t i = 0; i < m.size(); ++i) m[i] = uc[i] / fc[i];
+    }
+  }
+  if (std::none_of(d17.begin(), d17.end(), [](char x) { return x != 0; })) return;
+  // 2. T from the held linearization (ADR 0054 section 5; production profile only).
+  if (terms == TermSource::held && !refresh_terms_ && held_T_.size() == n) {
+    T = held_T_;
+    ++terms_age_;
+  } else {
+    held_T_ = T;
+    terms_age_ = 0;
+    refresh_terms_ = false;
+  }
+  // 3. Residual fields over the whole solve: (field family, field id) -> one group.
+  std::vector<index_t> group(n, 0);
+  std::vector<std::pair<const void*, index_t>> keys;
+  for (std::size_t c = 0; c < comp_.size(); ++c) {
+    if (!d17[c]) continue;
+    const auto ci = static_cast<index_t>(c);
+    auto g = std::span<index_t>(group).subspan(static_cast<std::size_t>(offset(ci)),
+                                               static_cast<std::size_t>(comp_[c]->size()));
+    comp_[c]->residual_fields(g);
+    const void* fam = comp_[c]->residual_field_family();
+    if (fam == nullptr) fam = comp_[c];  // the component's fields are its own
+    std::vector<index_t> local;  // own field id -> group id
+    for (index_t& x : g) {
+      expects(x >= 0, "SlabSystem: residual field ids >= 0");
+      const auto l = static_cast<std::size_t>(x);
+      if (l >= local.size()) local.resize(l + 1, -1);
+      if (local[l] < 0) {
+        const std::pair<const void*, index_t> k{fam, x};
+        const auto it = std::find(keys.begin(), keys.end(), k);
+        local[l] = static_cast<index_t>(it - keys.begin());
+        if (it == keys.end()) keys.push_back(k);
+      }
+      x = local[l];
+    }
+  }
+  // 4. Predictor residual and S_i = T_i max(B_f/T_f, 100 gamma_n/u^(1/3)) (ADR 0054).
+  std::vector<real> f0(n);
+  residual(u0.all(), f0);
+  for (std::size_t c = 0; c < comp_.size(); ++c)
+    if (!d17[c])  // rows of other components enter no field
+      for (real& x : slice(std::span<real>(f0), static_cast<index_t>(c))) x = 0;
+  for (const real x : f0) expects(std::isfinite(x), "SlabSystem: D17 needs a finite predictor residual");
+  std::vector<real> Bp(n, 0.0);
+  solver::field_predictor_scale(f0, T, group, Bp);
+  for (std::size_t c = 0; c < comp_.size(); ++c) {
+    if (!d17[c]) continue;
+    const auto ci = static_cast<index_t>(c);
+    solver::d17_scales(slice(std::span<const real>(U), ci), slice(std::span<const real>(T), ci),
+                       slice(std::span<const real>(Bp), ci), comp_[c]->operation_count(),
+                       slice(us, ci), slice(fs, ci), slice(std::span<real>(ptc_mass_), ci));
+  }
+}
+
+void SlabSystem::refresh_terms() noexcept { refresh_terms_ = true; }
 
 solver::NonlinearProblem SlabSystem::problem(ProblemOptions opt) const {
   expects(!comp_.empty(), "SlabSystem::problem: no components");
@@ -161,29 +227,9 @@ solver::NonlinearProblem SlabSystem::problem(ProblemOptions opt) const {
       return solver::CallbackStatus::ok;
     };
   }
-  p.scaling = [this](std::span<const real> u0, std::span<real> us, std::span<real> fs) {
-    const SlabState s(u0, off_);
-    ptc_mass_.assign(u0.size(), 0.0);
-    std::vector<real> f0;  // predictor residual, evaluated once if a component uses D17
-    for (std::size_t c = 0; c < comp_.size(); ++c) {
-      const auto ci = static_cast<index_t>(c);
-      bool done = false;
-      if (f0.empty()) {
-        std::vector<real> U(static_cast<std::size_t>(comp_[c]->size()));
-        if (comp_[c]->magnitude(s, ci, U)) {
-          f0.resize(u0.size());
-          residual(u0, f0);
-        }
-      }
-      if (!f0.empty()) done = d17_scaling(s, f0, ci, slice(us, ci), slice(fs, ci), slice(std::span<real>(ptc_mass_), ci));
-      if (!done) {
-        comp_[c]->scaling(s, ci, slice(us, ci), slice(fs, ci));
-        auto m = slice(std::span<real>(ptc_mass_), ci);
-        const auto uc = slice(us, ci);
-        const auto fc = slice(fs, ci);
-        for (std::size_t i = 0; i < m.size(); ++i) m[i] = uc[i] / fc[i];
-      }
-    }
+  p.scaling = [this, terms = opt.terms](std::span<const real> u0, std::span<real> us,
+                                        std::span<real> fs) {
+    d17_scaling(SlabState(u0, off_), us, fs, terms);
   };
   // PTC mass (used only when PTC runs): D17 diag(T/U), else u_scale/f_scale. Called by the
   // wrapper right after p.scaling with the same initial guess.

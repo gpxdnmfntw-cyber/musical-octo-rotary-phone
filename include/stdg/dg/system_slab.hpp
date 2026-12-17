@@ -41,9 +41,9 @@
 // Prop 5.2) are linear maps of that linearization (T1 C10: branches frozen). The
 // linearization and its tau-means are public (linearization(), tau_mean_linearization()).
 //
-// KINSOL scaling (PLAN.md D17, ADR 0017): the slab provides magnitude(), residual_fields()
-// and operation_count(); SlabSystem applies the shared D17 rule (stdg/solver/scaling.hpp)
-// per element and component. initial_guess() is the canonical predictor.
+// KINSOL scaling (PLAN.md D17, ADR 0017 amended by ADR 0054): the slab provides magnitude(),
+// residual_fields() (one field per law component) and operation_count(); SlabSystem applies
+// the shared rule (stdg/solver/scaling.hpp) with one factor B_f/T_f per field over the solve. initial_guess() is the canonical predictor.
 
 #include <algorithm>
 #include <array>
@@ -65,6 +65,10 @@
 namespace stdg::dg {
 
 namespace sysdetail {
+
+/// Key of the residual fields of a law (ADR 0054): one object per Law type.
+template <class Law>
+inline constexpr char field_family_tag = 0;
 
 /// out(R x T) = A(R x C) in(C x T) along the fastest axis (xi) of a (C x T) array.
 template <std::size_t R, std::size_t C, std::size_t T>
@@ -322,8 +326,8 @@ public:
     return true;
   }
 
-  /// PLAN.md D17 (ADR 0017): SlabSystem computes u_scale = 1/U, f_scale = 1/max(B, 100 gamma_n
-  /// T / u^(1/3)) with the shared helper (stdg/solver/scaling.hpp) from these three hooks.
+  /// PLAN.md D17 (ADR 0017, ADR 0054): SlabSystem computes u_scale = 1/U, f_scale = 1/(T
+  /// max(B_f/T_f, 100 gamma_n / u^(1/3))) with the shared helper (stdg/solver/scaling.hpp) from these three hooks.
   /// U: per element e and component c, the maximum over the CGL nodes of the slab-start state
   /// u^n of law.magnitude (Euler: A rho (1, c, c^2)), on every coefficient of (e, c).
   bool magnitude(const SlabState& /*u0*/, index_t /*self*/, std::span<real> U) const override {
@@ -340,12 +344,17 @@ public:
     }
     return true;
   }
-  /// Residual fields for B: one per element and component (field = e m + c).
+  /// Residual fields (ADR 0054): one per law component c, the same in every element (field
+  /// = c). Every SystemSlab of the same Law shares them (residual_field_family), so B_f and
+  /// T_f are maxima over all elements of all pipes of the law in the solve.
   void residual_fields(std::span<index_t> field) const override {
     for (index_t e = 0; e < elements(); ++e)
       for (std::size_t c = 0; c < m; ++c)
         std::fill_n(field.begin() + static_cast<std::ptrdiff_t>(off(e) + c * nc), nc,
-                    e * static_cast<index_t>(m) + static_cast<index_t>(c));
+                    static_cast<index_t>(c));
+  }
+  [[nodiscard]] const void* residual_field_family() const override {
+    return &sysdetail::field_family_tag<Law>;
   }
   /// Declared operation count of one residual entry: the law's pointwise count (64 if it
   /// declares none) plus the accumulation chain of the slab's polynomial operations, as in

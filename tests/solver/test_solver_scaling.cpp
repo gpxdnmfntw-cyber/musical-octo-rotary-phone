@@ -1,6 +1,7 @@
 // Header-only D17 scaling helper (stdg/solver/scaling.hpp; PLAN.md D17, ADR 0017).
 // Identities only: the formulas are checked entry by entry against their definition.
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <vector>
@@ -51,6 +52,36 @@ STDG_TEST(group_max_and_scales) {
   STDG_CHECK(fs[4] == 1e-10);
   STDG_CHECK(fs[0] == 1 / sv::d17_floor(1e3, 64));
   STDG_CHECK(fs[5] == 1.0);
+}
+
+// ADR 0054: S_i = T_i max(B_f/T_f, 100 gamma_n/u^(1/3)) with B_f, T_f maxima over the field.
+STDG_TEST(field_predictor_scale_is_term_size_times_field_factor) {
+  // Field 0: a jump row (|F| = 1, T = 10) and quiet rows (F ~ 0, T = 10 and 1e3);
+  // field 1: rows at round-off; a row with T = 0 enters neither maximum.
+  const std::vector<real> r = {1.0, 1e-30, -2e-30, 3e-14, 0.0, 5.0};
+  const std::vector<real> T = {10.0, 10.0, 1e3, 1.0, 2.0, 0.0};
+  const std::vector<index_t> g = {0, 0, 0, 1, 1, 0};
+  std::vector<real> Bp(6);
+  sv::field_predictor_scale(r, T, g, Bp);
+  const real b0 = 1.0 / 1e3, b1 = 3e-14 / 2.0;  // B_f / T_f: ratio of the maxima
+  STDG_CHECK(Bp[0] == 10.0 * b0 && Bp[1] == 10.0 * b0 && Bp[2] == 1e3 * b0);
+  STDG_CHECK(Bp[3] == 1.0 * b1 && Bp[4] == 2.0 * b1);
+  STDG_CHECK(Bp[5] == 0.0);
+  const std::vector<real> U(6, 1.0);
+  std::vector<real> us(6), fs(6), m(6);
+  sv::d17_scales(U, T, Bp, 64, us, fs, m);
+  const real fl = 100 * sv::rounding_bound(64) / sv::kinsol_default_fnormtol();
+  for (std::size_t i = 0; i < 6; ++i) {
+    const real s = T[i] * std::max(g[i] == 0 ? b0 : b1, fl);
+    if (T[i] > 0) STDG_CHECK(std::abs(1 / fs[i] - s) <= 4 * sv::unit_roundoff * s);
+  }
+  STDG_CHECK(fs[5] == 1.0);  // no terms: scale 1
+  // No row weighted by more than its terms: f_scale_i T_i is one value per field.
+  STDG_CHECK(std::abs(fs[0] * T[0] - fs[2] * T[2]) <= 4 * sv::unit_roundoff * fs[0] * T[0]);
+  // Field 1 is at the round-off floor: |F_i| <= gamma_n T_i passes the initial-guess test.
+  STDG_CHECK(fs[3] == 1 / sv::d17_floor(T[3], 64));
+  STDG_CHECK(sv::rounding_bound(64) * T[3] * fs[3] <=
+             sv::kinsol_initial_guess_factor * sv::kinsol_default_fnormtol() * (1 + 4 * sv::unit_roundoff));
 }
 
 int main() { return stdg::test::run_all(); }

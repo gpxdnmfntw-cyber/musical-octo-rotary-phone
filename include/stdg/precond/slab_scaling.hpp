@@ -6,9 +6,11 @@
 //   U  magnitude of every unknown (stdg::euler::magnitude / element_magnitude per element and
 //      field; other unknowns: their own magnitude), supplied by the caller;
 //   T  = |J(u0)| U, from the assembled (unscaled) network Jacobian (NetworkMatrix::abs_apply);
-//   B  = max |F(u0)| over the rows of one residual group (component and field);
+//   B  = T_i B_f / T_f, B_f = max |F(u0)| and T_f = max T over the rows of one residual
+//        field of the whole solve (ADR 0054; stdg::solver::field_predictor_scale);
 // and turned into the KINSOL vectors by stdg::solver::d17_scales:
-//   u_scale = 1/U,  f_scale = 1/max(B, 100 gamma_n T / u^(1/3)),  PTC mass = T/U.
+//   u_scale = 1/U,  f_scale = 1/S,  S_i = T_i max(B_f/T_f, 100 gamma_n / u^(1/3)),
+//   PTC mass = T/U.
 // The preconditioner equilibrates with the same (T, U): rows by 1/T, columns by U
 // (equilibration(), for NetworkPreconditioner's ScalingMode::user), rounded to powers of two
 // so that the scaling adds no rounding error. KINSOL tolerances stay at their defaults (D16).
@@ -32,14 +34,16 @@ namespace stdg::precond {
 class SlabScaling {
 public:
   /// Compute U, T, B, the KINSOL scales and the PTC mass. J: Jacobian at u0, unscaled;
-  /// U: magnitudes (size J.size()); r0 = F(u0); group: residual group id >= 0 per row;
+  /// U: magnitudes (size J.size()); r0 = F(u0); group: residual field id >= 0 per row
+  /// (network_residual_groups);
   /// n_ops: the residual kernel's declared operation count (> 0).
   void compute(const NetworkMatrix& J, std::span<const real> U, std::span<const real> r0,
                std::span<const index_t> group, long n_ops);
 
   [[nodiscard]] const std::vector<real>& magnitude() const noexcept { return U_; }
   [[nodiscard]] const std::vector<real>& terms() const noexcept { return T_; }       ///< T
-  [[nodiscard]] const std::vector<real>& predictor() const noexcept { return B_; }   ///< B
+  /// T_i B_f / T_f: the predictor part of S (ADR 0054).
+  [[nodiscard]] const std::vector<real>& predictor() const noexcept { return B_; }
   [[nodiscard]] const std::vector<real>& u_scale() const noexcept { return us_; }
   [[nodiscard]] const std::vector<real>& f_scale() const noexcept { return fs_; }
   [[nodiscard]] const std::vector<real>& ptc_mass() const noexcept { return mass_; }
@@ -57,10 +61,10 @@ private:
   index_t floor_rows_ = 0;
 };
 
-/// Residual groups (component and field) of a network layout: rows of pipe p with
-/// `fields` fields stored field-major in each element block (b = fields * per-field size, as
-/// in the DG layout U[c][b][a]) share a group per field; every node and global unknown is its
-/// own group.
+/// Residual fields of a network layout (ADR 0054): pipe rows with `fields` fields stored
+/// field-major in each element block (b = fields * per-field size, as in the DG layout
+/// U[c][b][a]) are in group k for field k, in every element of every pipe; every node and
+/// global unknown is its own group (ids fields, fields + 1, ...).
 [[nodiscard]] std::vector<index_t> network_residual_groups(const NetworkMatrix& J, index_t fields);
 
 }  // namespace stdg::precond

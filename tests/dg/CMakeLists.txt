@@ -11,7 +11,7 @@ if(TARGET stdg::sundials)
 
   # Systems slab (WP L1-B).
   foreach(t IN ITEMS test_dg_system_jacobian test_dg_system_euler test_dg_system_acoustics
-                    test_dg_system_nonlinear test_dg_system_boundary)
+                    test_dg_system_nonlinear test_dg_system_boundary test_dg_system_first_slab)
     stdg_add_test(${t} SOURCES ${t}.cpp LIBS stdg::dg stdg_geom LABELS dg)
   endforeach()
 

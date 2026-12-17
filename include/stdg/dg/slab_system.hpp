@@ -98,24 +98,32 @@ public:
   virtual void scaling(const SlabState& /*u0*/, index_t /*self*/, std::span<real> /*u_scale*/,
                        std::span<real> /*f_scale*/) const {}
 
-  // ---- PLAN.md D17 (ADR 0017): per-slab solver scaling computed by SlabSystem ----------
+  // ---- PLAN.md D17 (ADR 0017, amended by ADR 0054): per-slab scaling by SlabSystem ------
   // A component that returns true from magnitude() is scaled by SlabSystem with
-  //   u_scale = 1/U,  f_scale = 1/max(B, 100 gamma_n T / u^(1/3)),  PTC mass = T/U
-  // (stdg/solver/scaling.hpp), where U = magnitude(u0), B = max |F(u0)| over the own rows of
-  // the same residual field, T = |J(u0)| U with J the own diagonal Jacobian block (the line
+  //   u_scale = 1/U,  f_scale = 1/S,  S_i = T_i max(B_f/T_f, 100 gamma_n / u^(1/3)),
+  //   PTC mass = T/U   (stdg/solver/scaling.hpp),
+  // where U = magnitude(u0), T = |J(u0)| U with J the own diagonal Jacobian block (the line
   // Jacobian if line_shape().available, else the element blocks; couplings to other
-  // components are not included), and n = operation_count(). u0 is the initial guess of the
-  // solve, which must be the canonical predictor (slab-start state constant in time, with the
-  // new slab's boundary data).
+  // components are not included), f the residual field of the row, B_f = max |F_j(u0)| and
+  // T_f = max T_j over every row j of field f in the whole system (all elements, every
+  // component of the same field family), and n = operation_count() of the row's component.
+  // u0 is the initial guess of the solve, which must be the canonical predictor (slab-start
+  // state constant in time, with the new slab's boundary data).
   /// U <- magnitude of the own unknowns at u0 (SI; for a fluid phase stdg::euler::magnitude).
   /// Return false (default) to keep the component's own scaling().
   virtual bool magnitude(const SlabState& /*u0*/, index_t /*self*/, std::span<real> /*U*/) const {
     return false;
   }
-  /// field[i] <- residual field id (>= 0) of own row i; rows of one field share B. Default 0.
+  /// field[i] <- residual field id (>= 0) of own row i: one id per unknown field of the law
+  /// (mass, momentum, energy of phase k, a volume fraction), the same in every element.
+  /// Default 0.
   virtual void residual_fields(std::span<index_t> field) const {
     std::fill(field.begin(), field.end(), index_t{0});
   }
+  /// Field family: components that return the same non-null key share their fields (field
+  /// id k of one is field id k of the other) across the solve, as all pipes of one law do
+  /// (ADR 0054). nullptr (default): the fields are the component's own.
+  [[nodiscard]] virtual const void* residual_field_family() const { return nullptr; }
   /// Declared operation count n of one own residual entry (rounding bound gamma_n); must be
   /// > 0 for a component that provides magnitude().
   [[nodiscard]] virtual long operation_count() const { return 0; }
@@ -150,25 +158,45 @@ public:
     block_jacobi,  ///< exact element blocks (solver::BlockJacobi via KINSOL block_jacobian)
     line,          ///< exact (cyclic) block-tridiagonal solve per component (line_jacobian)
   };
+  /// Source of T = |J| U in the D17 scale (ADR 0054 section 5).
+  enum class TermSource {
+    current,  ///< |J| U at the slab-start state of this solve (default; the only choice for
+              ///< the verification profile, gates, the certificate and the roundoff level)
+    held,     ///< production profile only: the T of the last refresh (refresh_terms()) is
+              ///< reused; B and U are always current. The age is terms_age().
+  };
   struct ProblemOptions {
     Preconditioner preconditioner = Preconditioner::block_jacobi;
     /// Exact J v from the components (default; else KINSOL's difference quotient). The exact
     /// tangent is linearized at the current iterate with fixed branches (T1 C10); a
     /// difference quotient differentiates max(), |.|, Godunov cases across their kinks.
     bool exact_jv = true;
+    TermSource terms = TermSource::current;
   };
   /// Nonlinear problem for KINSOL. Captures `this` (the system must outlive the solver).
   [[nodiscard]] solver::NonlinearProblem problem(ProblemOptions opt) const;
 
+  /// The next scaling recomputes T (a refresh of the held linearization, ADR 0054 section 5).
+  void refresh_terms() noexcept;
+  /// Number of scaling calls since T was last computed (0: T is current). Reported per frame
+  /// with TermSource::held; always 0 with TermSource::current.
+  [[nodiscard]] long terms_age() const noexcept { return terms_age_; }
+  /// T = |J| U of the last scaling call (size() entries, 0 for rows without D17).
+  [[nodiscard]] const std::vector<real>& terms() const noexcept { return held_T_; }
+
 private:
-  /// D17 scaling of component c at u0 (see SlabComponent::magnitude); false if c does not
-  /// provide it. f0 = F(u0) of the whole system.
-  bool d17_scaling(const SlabState& u0, std::span<const real> f0, index_t c, std::span<real> us,
-                   std::span<real> fs, std::span<real> mass) const;
+  /// U and T = |J| U of component c at u0 (own slices); false if c does not provide magnitude().
+  bool d17_terms(const SlabState& u0, index_t c, std::span<real> U, std::span<real> T) const;
+  /// Scales of the whole system at u0 (ADR 0054) into us, fs and ptc_mass_.
+  void d17_scaling(const SlabState& u0, std::span<real> us, std::span<real> fs,
+                   TermSource terms) const;
 
   std::vector<SlabComponent*> comp_;
   mutable std::vector<BlockTridiagonal> lines_;  // line preconditioner storage
   mutable std::vector<real> ptc_mass_;           // PTC mass of the last scaling call
+  mutable std::vector<real> held_T_;             // T of the last computation
+  mutable long terms_age_ = 0;
+  mutable bool refresh_terms_ = false;
   std::vector<index_t> off_{0};
 };
 
