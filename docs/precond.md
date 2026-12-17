@@ -18,6 +18,7 @@ The module has no SUNDIALS dependency. Only the KINSOL glue `network_preconditio
 | `network.hpp` | `NetworkStructure` (pipes, nodes, attachments, globals), `NetworkMatrix` (blocks, `apply`, `scale`, `to_dense`), `equilibrate_ruiz`, `NetworkSolver` (`factorize(shift)`, `solve_in_place`, `schur_size`, `stats`) |
 | `reuse.hpp` | `JacobianReuse`, `ReuseMode`, `SetupAction` |
 | `network_preconditioner.hpp` | `NetworkPreconditioner`: `install(NonlinearProblem&)` sets `prec_setup_shifted` and `prec_solve`. Also `begin_solve(dt)`, `ScalingMode {none, ruiz, user}` and `refine_steps` |
+| `slab_scaling.hpp` | D17 per-slab scaling (PLAN.md D17, ADR 0017): `SlabScaling::compute(J, U, r0, groups, n_ops)` computes T = \|J\|·U (`NetworkMatrix::abs_apply`), B from the predictor residual per group, the KINSOL scales and the PTC mass T/U (`apply`, `ptc_mass`), and the preconditioner equilibration with (T, U) (`equilibration(row, col)`: rows 1/T, columns U, powers of two); `network_residual_groups(J, fields)` |
 
 **Unknown layout** (element-blocked, ADR 0011):
 
@@ -88,8 +89,9 @@ cond₁ is the condition estimate. The backward and forward errors are measured 
 
 Recommendation:
 
-- Use `ScalingMode::user` with the physical reference magnitudes, or `ScalingMode::ruiz`, which needs no physics input and gives the same quality.
-- Set KINSOL's `u_scale`/`f_scale` (or the scaling hook) with the same magnitudes. These are scaling vectors, not tolerances; the KINSOL tolerances stay at their defaults.
+- Use `ScalingMode::user` with `SlabScaling::equilibration` (rows 1/T, columns U, from the slab start; PLAN.md D17), or `ScalingMode::ruiz`, which needs no physics input and gives the same quality.
+- Set KINSOL's scales with `SlabScaling` through the scaling hook: `u_scale = 1/U`, but `f_scale = 1/max(B, 100 γ_n T/u^(1/3))`, **not** the acoustic magnitude (D17, issue #76: acoustic residual scaling lets the default tolerance accept pressure errors of 0.35–2400 ρu² at M = 1e-3…1e-4 and freezes slow slabs). The KINSOL tolerances stay at their defaults. Changing `f_scale` does not change the spectrum of the preconditioned operator (KINSOL passes it as both Krylov scalings), so the conditioning results above are unaffected.
+- The conditioning statement holds at fixed acoustic CFL; at fixed material CFL the condition number grows like 1/M (issue #76, section 3).
 
 ## KINSOL results
 

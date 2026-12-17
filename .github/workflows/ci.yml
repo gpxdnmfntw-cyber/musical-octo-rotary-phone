@@ -1,3 +1,9 @@
+# NOTE: GitHub Actions is not used for this repository (the user will not pay for it); every
+# run fails with a billing annotation and should be ignored. This file is kept as the job
+# definition. tools/ci/local_ci.sh reproduces every job below locally and is the CI of
+# record: it must pass on the exact merge result of a PR and its summary must be posted on
+# the PR before merging (CONTRIBUTING.md, "Local CI (CI of record)"). Keep the two in sync.
+
 name: CI
 
 on:

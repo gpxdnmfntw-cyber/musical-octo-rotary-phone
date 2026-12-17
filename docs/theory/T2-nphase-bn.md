@@ -617,7 +617,10 @@ with $\varepsilon_k=(U_{k2}-U_{k1}^2/(2U_{k0}))/A=\alpha_k\rho_ke_k$ the interna
 - $\alpha\phi(m/\alpha)$ is the perspective of a convex function, hence convex.
 - So the superlevel set is convex; the other constraints are linear. ∎
 
-Positivity-preserving limiting of Zhang–Shu type [ZS10] is therefore applicable to the DG nodal values (D6). For IF97 surrogates the lower boundary, which may be the metastable spinodal, must be represented convexly in $(\rho,\rho e)$ (T3).
+Positivity-preserving limiting of Zhang–Shu type [ZS10] is therefore applicable to the DG nodal values (D6) for the constraints on $A$, $\alpha$ and $U_{k0}$, and for the energy constraint of every phase whose $\phi_k$ is convex.
+
+**Remark 7.2a (IF97: the hypothesis fails; `PLAN.md` D19).** For the IF97 surrogates the boundary of the phase domain is the edge of the declared table set (T3 D10.4), and it is **not** convex in $(\rho,\rho e)$. On the claimed domains of T3 D2.5 the lower boundary of the liquid (the superheat limit $p_{lo}(T)$) is concave, with $\partial^2(\rho e)/\partial\rho^2\in[-1.7\times10^7,-5.5\times10^3]$ J m³/kg² on 285–623 K; the lower boundary of the vapour (the subcooling limit) is convex for $\rho<7.3$ kg/m³ and concave above. The liquid saturation line is concave too, so neither it nor a spinodal (none exists below 623.15 K, T3 P2.1) gives a convex $\phi_1$. The set of admissible liquid states is therefore not convex: the mean of the liquid states at 320 K and 600 K, both at 15.5 MPa, is a state at $-111$ MPa; for 560 K and 600 K it is 10.7 MPa. This is the constant-volume mixing effect of Prop. 9.5. No convex substitute boundary is used (D19). Consequences: for IF97 phases Prop. 7.2 covers $A$, $\alpha$ and $U_{k0}$ only; the energy side is checked pointwise through the EOS status at the nodes where the residual evaluates the EOS; a limiter or a low-order scheme guarantees $\rho_k>0$ and $\alpha_k>0$, not that the state stays inside the table. Where the boundary is concave, the half-plane above its tangent is a convex subset of the domain and gives a sufficient, affine certificate.
+*Checked:* `t2_admissible.py`.
 
 **Remark 7.3 (singular primitive terms; slaving requirements; corrected).** The primitive equations contain $(u_k-u_I)\partial_s\ln\alpha_k$ and $F_k/(\alpha_k\rho_k)$. For a trace phase these stay bounded only if:
 - (i) $u_k-u_I\to0$: velocity slaving of trace gases to the liquid. Under C1 with liquid trace, $u_1=u_I$ holds by definition.
@@ -629,6 +632,8 @@ With $\alpha$-scaled rates the slaving rates are $\alpha$-independent (Prop. 4.5
 - With $\nu=\kappa^G\alpha_1\alpha_2$, a phase can only grow exponentially from its seed, so the appearance time of a phase (flashing inception, evaporation into dry N₂) is $\propto\ln(1/\alpha_{\min})/(\kappa^G\,\cdot)$; results depend logarithmically on $\alpha_{\min}$.
 - Without the lock, trace-liquid forces scale like $1/\alpha_{\min}$ and $\omega_{\rm tl}$ like $\alpha_{\min}^{-1/2}$ (Prop. 2.8). With the lock they are independent of $\alpha_{\min}$ (Prop. 2.10), and the lock stiffness scales like $1/\alpha_{\min}$.
 $\alpha_{\min}$ must therefore be fixed as part of the model and reported with results, and sensitivity to it is an L4 verification item.
+
+**Decision (`PLAN.md` D19, ADR 0019).** $\alpha_{\min}$ is a declared model input with the default $\alpha_{\min}=u^{1/3}\approx6.06\times10^{-6}$ ($u=2^{-52}$). This is the resolution floor of the fraction obtained by cancellation: $\alpha_1=1-\sum_{l\ge2}\alpha_l$ is known to the Newton step tolerance $u^{2/3}$ absolutely (D16, with the scaling of D17), hence to the residual tolerance $u^{1/3}$ relatively exactly when $\alpha_1=u^{1/3}$. Cases in which a phase appears or disappears are run at $u^{1/3}$ and at $u^{1/4}\approx1.22\times10^{-4}$ and report the change per unit $\ln\alpha_{\min}$. In $\mathcal A$ the inequalities $\alpha_k\ge\alpha_{\min}$ are the target of the limiter and a condition on initial and boundary data. The condition that makes a state inadmissible for the solver is $\alpha_k\le0$; a state with $0<\alpha_k<\alpha_{\min}$ is admissible and reported, because Prop. 4.5 makes only $\lbrace\alpha_k>0\rbrace$ invariant. Whether the rate closures must make $\lbrace\alpha_k\ge\alpha_{\min}\rbrace$ invariant is open (§11).
 
 ---
 
@@ -772,7 +777,12 @@ The entropy flux is $F_\eta=A\sum_km_ks_ku_k$, and $\eta'(q)J(q)=F_\eta'(q)$ (Le
 
 ### 9.8 Admissible set
 
-$\mathcal A$ of Prop. 7.2, plus the EOS upper domain limits (T3). Check $c_k^2>0$ wherever metastable states are admitted.
+Two levels (`PLAN.md` D19, ADR 0019).
+
+- **Inadmissible** (the residual returns `CallbackStatus::inadmissible`), exactly when: $A\le0$; some $\alpha_k\le0$ or $U_{k0}\le0$; a value is not finite; the EOS of some phase returns `invalid` (outside its declared set, $T_k\le0$, or $c_k^2\le0$; stiffened gas: $p_k+p_{\infty,k}\le0$); or $c_k^2\le0$. There is no condition on the sign of $p_k$ or $e_k$.
+- **Reported, not rejected:** EOS status `extended`; $0<\alpha_k<\alpha_{\min}$; loss of thermodynamic stability at an `in_table` state (T3 §10.4).
+
+$\mathcal A$ of Prop. 7.2 is the set used by the limiter and for initial and boundary data. Its energy constraint is available only for phases with convex $\phi_k$ (ideal gas $\phi=0$, stiffened gas $\phi=p_\infty+\rho q$); for IF97 phases see Remark 7.2a.
 
 ### 9.9 Path for the fluctuations (primitive linear path)
 
@@ -881,6 +891,7 @@ Setup: `python3 -m venv /tmp/t2venv && /tmp/t2venv/bin/pip install sympy mpmath 
 | `t2_traceliquid.py` | Props. 2.7, 2.8, 2.10, 7.1(c); §2.7 options | review probe; symbolic fixed-carrier theorem; fixed-carrier regime table; LD loss of a C1/C2 blend (mpmath); C2 path-quadrature cost (measured Gauss–Legendre counts); frozen-gradient spectrum with and without lock, lock-only scan, damping ratios, pressure dependence, floor of $\omega$; N₂-slug front with explicit step + implicit relaxation, without and with pairwise Dalton forces (NumPy) | 50/50 |
 | `t2_scheme.py` | Prop. 9.5 | first-order path-conservative step, $\Phi=|\mathsf J|$, $\mathsf J^2/s$, Rusanov; stiffened gas, NASG, non-cone EOS | 35/35 |
 | `t2_dalton.py` | Props. 3.4(c), 3.6, 3.7; Remark 5.8; §3.5 face term | two-gradient counterexample; Maxwell–Stefan relation; entropy identity for the pairwise Dalton forces, $n=3,4$ (complex step); trace-liquid probe with $T_2\ne T_3$; $n=4$ single-carrier control; EOS-freeness of $b=1$; eigenvalues (equilibrium scans, 4000 random states, three forms); closed-form face integral vs 40-digit quadrature | 37/37 |
+| `t2_admissible.py` | Remark 7.2a; D19 | IF97 source equations on the claimed domains of T3 D2.5 (helpers of `t3_common.py`, needs `iapws`; not in `t2_all.py`): $p<0$ and $e<0$ states, curvature of the domain boundaries from Chebyshev interpolants, means of liquid states, $\alpha_{\min}$ numbers | 11/11 |
 | `t2_fv.py` | — | shared first-order scheme (C1 face integral; Dalton face term by reference quadrature when present) and implicit relaxation (linearly implicit velocity step, Newton in $\ln\alpha_1$), lock with smooth floor, Maxwell–Stefan gas–gas drag | — |
 
 Not checked by script: Remark 9.5, Prop. 1.3, Prop. 3.2 (formal), Prop. 7.2, Prop. 8.2 (formal), Remarks 6.3 and 7.4.
@@ -899,6 +910,7 @@ Not checked by script: Remark 9.5, Prop. 1.3, Prop. 3.2 (formal), Prop. 7.2, Pro
 8. Low-Mach preconditioning at large acoustic CFL (R2) is the main solver-performance risk.
 9. Interfacial-area-based rate correlations must be regularised to $O(\alpha)$ (§4.2); this needs coordination with L5b.
 10. Gravity: decide between source form (PLAN) and the $\Phi$-augmentation of Remark 6.3, by benchmark.
+11. Admissibility (`PLAN.md` D19): (a) decide whether rate closures must make $\lbrace\alpha_k\ge\alpha_{\min}\rbrace$ invariant, e.g. sinks that vanish at $\alpha_{\min}$; Prop. 4.5 gives only $\alpha_k>0$. (b) The IF97 liquid domain is not convex (Remark 7.2a): conservative averaging across a liquid thermal front lowers the pressure and can leave the table. A liquid thermal contact with the IF97 surrogate is a required gate case for L1/L3, through the DG scheme and through the subcell fallback.
 
 ---
 
