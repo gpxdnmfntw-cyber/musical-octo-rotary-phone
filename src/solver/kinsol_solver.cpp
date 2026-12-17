@@ -67,6 +67,15 @@ struct KinsolSolver::Impl {
   bool last_step_full = false;   // the last KINSol call ended after a full Newton step
   bool recompute_failed = false; // the residual recomputed at the returned iterate failed
   bool norms_skipped = false;    // the norms at the returned iterate were not recomputed (NaN)
+  // Preconditioner reuse (PreconditionerReuse).
+  bool prec_valid = false;       // the factors of the last setup are reusable (ok, no PTC shift)
+  bool call_held = false;        // the current KINSol call started on held factors
+  long setup_nni = -1;           // Newton iteration of the last setup in the current KINSol call
+  long ls_nni = -1;              // Newton iteration of the current linear solve
+  long ls_prec_solves = 0;       // preconditioner applications in the current linear solve
+  bool budget_stop = false;      // the last preconditioner solve was stopped by krylov_budget
+  long budget_count = 0;         // linear solves stopped by krylov_budget in this solve()
+  std::vector<real> u_start;     // initial guess of the solve (refresh_on_failure)
 
   Impl() = default;
   Impl(const Impl&) = delete;
@@ -152,9 +161,27 @@ int sys_fn(N_Vector u, N_Vector f, void* user_data) {
   });
 }
 
+CallbackStatus prec_setup_body(Impl& s, N_Vector uu, N_Vector fval);
+
+// Records the Newton iteration of the setup (krylov_budget) and whether the factors can be held
+// into the next solve (PreconditionerReuse::hold): only those of a successful setup without a
+// pseudo-transient shift.
 int prec_setup_fn(N_Vector uu, N_Vector /*uscale*/, N_Vector fval, N_Vector /*fscale*/,
                   void* user_data) {
   return guarded(user_data, [&](Impl& s) {
+    s.prec_valid = false;
+    long nni = 0;
+    KINGetNumNonlinSolvIters(s.kmem, &nni);
+    s.setup_nni = nni;
+    s.ls_prec_solves = 0;
+    const CallbackStatus st = prec_setup_body(s, uu, fval);
+    s.prec_valid = st == CallbackStatus::ok && !s.ptc_active;
+    return st;
+  });
+}
+
+CallbackStatus prec_setup_body(Impl& s, N_Vector uu, N_Vector fval) {
+  {
     s.last_prec_nonfinite = false;
     if (s.use_bj) {
       s.bj.set_zero();
@@ -193,7 +220,7 @@ int prec_setup_fn(N_Vector uu, N_Vector /*uscale*/, N_Vector fval, N_Vector /*fs
     }
     if (s.prob.prec_setup) return s.prob.prec_setup(as_const_span(uu), as_const_span(fval));
     return CallbackStatus::ok;
-  });
+  }
 }
 
 // A non-finite P^{-1}v is a recoverable failure: SUNDIALS' Krylov solver
@@ -203,6 +230,24 @@ int prec_setup_fn(N_Vector uu, N_Vector /*uscale*/, N_Vector fval, N_Vector /*fs
 int prec_solve_fn(N_Vector uu, N_Vector /*uscale*/, N_Vector fval, N_Vector /*fscale*/,
                   N_Vector vv, void* user_data) {
   return guarded(user_data, [&](Impl& s) {
+    // krylov_budget: count the applications of this linear solve; stop one on a stale
+    // preconditioner (not set up in this Newton iteration) past the budget. KINSOL then sets the
+    // preconditioner up and repeats the linear solve (KINLinSolDrv), see PreconditionerReuse.
+    s.budget_stop = false;
+    long nni = 0;
+    KINGetNumNonlinSolvIters(s.kmem, &nni);
+    if (nni != s.ls_nni) {
+      s.ls_nni = nni;
+      s.ls_prec_solves = 0;
+    }
+    ++s.ls_prec_solves;
+    const long budget = s.opt.reuse.krylov_budget;
+    if (budget > 0 && s.setup_nni != nni && s.ls_prec_solves > budget + 1) {
+      s.budget_stop = true;
+      ++s.budget_count;
+      s.last_prec_nonfinite = false;
+      return CallbackStatus::recoverable;
+    }
     CallbackStatus st = CallbackStatus::ok;
     if (s.use_bj) {
       if (!s.bj.solve_checked(as_span(vv))) st = CallbackStatus::recoverable;
@@ -327,6 +372,7 @@ void validate(const NonlinearProblem& p, const KinsolOptions& o) {
     expects(o.krylov_max_restarts >= 0, "KinsolOptions: krylov_max_restarts >= 0");
     expects(o.max_setup_calls > 0, "KinsolOptions: max_setup_calls > 0");
   }
+  expects(o.reuse.krylov_budget >= 0, "PreconditionerReuse: krylov_budget >= 0");
 }
 
 }  // namespace
@@ -448,8 +494,19 @@ int run_kinsol(Impl& s, std::span<real> u, int strategy, long max_iterations, So
   s.call_rejected = 0;
   s.backtracks_seen = 0;
   s.last_step_full = false;
+  s.setup_nni = -1;
+  s.ls_nni = -1;
+  s.ls_prec_solves = 0;
+  s.call_held = false;
   check(KINSetNumMaxIters(s.kmem, max_iterations), "KINSetNumMaxIters", *s.ctx);
   if (s.newton()) apply_max_newton_step(s, u);
+  if (s.newton() && s.has_prec()) {
+    // PreconditionerReuse::hold: skip KINSOL's set-up at the start of this call when the factors
+    // of the last setup are reusable. Never during a pseudo-transient step (the shift changes).
+    s.call_held = s.opt.reuse.hold && s.prec_valid && !s.ptc_active;
+    check(KINSetNoInitSetup(s.kmem, s.call_held ? SUNTRUE : SUNFALSE), "KINSetNoInitSetup", *s.ctx);
+    if (s.call_held) ++acc.held_starts;
+  }
   Vector uv = Vector::wrap(*s.ctx, u);
   const int flag = KINSol(s.kmem, uv.get(), strategy, s.u_scale.get(), s.f_scale.get());
   if (s.pending) {
@@ -817,6 +874,8 @@ SolveResult KinsolSolver::solve(std::span<real> u) {
   s.nonfinite_index = -1;
   s.max_pivot_ratio = 0;
   s.min_rcond = -1;
+  s.budget_count = 0;
+  s.budget_stop = false;
   s.ctx->clear_last_error();
 
   if (s.prob.scaling) {
@@ -856,12 +915,35 @@ SolveResult KinsolSolver::solve(std::span<real> u) {
   std::string first_message;
   bool run_plain = !ptc_on || po.mode == PtcMode::fallback;
   if (run_plain) {
-    r.flag = run_kinsol(s, u, kin_strategy(s.opt.strategy), s.opt.max_iterations, acc);
-    r.stats = acc;
-    recompute_norms(s, u, r);
-    acc.residual_evaluations = r.stats.residual_evaluations;
-    finish_stats(s, r);
-    classify(s, r);
+    // PreconditionerReuse::refresh_on_failure: keep the initial guess while factors are held.
+    const bool may_retry = s.newton() && s.has_prec() && s.opt.reuse.hold &&
+                           s.opt.reuse.refresh_on_failure && s.prec_valid;
+    if (may_retry) s.u_start.assign(u.begin(), u.end());
+    auto attempt = [&] {
+      r.flag = run_kinsol(s, u, kin_strategy(s.opt.strategy), s.opt.max_iterations, acc);
+      r.stats = acc;
+      recompute_norms(s, u, r);
+      acc.residual_evaluations = r.stats.residual_evaluations;
+      r.stats.budget_refreshes = acc.budget_refreshes = s.budget_count;
+      finish_stats(s, r);
+      classify(s, r);
+    };
+    attempt();
+    const bool held = s.call_held;
+    if (may_retry && held && !r.converged() && !s.user_unrecoverable && !s.first_eval_failed &&
+        r.flag != KIN_ILL_INPUT && r.flag != KIN_MEM_FAIL) {
+      // Level 1 of ADR 0052 §5: refresh at the initial guess and solve again, once.
+      const std::string held_message = r.message;
+      std::copy(s.u_start.begin(), s.u_start.end(), u.begin());
+      s.prec_valid = false;
+      s.last_nonfinite = false;
+      s.last_inadmissible = false;
+      s.last_prec_nonfinite = false;
+      s.nonfinite_index = -1;
+      ++acc.failure_refreshes;
+      attempt();
+      r.message += "; repeated with a fresh preconditioner after: " + held_message;
+    }
     first_message = r.message;
   }
 
@@ -871,6 +953,7 @@ SolveResult KinsolSolver::solve(std::span<real> u) {
   if (ptc_on && eligible) {
     if (!u0.empty()) std::copy(u0.begin(), u0.end(), u.begin());
     run_ptc(s, u, r, acc);
+    acc.budget_refreshes = s.budget_count;
     r.stats = acc;
     finish_stats(s, r);
     if (!first_message.empty()) r.message += "; line search first: " + first_message;
@@ -909,6 +992,17 @@ void KinsolSolver::set_ptc(const PtcOptions& ptc) {
   impl_->opt.ptc = ptc;
 }
 void KinsolSolver::set_block_lu(const BlockLuOptions& opt) { impl_->opt.block_lu = opt; }
+void KinsolSolver::set_reuse(const PreconditionerReuse& reuse) {
+  expects(reuse.krylov_budget >= 0, "KinsolSolver::set_reuse: krylov_budget >= 0");
+  impl_->opt.reuse = reuse;
+}
+void KinsolSolver::invalidate_preconditioner() noexcept {
+  if (impl_) impl_->prec_valid = false;
+}
+bool KinsolSolver::holds_preconditioner() const noexcept {
+  const Impl& s = *impl_;
+  return s.newton() && s.has_prec() && s.opt.reuse.hold && s.prec_valid;
+}
 
 const char* to_string(SolveStatus s) noexcept {
   switch (s) {

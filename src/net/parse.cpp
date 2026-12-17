@@ -285,13 +285,13 @@ private:
       if (x.name == n.name)
         return err("node '" + n.name + "' already declared on line " + std::to_string(x.line));
     static const std::map<NodeKind, std::set<std::string>> node_keys = {
-        {NodeKind::junction, {}},
+        {NodeKind::junction, {"V", "z"}},
         {NodeKind::volume, {"V", "z"}},
         {NodeKind::reservoir, {"p", "T"}},
         {NodeKind::massflow, {"mdot", "T"}},
         {NodeKind::wall, {}},
         {NodeKind::outflow, {"p", "T"}},
-        {NodeKind::pump, {"dp"}}};
+        {NodeKind::pump, {"V", "z", "dp", "curves", "H_R", "Q_R", "omega_R", "rho_R", "tau_R", "eta_R", "speed"}}};
     bool ok = true;
     for (std::size_t i = 2; i < t.size(); ++i) {
       std::string k, val;
@@ -353,7 +353,10 @@ private:
         ok = false;
         continue;
       }
-      if (k == "V" || k == "z") {
+      if (k == "curves") {
+        if (!valid_name(val)) err("curves needs a key name, found '" + val + "'"), ok = false;
+        else n.curves = val;
+      } else if (k == "V" || k == "z") {
         real x = 0;
         if (!num(val, x, k.c_str())) ok = false;
         else if (k == "V") {
@@ -426,6 +429,11 @@ private:
       if (need(t, 2, "metres") && num(t[1], v, "roughness")) {
         if (v < 0) err("roughness must be >= 0");
         else pipe_.roughness = v;
+      }
+    } else if (k == "multiplicity") {
+      if (need(t, 2, "count")) {
+        if (!to_size(t[1], n) || n < 1) err("multiplicity must be a positive integer");
+        else pipe_.multiplicity = n;
       }
     } else if (k == "dh") {
       if (need(t, 2, "metres") && num(t[1], v, "dh")) {
@@ -532,6 +540,10 @@ Network load_network(std::string_view text, std::string_view source) {
 
 Network load_network_file(const std::string& path) {
   return build_network(parse_network_file(path));
+}
+
+Network load_network_file(const std::string& path, const BuildOptions& opt) {
+  return build_network(parse_network_file(path), opt);
 }
 
 }  // namespace stdg::net

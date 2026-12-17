@@ -158,29 +158,82 @@ public:
     block_jacobi,  ///< exact element blocks (solver::BlockJacobi via KINSOL block_jacobian)
     line,          ///< exact (cyclic) block-tridiagonal solve per component (line_jacobian)
   };
+  /// Source of the D17 quantity T = |J| U at the start of a solve (WP-PERF, issue #154; the
+  /// question whether a held T is allowed is with the ruling on #91, ADR 0052 §6.4).
+  enum class ScalingSource {
+    recompute,  ///< J assembled at the initial guess u0 of every solve (default, PLAN.md D17)
+    held,       ///< J of the last preconditioner setup (unfactorized), with U(u0) and B(u0) of
+                ///< this solve; recomputed as above when no setup of the same kind exists.
+                ///< The ADR 0054 factor then uses T_i and T_f of the held T, B_f current.
+  };
+  /// Counters of the linearizations (cumulative over the problems made from this system).
+  struct LinearizationStats {
+    long assemblies = 0;          ///< component Jacobian assemblies (scaling and setups)
+    long shared = 0;              ///< setups that factorized the scaling's assembly at the same u
+    long scaling_recomputed = 0;  ///< component scalings with T from an assembly at u0
+    long scaling_held = 0;        ///< component scalings with T from a held linearization
+    long invalidations = 0;       ///< calls of invalidate_linearization()
+  };
   struct ProblemOptions {
     Preconditioner preconditioner = Preconditioner::block_jacobi;
     /// Exact J v from the components (default; else KINSOL's difference quotient). The exact
     /// tangent is linearized at the current iterate with fixed branches (T1 C10); a
     /// difference quotient differentiates max(), |.|, Godunov cases across their kinks.
     bool exact_jv = true;
+    /// Source of T in the D17 scaling. NOT a path parameter (D24 §2): T enters f_scale, the
+    /// scaling of KINSOL's stopping test, so `held` changes the D17 acceptance scaling and
+    /// with it what is accepted. Whether that is allowed is pending the ruling on #91 (R2 of
+    /// #154, ADR 0052 §6.4); until then use only the default `recompute` outside benchmarks.
+    ScalingSource scaling_source = ScalingSource::recompute;
   };
   /// Nonlinear problem for KINSOL. Captures `this` (the system must outlive the solver).
+  /// Shared linearization (WP-PERF): the Jacobian the D17 scaling assembles at the initial guess
+  /// u0 is kept, and a preconditioner setup at bitwise the same u factorizes it instead of
+  /// assembling again (KINSOL's first setup of a solve is at u0). Results are unchanged.
   [[nodiscard]] solver::NonlinearProblem problem(ProblemOptions opt) const;
 
+  [[nodiscard]] const LinearizationStats& linearization_stats() const noexcept { return lstats_; }
   /// T = |J| U of the last scaling call (size() entries, 0 for rows without D17).
-  [[nodiscard]] const std::vector<real>& terms() const noexcept { return terms_; }
+  [[nodiscard]] const std::vector<real>& terms() const noexcept { return T_; }
+
+  /// Drop every kept or held linearization: the scaling assembly shared with the next setup,
+  /// the held line factorizations and element blocks used for a held T. Call it, together
+  /// with solver::KinsolSolver::invalidate_preconditioner(), whenever the system changes
+  /// between solves (time step, troubled flags, degree, boundary type): the next scaling then
+  /// recomputes T at its initial guess (ScalingSource::held included).
+  void invalidate_linearization() const noexcept;
 
 private:
-  /// U and T = |J| U of component c at u0 (own slices); false if c does not provide magnitude().
-  bool d17_terms(const SlabState& u0, index_t c, std::span<real> U, std::span<real> T) const;
-  /// Scales of the whole system at u0 (ADR 0054) into us, fs and ptc_mass_.
-  void d17_scaling(const SlabState& u0, std::span<real> us, std::span<real> fs) const;
+  /// Scales of the whole system at u0 (ADR 0054) into us, fs and ptc_mass_: one factor
+  /// B_f/T_f per residual field over all components (residual_field_family); with `held`, T
+  /// (both T_i and T_f) from the held linearization, B and U current (D80).
+  void d17_scaling(const SlabState& u0, std::span<real> us, std::span<real> fs,
+                   ScalingSource src) const;
+  /// T <- |J_c| U from the line or element-block Jacobian of component c (held or at u0).
+  void d17_terms(const SlabState& u0, index_t c, std::span<const real> U, std::span<real> T,
+                 ScalingSource src) const;
+  /// u equals (bitwise) the point of the kept scaling assembly.
+  [[nodiscard]] bool at_lin_point(std::span<const real> u) const;
+
+  /// Per component: the assembly of the last scaling (at lin_u_) and, for ScalingSource::held
+  /// with element blocks, the unfactorized blocks of the last setup.
+  struct Linearization {
+    BlockTridiagonal line;       // line Jacobian assembled by the scaling
+    solver::BlockJacobi blocks;  // element blocks (scaling assembly, or copy of the last setup)
+    bool line_at_u = false;      // `line` was assembled at lin_u_ and not yet used by a setup
+    bool blocks_at_u = false;    // `blocks` was assembled at lin_u_ and not yet used by a setup
+    bool blocks_held = false;    // `blocks` holds the unfactorized blocks of the last setup
+  };
 
   std::vector<SlabComponent*> comp_;
   mutable std::vector<BlockTridiagonal> lines_;  // line preconditioner storage
+  mutable std::vector<char> lines_ok_;           // lines_[c] holds a successful factorization
+  mutable std::vector<Linearization> lin_;       // shared / held linearizations
+  mutable std::vector<real> lin_u_;              // point of the kept scaling assembly
   mutable std::vector<real> ptc_mass_;           // PTC mass of the last scaling call
-  mutable std::vector<real> terms_;              // T of the last scaling call
+  mutable std::vector<real> f0_, U_, T_, B_;     // scaling work space
+  mutable std::vector<index_t> field_;
+  mutable LinearizationStats lstats_;
   std::vector<index_t> off_{0};
 };
 

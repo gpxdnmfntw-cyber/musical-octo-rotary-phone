@@ -64,7 +64,10 @@ private:
 /// Residual fields of a network layout (ADR 0054): pipe rows with `fields` fields stored
 /// field-major in each element block (b = fields * per-field size, as in the DG layout
 /// U[c][b][a]) are in group k for field k, in every element of every pipe; every node and
-/// global unknown is its own group (ids fields, fields + 1, ...).
+/// global unknown is its own group (ids fields, fields + 1, ...). A caller that knows its node
+/// rows puts them into the law's fields (D64: node mass and energy balances join the mass and
+/// energy fields; see jct::EulerNetwork::residual_groups); border rows of other kinds stay
+/// fields of their own.
 [[nodiscard]] std::vector<index_t> network_residual_groups(const NetworkMatrix& J, index_t fields);
 
 }  // namespace stdg::precond
