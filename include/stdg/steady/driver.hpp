@@ -299,7 +299,7 @@ private:
 /// Singular values (descending) and right singular vectors of a dense row-major rows x cols
 /// matrix by one-sided (Hestenes) Jacobi: column pairs are rotated while
 /// |a_i . a_j| > eps sqrt(rows) sqrt(|a_i|^2 |a_j|^2), eps the machine epsilon (the rounding of an inner
-/// product of `rows` terms), until a sweep rotates no
+/// product of `rows` terms, ADR 0090), until a sweep rotates no
 /// pair. Standard algorithm, written from its definition (no source re-read for this file).
 /// V is row-major cols x cols, column k the right singular vector of sigma[k]. The sweep cap
 /// (jacobi_max_sweeps) is a resource limit (D49): returns false if it was reached, and then the

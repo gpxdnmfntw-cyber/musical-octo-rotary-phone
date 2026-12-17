@@ -51,6 +51,9 @@ struct ThermalStiffened {
 static_assert(jct::ThermalEos<ThermalStiffened>);
 using Gen = jct::GenericThermo<ThermalStiffened>;
 static_assert(jct::PortThermo<Gen>);
+// The fast path of port_point (ADR 0088 §2.2) must not silently fall back to the plain maps.
+static_assert(jct::StaticStateThermo<Gen, real> && jct::StaticStateThermo<Gen, dual<2>> &&
+              jct::StaticStateThermo<Gen, dual<7>> && jct::StaticStateThermo<Gen, std::complex<real>>);
 
 const ThermalStiffened water{{4.4, 6.0e8, -1.0e5}, 416.0};  // a nonzero reference energy q
 const ThermalStiffened gas{{1.4, 0.0, 0.0}, 717.5};
@@ -645,6 +648,85 @@ STDG_TEST(residual_is_a_function_of_its_argument) {
               bits_equal(A1, A3), bits_equal(B1, B2));
   STDG_CHECK(bits_equal(A1, A2) && bits_equal(A1, A3) && bits_equal(B1, B2));
   STDG_CHECK(!bits_equal(A1, B1));
+}
+
+// J1 (ADR 0088 §2.2 to §2.4): the fast path of port_point for the complex scalar (complex step against the
+// dual number, both flow directions), the hints (a far hint or an invalid one gives the no-hint result
+// within the acceptance level) and the counters of the maps (by kind, forward EOS points).
+STDG_TEST(fast_path_complex_step_hints_and_map_counters) {
+  const Gen gt(water, 745.0, 15.5e6);
+  using D = dual<7>;
+  using C = std::complex<real>;
+  real worst = 0;
+  for (const real us : {2.5, -2.5}) {
+    jct::PortData pd;
+    pd.area = 0.03;
+    pd.outward_sign = 1;
+    pd.loss = {0.4, 0.7, 0.0, 0.0};
+    pd.dphi = 3.0;
+    const real rhoJ = 742.0, pJ = 15.51e6, ps0 = 15.5e6;
+    const auto qv = euler::to_conservative(water.g, 741.0, 2.4, 15.49e6, pd.area);
+    const real EJ = gt.rho_e(rhoJ, pJ), hJ = gt.enthalpy(rhoJ, pJ);
+    for (const int var : {0, 1}) {  // d/du*, d/dp*
+      const D rd = D(rhoJ), pd_ = D(pJ), hd = D(hJ);
+      const jct::NodeSide<D> J{pd_, hd, rd};
+      const std::array<D, 3> q{D(qv[0]), D(qv[1]), D(qv[2])};
+      const auto a = jct::port_point<D>(gt, pd, J, var == 0 ? D::variable(us, 2) : D(us),
+                                        var == 1 ? D::variable(ps0, 3) : D(ps0), q, 0.0, false);
+      const real h = 1e-30;
+      const jct::NodeSide<C> Jc{C(pJ), C(hJ), C(rhoJ)};
+      const std::array<C, 3> qc{C(qv[0]), C(qv[1]), C(qv[2])};
+      const auto b = jct::port_point<C>(gt, pd, Jc, var == 0 ? C(us, h) : C(us), var == 1 ? C(ps0, h) : C(ps0), qc,
+                                        0.0, false);
+      (void)EJ;
+      STDG_CHECK(a.valid && b.valid);
+      const std::size_t idx = var == 0 ? 2 : 3;
+      for (const auto& pr : {std::pair<real, real>{a.C.d[idx], b.C.imag() / h}, {a.M.d[idx], b.M.imag() / h},
+                             {a.flux[0].d[idx], b.flux[0].imag() / h}}) {
+        const real scale = std::max({std::abs(a.C.d[idx]), std::abs(a.M.d[idx]), std::abs(a.flux[0].d[idx]) * 1e-3});
+        worst = std::max(worst, std::abs(pr.first - pr.second) / scale);
+      }
+    }
+  }
+  std::printf("  fast path, complex step against dual<7>: worst relative difference %.2e\n", worst);
+  STDG_CHECK(worst <= 1e-8);
+
+  // Hints: far, invalid and good starts give the no-hint result within the acceptance level.
+  const jct::Thermo cf = jct::thermo_of(water.g);
+  const real tol = solver::rounding_bound(Gen::node_operation_count);
+  const real p = 15.5e6, rho = 740.0, h = cf.enthalpy(rho, p);
+  const real s = gt.isentrope(rho, p);
+  const auto ref = gt.state_ph(p, h);
+  const auto refs = gt.state_ps(0.97 * p, s);
+  real dh = 0, ds = 0;
+  for (const real hint : {-1.0, 1e-6, 50.0, 700.0, 745.0, 3000.0, 1e9}) {
+    const auto S = gt.state_ph(p, h, hint);
+    STDG_CHECK(S.ok);
+    dh = std::max(dh, std::abs(S.rho - ref.rho) / ref.rho);
+    const auto Q = gt.state_ps(0.97 * p, s, hint, hint > 0 ? gt.energy(hint, p).e : 0.0);
+    STDG_CHECK(Q.ok);
+    ds = std::max(ds, std::abs(Q.rho - refs.rho) / refs.rho);
+  }
+  std::printf("  hints: rho(p, h) %.2e, rho(p, s) %.2e from the no-hint result (gamma_n %.2e)\n", dh, ds, tol);
+  STDG_CHECK(dh <= tol && ds <= tol);
+
+  // Counters of the maps (ADR 0088 §2.4): by kind, and the forward points against the EOS's own count.
+  NoisyStiffened eos;
+  eos.g = water.g;
+  const GenN gn(eos, 745.0, 15.55e6);
+  const long c0 = gn.eos().calls;
+  gn.reset_stats();
+  (void)gn.energy(740.0, 15.5e6);
+  (void)gn.state_ph(15.5e6, h);
+  (void)gn.state_ps(15.5e6, s);
+  (void)gn.stagnation(15.5e6, h, h + 4.0);
+  const auto& m = gn.stats();
+  std::printf("  maps by kind e/ph/ps/stagnation: %llu %llu %llu %llu; %llu forward points (EOS counted %ld)\n",
+              static_cast<unsigned long long>(m.by_kind[0]), static_cast<unsigned long long>(m.by_kind[1]),
+              static_cast<unsigned long long>(m.by_kind[2]), static_cast<unsigned long long>(m.by_kind[3]),
+              static_cast<unsigned long long>(m.eos_points), gn.eos().calls - c0);
+  STDG_CHECK(m.by_kind[0] == 1 && m.by_kind[1] == 2 && m.by_kind[2] == 1 && m.by_kind[3] == 1);  // stagnation solves rho(p, h)
+  STDG_CHECK(static_cast<long>(m.eos_points) == gn.eos().calls - c0);
 }
 
 int main() { return stdg::test::run_all(); }

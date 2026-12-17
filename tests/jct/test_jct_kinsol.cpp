@@ -241,7 +241,7 @@ STDG_TEST(choked_open_end_discharge) {
   jct::NetworkStepper<Net> st(ctx, nt);
   std::vector<real> U;
   const std::size_t out = nt.node_index("O");
-  real sonic = 0;
+  real sonic = 0, accepted = 0;
   for (int k = 0; k < 6; ++k) {
     const auto r = st.step(2e-4, U);
     STDG_CHECK(r.converged());
@@ -254,15 +254,17 @@ STDG_TEST(choked_open_end_discharge) {
       const real c = std::sqrt(gam * x.p / x.rho);
       STDG_CHECK(x.u < 0 && x.p > 2e4);  // outflow, above the outflow pressure
       sonic = std::max(sonic, std::abs(std::abs(x.u) - c) / c);
+      // The star solve stops at the first iterate that passes its round-off test (ADR 0088 §2.1), so
+      // row (M) = rho^ c (c - |u*|) of the choked branch is only known to the acceptance bound of
+      // solve_star at the reported state: |M| <= |C| + |M| <= bound (PortReport::bound, the same
+      // gamma_n times the sum of the magnitudes of the terms the solve tests against).
+      const real m_row = std::abs(std::abs(x.u) - c) * x.rho * c;
+      accepted = std::max(accepted, m_row / x.bound);
+      STDG_CHECK(x.bound > 0 && m_row <= x.bound);
     }
   }
   const auto x = nt.port_report(U, out, 0)[0];
-  std::printf("  6 slabs of 2e-4 s: exit u* %.6f, p* %.6e (outflow 2e4), max ||u*| - c*| / c* %.2e\n", x.u, x.p, sonic);
-  // The star solve stops at the first iterate that passes its round-off test (ADR 0088 §2.1): row
-  // (M) is then at gamma_n times the sum of the magnitudes of its terms, here about eight rho c^2
-  // (p*, p, p_J at p/(rho c^2) = 1/gamma, rho c (|u*| + |u| + c), the loss head), not at the
-  // rounding of one term; |u*| - c* is that residual over rho c^2.
-  STDG_CHECK(sonic <= 8 * solver::rounding_bound(static_cast<long>(Net::operation_count())));
+  std::printf("  6 slabs of 2e-4 s: exit u* %.6f, p* %.6e (outflow 2e4), max ||u*| - c*| / c* %.2e (%.2f of the acceptance bound)\n", x.u, x.p, sonic, accepted);
 }
 
 int main() { return stdg::test::run_all(); }

@@ -1001,7 +1001,7 @@ bool jacobi_svd(std::span<const real> a, index_t rows, index_t cols, std::vector
   // an inner product of m terms. Below that level a rotation cannot lower the computed value, and a
   // threshold of eps alone leaves the sweeps rotating at the noise of the matrix until the cap (the
   // bordered ring of test_network_steady, n = 78, whose Jacobian carries round-off from the star
-  // solves, ADR 0088 §2.1).
+  // solves, ADR 0088 §2.1). Ruling: ADR 0090.
   const real pair_tol = eps * std::sqrt(static_cast<real>(m));
   // Resource limit (D49, a path parameter): at most jacobi_max_sweeps sweeps.
   bool converged = false;

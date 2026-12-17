@@ -132,7 +132,7 @@ Flows in targets are numerical face fluxes (T8 Rem. 7.3, R8), computed with `ste
 
 ## 6. Rank check and null transient
 
-`rank_check(w)` implements T8 R9 / D26 Q5. It computes the singular values of the D17-scaled bordered Jacobian T⁻¹JU at w by one-sided Jacobi. "D17-scaled" in D26 §5 means T⁻¹JU (D49): `f_scale` is not used, because its floor B belongs to a residual, not to the matrix.
+`rank_check(w)` implements T8 R9 / D26 Q5. It computes the singular values of the D17-scaled bordered Jacobian T⁻¹JU at w by one-sided Jacobi, which rotates a column pair while |a_i . a_j| > eps sqrt(rows) |a_i| |a_j| (the rounding of an inner product of `rows` terms, ADR 0090; a formula, not an option, and not raised further to obtain a verdict). "D17-scaled" in D26 §5 means T⁻¹JU (D49): `f_scale` is not used, because its floor B belongs to a residual, not to the matrix.
 
 - **Deficient** iff a pivot of its LU is zero or not finite, or σ_min ≤ γ_n σ_max.
 - **Not evaluated** (`RankReport::evaluated` false, D49) if `jacobi_svd` reaches its sweep cap: neither regular nor deficient; `deficient` then reports the pivot test alone.

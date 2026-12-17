@@ -30,7 +30,9 @@
 // cannot change what is accepted. At the bound, or when no admissible start exists, the map returns
 // NaN: the port that uses it is `inadmissible` (port_point sets valid = false; a recoverable
 // failure of the residual, D19), never an exception out of the map. Iteration counts are reported
-// (stats()).
+// (stats(): iterations, forward EOS points, evaluations by kind, line-search failures). The start
+// stages (newton1) had no test before J1; theirs (the round-off of their row or of the step in x) is
+// new and acts on a start only, the map's own test decides.
 //
 // Start values (review of #178, B1): every map starts from a point valid for its own
 // arguments, built from the EOS's internal_energy(rho, p) (euler::Eos):
@@ -94,11 +96,17 @@ struct InverseLimits {
 };
 
 /// Iteration counts of the inverse maps since the last reset (diagnostics, ADR 0063 §4).
+enum class MapKind : std::size_t { energy = 0, density_ph = 1, density_ps = 2, stagnation = 3 };
+
 struct InverseStats {
   std::uint64_t calls = 0;       ///< map evaluations that iterated
   std::uint64_t iterations = 0;  ///< Newton steps in total
   int max_iterations = 0;        ///< largest count in one evaluation
   std::uint64_t failures = 0;    ///< evaluations that returned NaN
+  std::uint64_t eos_points = 0;  ///< forward EOS points evaluated (pressure and its partials)
+  std::uint64_t line_search_failures = 0;  ///< loops that ended because no step lowered the residual
+  /// Map evaluations by kind (ADR 0088 §2.4): e(rho, p), rho(p, h), (rho, e)(p, s), stagnation.
+  std::array<std::uint64_t, 4> by_kind{};
   [[nodiscard]] real mean() const noexcept {
     return calls > 0 ? static_cast<real>(iterations) / static_cast<real>(calls) : 0.0;
   }
@@ -251,7 +259,7 @@ public:
   // the points the residual holds (the pipe trace, the node density, ADR 0088 §2.3), with the start
   // stages as the fallback; acceptance is the round-off test of the rows, as everywhere.
   template <class T>
-  [[nodiscard]] Trace<T> trace(const T& rho, const T& rho_e) const {
+  [[nodiscard]] Trace<T> trace(const T& rho, const T& rho_e, bool with_c2 = true) const {
     Trace<T> t;
     const real r = val(rho), e = val(rho_e) / r;
     const Point P = point(r, e);
@@ -262,7 +270,7 @@ public:
     t.e = e;
     t.P = P;
     t.p = lift2(P.p, P.p_rho - P.p_e * e / r, P.p_e / r, rho, rho_e);
-    t.c2 = sound_speed2_lift(r, P, rho, t.p);
+    t.c2 = with_c2 ? sound_speed2_lift(r, P, rho, t.p) : T(sound2(r, P));  // c^2 of a node trace is unused
     t.ok = true;
     return t;
   }
@@ -351,6 +359,7 @@ public:
   [[nodiscard]] Point point(real rho, real e) const {
     Point r;
     if (!(rho > 0) || !std::isfinite(e)) return r;
+    ++stats_.eos_points;
     const euler::eos_point P = eos_.pressure(rho, e);
     r = {P.p, P.p_rho, P.p_e, P.p_rhorho, P.p_rhoe, P.p_ee, false};
     r.ok = P.status != euler::eos_status::invalid && std::isfinite(P.p) && std::isfinite(P.p_rho) &&
@@ -362,6 +371,7 @@ public:
   /// iterate that passes the round-off test of the row p(rho, e) = p.
   [[nodiscard]] EnergyState energy(real rho, real p) const {
     EnergyState S;
+    ++stats_.by_kind[static_cast<std::size_t>(MapKind::energy)];
     if (!(rho > 0) || !std::isfinite(p)) return fail(S);
     real e = eos_.internal_energy(rho, p);
     Point P = point(rho, e);
@@ -395,7 +405,10 @@ public:
           break;
         }
       }
-      if (!improved) break;
+      if (!improved) {
+        ++stats_.line_search_failures;
+        break;
+      }
     }
     count(it);
     if (!acc) return fail(S);
@@ -408,6 +421,7 @@ public:
   /// start stage (rho_ref, then p/(h - e_ref)).
   [[nodiscard]] DensityState state_ph(real p, real h, real rho_hint = 0) const {
     DensityState S;
+    ++stats_.by_kind[static_cast<std::size_t>(MapKind::density_ph)];
     if (!std::isfinite(p) || !std::isfinite(h)) return fail(S);
     if (rho_hint > 0 && std::isfinite(rho_hint)) {
       const Point P = point(rho_hint, h - p / rho_hint);
@@ -441,6 +455,7 @@ public:
   /// it is accepted; else the start stage (s(rho, internal_energy(rho, p)) = s), else the reference.
   [[nodiscard]] DensityState state_ps(real p, real s, real rho_hint = 0, real e_hint = 0) const {
     DensityState S;
+    ++stats_.by_kind[static_cast<std::size_t>(MapKind::density_ps)];
     if (!std::isfinite(p) || !std::isfinite(s)) return fail(S);
     if (rho_hint > 0 && std::isfinite(rho_hint) && std::isfinite(e_hint)) {
       bool started = false;
@@ -473,6 +488,7 @@ public:
   /// (NaN: computed here): no second solve for the static state.
   [[nodiscard]] StagnationState stagnation(const DensityState& st, real s, real H) const {
     StagnationState R;
+    ++stats_.by_kind[static_cast<std::size_t>(MapKind::stagnation)];
     if (!st.ok || !(st.T > 0) || !std::isfinite(H)) return fail(R);
     if (!std::isfinite(s)) s = eos_.entropy(st.rho, st.e);
     if (!std::isfinite(s)) return fail(R);
@@ -528,7 +544,10 @@ public:
           break;
         }
       }
-      if (!improved) break;
+      if (!improved) {
+        ++stats_.line_search_failures;
+        break;
+      }
     }
     count(it);
     if (!acc) return fail(R);
@@ -569,7 +588,10 @@ private:
           break;
         }
       }
-      if (!improved) break;
+      if (!improved) {
+        ++stats_.line_search_failures;
+        break;
+      }
     }
     count(it0 + it);
     const real c2 = sound2(rho, P);
@@ -643,7 +665,10 @@ private:
           break;
         }
       }
-      if (!improved) break;
+      if (!improved) {
+        ++stats_.line_search_failures;
+        break;
+      }
     }
     count(it0 + it);
     const real c2 = sound2(rho, P);
@@ -661,9 +686,10 @@ private:
   /// A counted Newton iteration with step halving on a scalar x for g(x) = 0, g returning
   /// {value, derivative, ok, level}; a step is taken only if it lowers |g| at an ok point. It
   /// stops at the first iterate with |g| <= gamma_n level (round-off of the row) or a step at
-  /// round-off of x. Returns the best x (the start if no step was taken); `it` counts the steps.
+  /// round-off of x (relative to |x|, or absolute if `relative` is false: x = ln rho). This test is new in J1
+  /// (the loop had none) and acts on a start only. Returns the best x (the start if no step was taken); `it` counts the steps.
   template <class G>
-  [[nodiscard]] real newton1(real x, G&& g, int& it) const {
+  [[nodiscard]] real newton1(real x, G&& g, int& it, bool relative = true) const {
     auto v = g(x);
     it = 0;
     if (!(v[2] > 0)) return x;
@@ -672,7 +698,7 @@ private:
     for (; it < lim_.newton && best > gm * v[3]; ++it) {
       if (!(std::abs(v[1]) > 0) || !std::isfinite(v[1])) break;
       const real dx = v[0] / v[1];
-      if (std::abs(dx) <= gm * std::abs(x)) break;
+      if (std::abs(dx) <= gm * (relative ? std::abs(x) : 1.0)) break;
       bool improved = false;
       real lam = 1;
       for (int k = 0; k <= lim_.halvings; ++k, lam *= 0.5) {
@@ -687,7 +713,10 @@ private:
           break;
         }
       }
-      if (!improved) break;
+      if (!improved) {
+        ++stats_.line_search_failures;
+        break;
+      }
     }
     return x;
   }
@@ -722,7 +751,7 @@ private:
           // ds/d(ln rho) at fixed p = -rho c^2/(T p_e).
           return std::array<real, 4>{sv - s, -r * c2 / (Tk * P.p_e), 1, std::abs(sv) + std::abs(s)};
         },
-        it);
+        it, false);
     return std::exp(x);
   }
   /// c^2(rho, p) lifted at the EOS point P of (rho, e(rho, p)): partials in (rho, e), then (rho, p).
