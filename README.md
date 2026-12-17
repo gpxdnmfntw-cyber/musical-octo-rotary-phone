@@ -17,6 +17,7 @@ Per layer (layer definitions and gates: PLAN.md §3). "Merged" means merged into
 | L3 Two-phase BN | Not started | No code |
 | L4 n-phase BN | Kernels merged | n-phase Baer–Nunziato kernels (`stdg::bn`, `docs/bn.md`): per-phase EOS concept, closure C1, Dalton forces, path-conservative fluctuations with closed-form path integrals, relaxation sources with trace-liquid lock, exact Jacobians; written as a `SystemLaw` for the L1-B slab. No slab driver, boundary conditions or closure correlations yet |
 | L5a Heat structures | In progress (WP-HS, issue #96) | Radial conduction in space-time Chebyshev DG as a slab component (`stdg::heat`): rod, pipe wall and multi-layer fuel/gap/clad with exact Jacobian blocks; padded time collocation (order 2N_t + 1 with time-dependent data); material series (UO₂, Zircaloy, SS304/316, alloy 690); single-phase liquid wall heat transfer on the EOS surrogate A with the shared water transport properties (`stdg::eos::transport`) and a named Nusselt correlation (exported `nusselt(Re, Pr, options)`); fluid coupling interface at the padded time nodes (`docs/heat.md`). Depends on WP-FRIC (#119). Not yet: coupling to the Baer–Nunziato slab, kinetics power and Doppler feedback |
+| L5b Two-phase closures | In progress (WP-CLOS, issue #92) | The closure set of T9 as pointwise kernels with exact derivatives (`stdg::closures`, `docs/closures.md`): wall heat partition into the three channels of T9-D1 (Gorenflo, Thom, Jens–Lottes behind a named input; saturation cap), wall evaporation process, two-phase wall friction with Φ (D36), interfacial drag, interphase heat and mass transfer in the T2 form, two-pressure saturation temperature, D19 admissibility and the D30 status of every source. Not yet: the hookup into the Baer–Nunziato slab (with WP-L3) and the steady boiling channel |
 | L5b and later | Not started | No code |
 
 Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and critical flow) and T7 (analytic Jacobians and Chebyshev-structured preconditioners) are under review in open pull requests. Decision D17 (solver scaling) is adopted (PLAN.md §1, ADR 0017) and implemented in `stdg::solver` (`scaling.hpp`, PTC mass, initial-guess counter), `stdg::euler` (`magnitude`), `stdg::precond` (`SlabScaling`) and `stdg::dg` (`SlabSystem`); the L1-B system slab adopts it after #67. Decision D24 (what a converged KINSOL solve is, recovery after a failed slab, steady-state certificate) is adopted (ADR 0024); its convergence rule ( `KIN_STEP_LT_STPTOL` is converged only if KINSOL's residual test holds at the returned iterate, otherwise `step_tolerance` or `stalled`) is implemented in the KINSOL wrapper. Decision D19 (admissibility, `in_table`/`extended`/`invalid` semantics, $\alpha_{\min}$) is adopted (ADR 0019).
@@ -41,6 +42,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `include/stdg/eos/surrogate_a/` | Candidate (A) Chebyshev EOS surrogate `s(rho,e)`, tables, jets, Euler adapter |
 | `include/stdg/eos/transport/` | Transport properties of water (`stdg::eos::transport`): IAPWS 2008 viscosity and IAPWS 2011 thermal conductivity, their Chebyshev surrogates, viscosity in the EOS variables `(rho,e)`; shared by friction and heat transfer |
 | `include/stdg/verify/` | Exact and manufactured reference solutions and gate helpers for L1 |
+| `include/stdg/closures/` | Two-phase closures of T9: wall boiling and heat partition, two-phase wall friction, interfacial drag, interphase heat and mass transfer, saturation point (IF97 pair in `if97_pair.hpp`) |
 | `include/stdg/heat/` | Heat structures: radial conduction slab component, materials, wall heat-transfer closures and the Nusselt function, fluid coupling interface |
 | `src/dg/` | Compiled part of `stdg::dg` (slab system, block-tridiagonal) |
 | `src/eos/` | IF97 reference implementation, coefficient tables, inverse solves |
@@ -48,11 +50,12 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `src/net/` | Network parsing, build, layout, time series |
 | `src/precond/` | Network preconditioner kernels |
 | `src/solver/` | KINSOL wrapper, block-Jacobi, dense LU, solver context |
-| `tests/` | Test harness (`tests/test_util.hpp`) and per-module tests: `bn`, `cheb`, `core`, `dg`, `eos`, `euler`, `geom`, `heat`, `net`, `precond`, `solver`, `verify` |
+| `tests/` | Test harness (`tests/test_util.hpp`) and per-module tests: `bn`, `cheb`, `closures`, `core`, `dg`, `eos`, `euler`, `geom`, `heat`, `net`, `precond`, `solver`, `verify` |
 | `benchmarks/eos/` | EOS benchmark harness (`bench_eos`) and report script |
 | `cmake/Sundials.cmake` | Fetches and builds the pinned SUNDIALS; defines `stdg::sundials` |
 | `tools/ci/` | CI checks: `check_chebyshev_only.py` (D15) and `check_readme_sync.py` (README entries); `local_ci.sh`, the local CI of record |
 | `tools/decay_heat/` | Generator for the decay-heat data files (see its README) |
+| `tools/closures/` | Reference values of the closure tests from the T9 reference implementation (`t9_reference.py`) |
 | `tools/friction/` | High-precision Colebrook reference values for the friction tests |
 | `tools/if97/` | IF97 coefficient check, cross-check against independent implementations, reference evaluator |
 | `tools/verification/` | Symbolic manufactured-solution generator and checker, with pinned `requirements.txt` |
@@ -137,6 +140,7 @@ result of a PR, and its summary must be posted on the PR before merging. See
 - [docs/net-format.md](docs/net-format.md): network input format `stdg-net 1` (L1-C); examples in [docs/examples/net/](docs/examples/net/).
 - [docs/precond.md](docs/precond.md): network preconditioner (L1-E).
 - [docs/heat.md](docs/heat.md): heat structures, materials and wall heat transfer (L5a, WP-HS).
+- [docs/closures.md](docs/closures.md): two-phase closures of T9 (WP-CLOS): wall boiling, two-phase friction, drag, interphase heat and mass transfer; D30 status of the sources.
 - [docs/verification/L1.md](docs/verification/L1.md): L1 verification cases, norms and orders.
 - [docs/eos/benchmark-protocol.md](docs/eos/benchmark-protocol.md): EOS benchmark protocol.
 - [data/decay_heat/README.md](data/decay_heat/README.md) and [tools/decay_heat/README.md](tools/decay_heat/README.md): decay-heat data and its generator.
