@@ -23,20 +23,25 @@ D15 (Chebyshev only), D16 (KINSOL defaults), D17 (scaling), D18 (break flow), D1
 | `stdg-net 1` statement | Model | Unknowns per slab |
 |---|---|---|
 | `volume V= [z=]` | volume node, T6 Def 4.1(iii) | `rho_J`, `E_J = rho_J e_J`: degree-N series in tau |
-| `junction V=` | volume node (T6 decision 1: a node carries its physical volume; #68 item 1) | as volume |
-| `pump V= c_s c_d dp=` | placeholder: volume node (T6 §8.4: "a pump is a volume node; a volume is required") with the pressure rise `dp(t)` in row (M) of the discharge port | as volume |
+| `junction V= [z=]` | volume node (T6 decision 1: a node carries its physical volume; #68 item 1; D65) | as volume |
+| `pump V= [z=] c_s c_d dp=` | placeholder: volume node (T6 §8.4: "a pump is a volume node; a volume is required") with the pressure rise `dp(t)` in row (M) of the discharge port | as volume |
 | `junction` without `V=`, with `NetworkOptions::direct_junctions` | direct junction, V = 0 (T6 Def 4.1 with V = 0), for verification at flow only | `rho_J`, `E_J` at the gt = 2N+2 padded tau-nodes |
 | `reservoir p= T=`, `outflow p= T=` | open end, D18 (i) | none |
 | `wall`, `massflow mdot= T=` | the L1-B boundary conditions `EulerWall`, `EulerMassFlowInlet` | none |
 | `NetworkOptions::critical_flow` | critical-flow junction from a volume node to a reservoir, D18 (ii) | flux `g`: degree-N series in tau |
 | valve on a connection | rejected (T6 §8.2, #68 item 4) | |
 
-A `junction` or `pump` without `V=` is rejected: a V = 0 node is singular at zero throughput
-(T6 Prop 3.7 (b)), which a simulator meets at every start-up, pump trip and coast-down (see
-§2, Node balances). The volume is an input (T6 §8.4); `app/apr1400/primary.net` gives the RCPs
-their water volume (3.26 m^3, plant.kv) and JSURGE an assumed one (not public, flagged there).
+A `junction` or `pump` without `V=` is an input error (D65, ADR 0065); there is no default
+volume. A V = 0 node is singular at zero throughput (T6 Prop 3.7 (b)), which a simulator meets
+at every start-up, pump trip and coast-down (see §2, Node balances); the V = 0 junction is
+reachable only through the test option `NetworkOptions::direct_junctions`. The volume is
+physical and is taken from the adjoining pipes, so the class G totals do not change:
+`app/apr1400/primary.net` gives the RCPs the DCD pump volume (3.26 m^3, plant.kv, G3; the legs
+keep G6) and JSURGE the tee volume A D = 0.95354 m^3 of T6, taken from the two hot-leg pipes
+(G5 unchanged).
 The pump placeholder stands in for the homologous pump of WP-PUMP (PR #114) and carries no
-shaft work into the energy balance. Reservoir and outflow statements give a temperature;
+shaft work into the energy balance. Reservoir and outflow statements give a temperature (`outflow` requires `T=`, the backflow
+state);
 `NetworkOptions::density_from_temperature(p, T)` supplies the density until the EOS has a
 temperature (L2), and `massflow_density(T)` the inflow density of a massflow boundary.
 
@@ -45,10 +50,13 @@ makes the pipe stand for n identical parallel paths: the pipe slab is solved onc
 fluxes enter the node balances n times (`mass_in`, `energy_in` scaled by n). Totals count the
 pipe n times.
 
-**Degree.** All pipes of one network have the same degree N: SystemSlab ties the time degree
-to N, and all ports of a node share one padded tau-grid. A file with mixed degrees
-(`app/apr1400/primary.net`: TUBES degree 6, the rest 4) is rejected with a message; the
-APR1400 test overrides the degree to 4 after parsing.
+**Degree** (D66, ADR 0066). One degree per network solve: SystemSlab ties the time degree to
+N, and all ports of a node share one padded tau-grid. The network degree is an input of the
+run (`net::BuildOptions::degree`): with it every pipe is meshed at that degree, the `degree`
+keys are ignored and `Network::notes` says which; without it the pipes must agree, and
+`EulerNetwork` rejects two that do not, naming both. The network must then have the degree N
+of `EulerNetwork<E, N>`. The APR1400 test gives N = 4 as the run input (`primary.net`
+declares TUBES degree 6; PR #153 changes the file).
 
 **Area changes.** A flowing area change is a two-port node (T6 §2.3, §8.1): an area jump at a
 face inside a pipe beyond the rounding of the two area evaluations is rejected
@@ -73,8 +81,13 @@ into the pipe), with the pipe trace q and the node state (p_J, h_J, rho_J):
   unchanged and a node at rest with uniform density balances hydrostatic pipes at any port
   elevation. Its entropy consistency for flow through a stratified node is open (T6 §11 item 7).
 - **Open end** (D18 (i)): for u* > 0 (inflow) (M) with the reservoir as the node; for
-  u* <= 0 the row (B) `min(p* - p_R, rho^ c* (c* - |u*|))`, i.e. p* = max(p_R, p_sonic): the
-  exit chokes from the resolved equations, without a flux cap.
+  u* <= 0 the row (B) `min(p* - p_R, rho^ c* (c* + u*))` (|u*| = -u* there), i.e.
+  p* = max(p_R, p_sonic): the exit chokes from the resolved equations, without a flux cap.
+- **Tie rule** (ruling on #87, item 12): u* = 0 belongs to the branch u* <= 0 (upwind density,
+  loss coefficient k_in, open-end row (B)) in the residual, the assembled Jacobian and the
+  matrix-free product alike, which applies the assembled Jacobian; the branch is frozen at
+  the current iterate (T1 C10), with no smoothing. The number of ports whose slab-end u*
+  changed sign is counted per slab (`StarStatistics::sign_changes`).
 - **Port flux** `f(q*)`, `q* = (A rho^, A rho^ u_s*, A rho^ E*)`, is used by the pipe end
   (`SystemSlab::set_port_flux`: the face fluctuation is the full flux difference) and by the
   node balance. That single evaluation is what makes mass and energy conservative (T6 Prop 4.2).
@@ -83,8 +96,23 @@ into the pipe), with the pipe trace q and the node state (p_J, h_J, rho_J):
 trace and the node state at that tau-node, so the star state (u*, p*) is solved locally
 (`EulerNetwork::solve_star`: Newton on the 2x2 system with step halving, started from the
 previous slab-end star state, iterated until a step no longer lowers |C| + |M|; accepted when
-the rows are at gamma_n times the sum of the magnitudes of their terms, else the state is
-reported inadmissible, D19). The pipe and node rows see f(q*(x)) with
+the rows are at gamma_n times the sum of the magnitudes of their terms, else the port is
+inadmissible, D19). This is the layout of every node, the pump included (D63, ADR 0063; T6
+Def 4.1 stays as the set of equations).
+- *Limits.* At most `NetworkOptions::star_max_iterations` = 200 Newton iterations and
+  `star_max_halvings` = 64 step halvings per solve: path parameters (D24 §2), listed in
+  [solver.md](solver.md). They cannot change which star state is accepted; a solve that
+  ends at a limit without passing the test makes the port inadmissible, which reaches KINSOL
+  as `CallbackStatus::inadmissible` (residual) or `recoverable` (Jacobian, J v), never as an
+  exception out of the solve (the scaling hook catches it too).
+- *Counts.* `EulerNetwork::star_statistics()` (and `NetworkStepper::star_statistics()`, reset
+  at every `solve()`) give the number of solves, the mean and largest iteration count, the
+  solves that ended at the limit, the failed solves and the sign changes of u*. First slab of
+  `primary.net` from rest: 3960 solves, mean 2.29, largest 31 iterations.
+- *Start value.* The previous slab-end star state (u*, p*) of each port, set from the pipe
+  trace by `set_initial` and updated by `accept`. It is part of the network state, not
+  recomputed from the traces at a restart: a restart snapshot writes it (`star(node, port)`)
+  and restores it (`set_star`), so that a restarted run is reproduced bit for bit (D53). The pipe and node rows see f(q*(x)) with
 `ds/dx = -Js^{-1} R_x` (implicit function theorem, Js = d(C, M)/d(u*, p*)). The star state is
 the ghost of an L1-B boundary condition made implicit. The first implementation kept (u*, p*)
 as KINSOL unknowns; then rows (C), (M) at a consistent predictor have zero predictor residual
@@ -96,8 +124,8 @@ at rest: 200 iterations without convergence; condensed: 4 Newton iterations per 
 port inflows + critical-flow inflows] = 0`, Y = (rho_J, E_J); this holds for `volume`,
 `junction V=` and the pump placeholder. Direct junction (verification only): the sums
 collocated at the padded tau-nodes. A direct junction is singular at zero throughput (T6
-Prop 3.7 (b)): near rest the Schur block of the preconditioner is nearly singular (no zero
-pivot, so the LU does not fail) and GMRES does the work. `app/apr1400/primary.net` at
+Prop 3.7 (b)). Near rest the factorization does not fail: the Schur block of the
+preconditioner is nearly singular (no zero pivot), and GMRES does the work. `app/apr1400/primary.net` at
 hydrostatic rest, pumps off, pressurizer +1 bar, dt = 0.05 s, first slab: with the four RCPs
 and JSURGE as V = 0 nodes 6 Newton, 902 Krylov, 23 F evaluations; as volume nodes 3 Newton,
 3 Krylov, 4 F evaluations (`test_jct_apr1400`, PR #150 review B2).
@@ -124,7 +152,12 @@ and energy, and a node has no area. Not |rho_J e_J|: e has an EOS-dependent zero
 stiffened gas or the IF97 zero, so |rho e| is arbitrary and can vanish),
 `residual_groups()` the groups of B (pipe rows per pipe and component as in
 `precond::network_residual_groups`, node rows per node and field), `operation_count()` n of
-gamma_n. `NetworkStepper` computes `precond::SlabScaling` at every slab start and equilibrates
+gamma_n. The node grouping is **provisional** (D64, ADR 0064): under D54 the mass and energy
+rows of a node become rows of the law's mass and energy fields (not per node, not per
+unknown), and the critical-flow row joins the momentum field; that change, and the alignment
+or removal of `precond::network_residual_groups`, belong to the pull request that implements
+D54. No magnitude contains e or h, whose zero is an EOS convention (D64; tested with a shifted
+reference energy). `NetworkStepper` computes `precond::SlabScaling` at every slab start and equilibrates
 the L1-E preconditioner with (T, U). KINSOL runs with its defaults (D16); `converged()` is the
 D24 test.
 
@@ -163,7 +196,8 @@ rounding), not chosen tolerances.
 | | mass and energy: change of totals = residual totals at random states | 1e-16 relative (energy without gravity) |
 | | dR/dK (D33) vs differences in K | 1.2e-2 of the uncertainty |
 | | multiplicity 3 = three explicit tubes, row by row | 0 |
-| | node energy magnitude = rho_J c_J^2 for stiffened water with q = 0 and with q near -(p + gamma p_inf)/((gamma-1) rho) (D17, ADR 0017) | 0 |
+| | node energy magnitude = rho_J c_J^2, and every magnitude unchanged, for stiffened water with q = 0 and with q near -(p + gamma p_inf)/((gamma-1) rho) (D64) | 0 |
+| | mixed pipe degrees rejected naming both pipes; network degree as run input (D66); junction or pump without `V=` rejected, V = 0 only with `direct_junctions` (D65) | |
 | | D19 status; face area jump rejected | |
 | `test_jct_wellbalanced` | hydrostatic rest with area changes at every node, nodes 4.9 m^2/s^2 off their pipe ends in phi, a junction with V=, a dead-end volume, a stub of another density at a wall | max \|R_i\| / (gamma_n T) = 1.05e-2; KINSOL march: \|u\| <= 8.7e-14 m/s |
 | `test_jct_split` | T-junction and two-junction manifold (direct junctions, `direct_junctions`): closed form (nested bisection with ideal-gas formulas) is the discrete steady state | 1.2e-2, 2.2e-2 of gamma_n T |
@@ -172,7 +206,7 @@ rounding), not chosen tolerances.
 | | isentropic blowdown through a choked critical-flow junction vs the closed form rho(t) | 2.4e-11 (5 slabs), 9.4e-13 (10 slabs) |
 | | choked open end: uniform sonic state is the discrete steady state; in a march the exit star state is sonic above the outflow pressure | ||u*| - c*| = 0 |
 | `test_jct_apr1400` (label `slow`) | `app/apr1400/primary.net` (18 pipes, 9 volumes, JSURGE and 4 pump placeholders as volume nodes; N = 4, stiffened water): residual finite, mass defect, exact Jacobian on all node columns and sampled pipe columns | defect 4e-19 relative; 4.9e-3 of the uncertainty |
-| | first two slabs from hydrostatic rest (pumps off, pressurizer +1 bar, dt = 0.05 s) | 3 Newton and 3 Krylov, then 2 and 2 |
+| | first two slabs from hydrostatic rest (pumps off, pressurizer +1 bar, dt = 0.05 s) | 3 Newton and 3 Krylov, then 2 and 2; star solves mean 2.29 / 2.65, largest 31 / 15 iterations |
 
 The L1-E preconditioner tests (`tests/precond`) are unchanged and pass.
 
@@ -180,14 +214,15 @@ The L1-E preconditioner tests (`tests/precond`) are unchanged and pass.
 
 - A direct junction (V = 0) is singular at zero throughput (T6 Prop 3.7 (b)); it is only
   available through `NetworkOptions::direct_junctions`, for verification at flow.
-- The upwind switch of the star density at u* = 0 is a kink of the residual (the Jacobian
-  takes the branch of the current sign); Newton converges through it in the tests, and the
-  difference checks keep |u*| away from it.
-- D17 with B from the canonical predictor puts a quiescent pipe (zero predictor residual) at
-  the round-off floor; when the slab's change reaches it through a node, the line search
+- The upwind switch of the star density at u* = 0 is a kink of the residual (tie rule in §2);
+  Newton converges through it in the tests, and the difference checks keep |u*| away from it.
+- Known property of D17 until D54 is implemented (D64, ADR 0064; no further D17 amendment):
+  with B from the canonical predictor, a quiescent pipe (zero predictor residual) sits at the
+  round-off floor; when the slab's change reaches it through a node, the line search
   backtracks (blowdown, vessel with a closed stub: 15 Newton iterations per slab at
-  dt = 0.2 s, 4 at dt = 0.1 s).
-- Uniform degree N; no friction (not part of the L1-B Euler law); pump placeholder without
+  dt = 0.2 s, 4 at dt = 0.1 s). Under D54, with the field taken over the whole solve, the
+  quiet pipe shares the factor of the active rows.
+- One degree N per network (run input); no friction (not part of the L1-B Euler law); pump placeholder without
   shaft work; the energy of a pipe with gravity is conserved only to truncation error
   (dg-systems.md §1), the node rule above conserves it exactly.
 - Water enters as the L1-A stiffened gas; IF97 needs `rho(p, h)` and the isentrope in closed or

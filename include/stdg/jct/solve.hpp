@@ -25,6 +25,7 @@
 
 #include "stdg/core.hpp"
 #include "stdg/dg/slab_system.hpp"
+#include "stdg/jct/network.hpp"
 #include "stdg/precond/network.hpp"
 #include "stdg/precond/network_preconditioner.hpp"
 #include "stdg/precond/slab_scaling.hpp"
@@ -149,15 +150,23 @@ public:
       return solver::CallbackStatus::ok;
     };
     p.scaling = [this](std::span<const real> u0, std::span<real> us, std::span<real> fs) {
-      net_.residual(u0, r0_);
       net_.magnitude(U_);
-      if (so_.scaling_source == dg::SlabSystem::ScalingSource::held && held_valid_) {
-        ++st_.scaling_held;  // Jlin_ is the unscaled Jacobian of the last setup
-      } else {
-        assemble(u0, Jlin_);
-        lin_u_.assign(u0.begin(), u0.end());
-        lin_valid_ = true;
-        ++st_.scaling_recomputed;
+      try {
+        net_.residual(u0, r0_);
+        if (so_.scaling_source == dg::SlabSystem::ScalingSource::held && held_valid_) {
+          ++st_.scaling_held;  // Jlin_ is the unscaled Jacobian of the last setup
+        } else {
+          lin_valid_ = false;
+          assemble(u0, Jlin_);
+          lin_u_.assign(u0.begin(), u0.end());
+          lin_valid_ = true;
+          ++st_.scaling_recomputed;
+        }
+      } catch (const dg::InadmissibleState&) {
+        // D19: an inadmissible predictor is reported by the residual callback that follows
+        // (CallbackStatus::inadmissible); no exception leaves the solve. Scales from U alone.
+        for (std::size_t i = 0; i < us.size(); ++i) us[i] = 1 / U_[i];
+        return;
       }
       sc_.compute(Jlin_, U_, r0_, groups_, Net::operation_count());
       sc_.apply(us, fs);
@@ -177,12 +186,15 @@ public:
     if (dt != dt_) invalidate();  // J depends on dt
     dt_ = dt;
     net_.set_dt(dt);
+    net_.reset_star_statistics();
     predict(U);
     jv_mat_ = nullptr;
     jv_valid_ = false;
     pre_->begin_solve(dt);
     return kin_->solve(U);
   }
+  /// Star-solve counters of the last solve() (and step()'s accept), ruling on #87 item 1.
+  [[nodiscard]] const StarStatistics& star_statistics() const noexcept { return net_.star_statistics(); }
   /// solve() and, if converged, accept.
   solver::SolveResult step(real dt, std::vector<real>& U) {
     auto r = solve(dt, U);

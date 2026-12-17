@@ -54,7 +54,7 @@ chapters of Rev. 0 were not examined. The RAIs were not read beyond what the FSE
 | Pipe lengths, elevations, flow areas, volumes for hot, suction, discharge legs and surge line | found (D4 T4.4-8), elevations relative to the RV nozzle centreline |
 | Loop volumes (RV, SG, RCP, pressurizer, piping, total 453.4 m3) | found (D5 T5.1.1-3, T5.1.1-1), sum checked |
 | Plan-view layout, horizontal run of each pipe, surge nozzle position on the hot leg | not public (drawings only, D5 Fig. 5.1.3-1, -2) |
-| Surge-line tee (junction `JSURGE`) volume | not public; `primary.net` ASSUMES 0.95354 m3 = hot-leg area x hot-leg ID, in addition to the hot-leg pipes (WP-JCT, PR #150: a junction is a volume node, T6 s8.4) |
+| Surge-line tee (junction `JSURGE`) volume | not public; `primary.net` uses the tee volume A D = 0.95354 m3 of T6 (hot-leg area x ID), taken from the two hot-leg pipes so the hot leg keeps 3.84 m3 (WP-JCT, PR #150; ruling on #87, D65) |
 | Elbow counts and radii | found (D4 T4.4-6); all four 30 in elbows of a pump are assigned to its suction leg (ADR 0023); elbow, nozzle and pipe loss coefficients: not public |
 | Pipe wall roughness | not public; 0.05 mm is ASSUMED in `primary.net` and `plant.kv` (ADR 0023 U2) |
 | RV downcomer, lower plenum, core, upper plenum, upper head: length, elevations, flow area, volume | found (D4 T4.4-8) |
