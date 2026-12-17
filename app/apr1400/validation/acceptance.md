@@ -89,6 +89,6 @@ JSON, written by the steady-state driver (WP-SS, WP-S1, WP-S2). Values are in th
 - `gate` is optional if `--gate` is given; the two must agree.
 - `quantities`: ID to value. An ID that is not in `targets.json`, or is a derived one, is an error (exit 2).
 - `calibrated`: parameter ID to a number or to `{"value", "admissible"}`. Admissibility as above. Every parameter listed for the gate in `targets.json` must be present.
-- `steady_state.certificate`: `status` (`certified`, `not_certified` or `stalled`, D24 section 6), `repeated_solves`, `max_scaled_residual` = max_i |F_i|/(gamma_n T_i).
+- `steady_state.certificate`: `status` (`certified`, `not_certified` or `stalled`, D24 section 6), `repeated_solves`, `max_scaled_residual` = max_i |F_i|/(gamma_n T_i). `max_scaled_residual` may be `null` (not available, D48 / ADR 0048): it is printed `n/a`, the status decides item 1, and a `certified` file with `null` fails item 1; it is not a format error (exit 1, not 2).
 - `steady_state.null_transient`: `duration`, `reference_times` (`loop_transit`, `fuel_rod`, and at M2 `sg_secondary_residence`), `slab_size` (Delta t_c of D26), `time_degree`, `max_visible_growth_rate` (z*_{N_t}/Delta t_c), `slabs`, `initial_guess_returns`, and `drift`: ID to the largest absolute drift of that quantity during the null transient, for every class P and class C quantity of the gate.
 - The version 1 members `residual_root` and `null_transient: true` are rejected (exit 2): booleans are not evidence.

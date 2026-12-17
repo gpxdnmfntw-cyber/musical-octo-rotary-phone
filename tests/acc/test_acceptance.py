@@ -687,6 +687,22 @@ class SyntheticResults(unittest.TestCase):
             self.assertFalse(rep.passed, status)
             self.assertEqual(rep.steady_failures, [f"4.4 item 1: certificate status {status}"])
 
+    def test_null_max_scaled_residual_is_not_available_not_a_format_error(self):
+        """D48 (ADR 0048 decision 3, #146 N1): null is accepted and printed n/a; item 1 decides by the status."""
+        for gate in acc.GATES:
+            data = reference_results(gate)
+            data["steady_state"]["certificate"]["max_scaled_residual"] = None
+            rep = evaluate(data, gate)  # no FormatError
+            self.assertFalse(rep.passed, gate)
+            self.assertEqual(len(rep.steady_failures), 1)
+            self.assertIn("4.4 item 1", rep.steady_failures[0])
+            self.assertIn("max_scaled_residual not available", rep.steady_failures[0])
+            self.assertIn("max |F_i|/(gamma_n T_i) n/a", acc.render(rep))
+            data["steady_state"]["certificate"]["status"] = "not_certified"  # the writer's file for a failed run
+            rep = evaluate(data, gate)
+            self.assertFalse(rep.passed)
+            self.assertEqual(rep.steady_failures, ["4.4 item 1: certificate status not_certified"])
+
     def test_drift_above_one_tenth_of_a_tolerance_fails(self):
         for gate, qid in (("M1", "A5"), ("M2", "F1"), ("M2", "A9")):  # class P and class C quantities
             q = TARGETS.by_id[qid]
@@ -808,6 +824,16 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("failed parameters: LEVEL_DOWNCOMER", r.stdout)
         self.assertIn("INTERVAL NOT SUPPLIED", r.stdout)
+
+    def test_null_max_scaled_residual_is_exit_1_not_2(self):
+        """D48 (ADR 0048 decision 3, #146 N1): null is not available; the gate item fails, not the format."""
+        data = reference_results("M1")
+        data["steady_state"]["certificate"]["max_scaled_residual"] = None
+        r = self.run_cli(data, "--gate", "M1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("GATE M1 FAIL", r.stdout)
+        data["steady_state"]["certificate"]["max_scaled_residual"] = "n/a"  # a string is still a format error
+        self.assertEqual(self.run_cli(data, "--gate", "M1").returncode, 2)
 
     def test_missing_evidence_is_exit_1(self):
         data = reference_results("M1")

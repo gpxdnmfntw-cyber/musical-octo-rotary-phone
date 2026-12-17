@@ -223,6 +223,11 @@ def _number(v, where):
     return float(v)
 
 
+def _optional_number(v, where):
+    """A number computed by the run, or None for JSON null: 'not available' (D48, ADR 0048 decision 3)."""
+    return None if v is None else _number(v, where)
+
+
 class Results:
     """quantities: ID -> SI value; parameters: ID -> (value, admissible flag or None)."""
 
@@ -309,7 +314,8 @@ def parse_steady_state(steady, targets):
             raise FormatError(f"{w}.status must be one of {', '.join(CERT_STATUSES)}, got {status!r}")
         out["certificate"] = {"status": status,
                               "repeated_solves": _count(_member(c, "repeated_solves", w), f"{w}.repeated_solves"),
-                              "max_scaled_residual": _number(_member(c, "max_scaled_residual", w), f"{w}.max_scaled_residual")}
+                              "max_scaled_residual": _optional_number(_member(c, "max_scaled_residual", w),
+                                                                        f"{w}.max_scaled_residual")}
     n = steady.get("null_transient")
     if n is not None:
         w = "steady_state.null_transient"
@@ -412,6 +418,8 @@ def judge_steady_state(steady, targets, gate):
     c = steady["certificate"]
     if c["status"] != "certified":
         fails.append(f"4.4 item 1: certificate status {c['status']}")
+    elif c["max_scaled_residual"] is None:  # D48: null is not available; a certified file is expected to have it
+        fails.append("4.4 item 1: certificate status certified but max_scaled_residual not available (null)")
     n = steady["null_transient"]
     times = {}
     for k in REFERENCE_TIMES[gate]:
@@ -505,7 +513,7 @@ def render(report, quiet=False):
     else:
         c, n = report.steady["certificate"], report.steady["null_transient"]
         lines.append(f"Steadiness (section 4.4): certificate {c['status']}, repeated solves {c['repeated_solves']}, "
-                     f"max |F_i|/(gamma_n T_i) {c['max_scaled_residual']:.3g}; null transient: "
+                     f"max |F_i|/(gamma_n T_i) {'n/a' if c['max_scaled_residual'] is None else format(c['max_scaled_residual'], '.3g')}; null transient: "
                      f"slab size {n['slab_size']:.6g} s, N_t {n['time_degree']}, largest visible growth rate "
                      f"{n['max_visible_growth_rate']:.6g} 1/s, {n['slabs']} slabs, {n['initial_guess_returns']} initial-guess returns.")
         for note in report.steady_notes:
