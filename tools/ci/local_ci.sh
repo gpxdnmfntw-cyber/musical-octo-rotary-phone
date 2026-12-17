@@ -211,6 +211,10 @@ PY
   else
     local failed; failed=$(sed -n '/The following tests FAILED/,$p' "$log" | grep -E '^\s+[0-9]+ - ' | awk '{print $3}' | tr '\n' ' ')
     record "$name" FAIL $((SECONDS-t0)) "$note; failed: $failed"
+    # Show why, where the log file itself is not at hand (hosted runner).
+    echo "---- $leg: first sanitizer reports and errors, then the ctest summary ----"
+    grep -nE 'runtime error|ERROR: (Address|Leak|Undefined)Sanitizer|SUMMARY: |\*\*\*(Failed|Timeout|Exception)' "$log" | head -n 40
+    sed -n '/tests passed,/,$p' "$log" | head -n 40
   fi
 }
 
