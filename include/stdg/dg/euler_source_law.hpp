@@ -170,7 +170,11 @@ struct EulerSourceLaw {
     return base.fluctuation_jacobian(ql, qr, geo(al), geo(ar));
   }
   [[nodiscard]] real max_speed(const svec<3>& q, const svec<n_aux>& a) const { return base.max_speed(q, geo(a)); }
-  [[nodiscard]] bool admissible(const svec<3>& q, const svec<n_aux>& a) const { return base.admissible(q, geo(a)); }
+  [[nodiscard]] eos_status status(const svec<3>& q, const svec<n_aux>& a) const { return base.status(q, geo(a)); }
+  /// status != invalid (ADR 0062 decision 2).
+  [[nodiscard]] bool admissible(const svec<3>& q, const svec<n_aux>& a) const {
+    return status(q, a) != eos_status::invalid;
+  }
   /// D17: A rho (1, c, c^2), unchanged by the sources (ADR 0017).
   [[nodiscard]] svec<3> magnitude(const svec<3>& q, const svec<n_aux>& a) const { return base.magnitude(q, geo(a)); }
 
@@ -291,7 +295,11 @@ struct SourceTermLaw {
     return {};
   }
   [[nodiscard]] real max_speed(const svec<m>&, const svec<n_aux>&) const { return 0; }
-  [[nodiscard]] bool admissible(const svec<m>& q, const svec<n_aux>& a) const { return law.admissible(q, a); }
+  [[nodiscard]] eos_status status(const svec<m>& q, const svec<n_aux>& a) const { return law.status(q, a); }
+  /// status != invalid (ADR 0062 decision 2).
+  [[nodiscard]] bool admissible(const svec<m>& q, const svec<n_aux>& a) const {
+    return status(q, a) != eos_status::invalid;
+  }
   [[nodiscard]] svec<m> magnitude(const svec<m>& q, const svec<n_aux>& a) const { return law.magnitude(q, a); }
   [[nodiscard]] svec<m> source(const svec<m>& q, const svec<n_aux>& a) const {
     const int k = selection();
