@@ -18,7 +18,7 @@ Per layer (layer definitions and gates: PLAN.md §3). "Merged" means merged into
 
 Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and critical flow) and T7 (analytic Jacobians and Chebyshev-structured preconditioners) are under review in open pull requests. Decision D17 (solver scaling) is adopted (PLAN.md §1, ADR 0017); its implementation is in progress. Decision D19 (admissibility, `in_table`/`extended`/`invalid` semantics, $\alpha_{\min}$) is adopted (ADR 0019). Decision D24 (what a converged KINSOL solve is, recovery after a failed slab, steady-state certificate) is adopted (ADR 0024); the wrapper changes it requires are in progress.
 
-First application goal: the APR1400 full-power steady state within 1 % of the DCD, as defined in `app/apr1400/validation/steady-state.md`; the path to it is in `docs/roadmap-dcd-steady.md`. No plant model exists yet. Design decisions are taken and recorded by the decision authority (PLAN.md D20–D29, ADRs 0020–0029).
+First application goal: the APR1400 full-power steady state within 1 % of the DCD, as defined in `app/apr1400/validation/steady-state.md`; the path to it is in `docs/roadmap-dcd-steady.md`. No plant model exists yet. Design decisions are taken and recorded by the decision authority (PLAN.md D20–D36, ADRs 0020–0036).
 
 ## Repository layout
 
@@ -45,7 +45,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `tests/` | Test harness (`tests/test_util.hpp`) and per-module tests: `cheb`, `core`, `dg`, `eos`, `euler`, `geom`, `net`, `precond`, `solver`, `verify`, and `acc` (APR1400 acceptance checker, Python) |
 | `benchmarks/eos/` | EOS benchmark harness (`bench_eos`) and report script |
 | `cmake/Sundials.cmake` | Fetches and builds the pinned SUNDIALS; defines `stdg::sundials` |
-| `tools/ci/` | CI checks: `check_chebyshev_only.py` (D15) and `check_readme_sync.py` (README entries) |
+| `tools/ci/` | CI checks: `check_chebyshev_only.py` (D15) and `check_readme_sync.py` (README entries); `local_ci.sh`, the local CI of record |
 | `tools/decay_heat/` | Generator for the decay-heat data files (see its README) |
 | `tools/if97/` | IF97 coefficient check, cross-check against independent implementations, reference evaluator |
 | `tools/verification/` | Symbolic manufactured-solution generator and checker, with pinned `requirements.txt` |
@@ -58,13 +58,13 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `docs/eos/` | EOS benchmark protocol |
 | `docs/examples/` | Example input files (`docs/examples/net/`: networks) |
 | `app/apr1400/` | APR1400 application: plant inputs and data, steady-state driver, validation targets. So far only `app/apr1400/validation/`: `steady-state.md` (DCD steady-state target values and the 1 % acceptance metric), `targets.json` (the same targets, machine-readable), `acceptance.py` (the checker that applies the metric to a results file and gives the M1 or M2 verdict), `consistency.py` (steady-state.md section 3 recomputed with the repository's IF97) |
-| `.github/` | CI workflow and pull request template |
+| `.github/` | CI workflow (not run; kept as the job definition that `tools/ci/local_ci.sh` reproduces) and pull request template |
 
 ## Build and test
 
 Requirements:
 
-- A C++23 compiler. GCC 13 and Clang 18 are the tested compilers (CI builds both).
+- A C++23 compiler. GCC 13 and Clang 18 are the tested compilers (`tools/ci/local_ci.sh` builds both).
 - CMake 3.25 or newer.
 - Ninja (used by the commands below).
 - Network access at configure time: SUNDIALS v7.9.0 is fetched with `FetchContent` from `https://github.com/LLNL/sundials.git` (shallow clone of the tag). The checked-out commit is verified against the pinned SHA (`312fc0f3684f27209ca9dc9249d194436eb41a7a`) and configure fails on a mismatch. Only KINSOL is built (serial, double precision, 64-bit indices, static). See `cmake/Sundials.cmake`.
@@ -98,11 +98,21 @@ python3 -m venv .venv && .venv/bin/pip install sympy numpy mpmath scipy
 
 Some scripts import further packages (for example `iapws` in the T3 checks); install what a script reports as missing. See [docs/theory/README.md](docs/theory/README.md).
 
+## Local CI (CI of record)
+
+GitHub Actions is not used (the check runs on GitHub fail with a billing annotation; ignore
+them). `tools/ci/local_ci.sh` is the CI of record: it reproduces every job of
+`.github/workflows/ci.yml` locally (Chebyshev-only and README-sync checks, GCC 13 and
+Clang 18 builds with `-DSTDG_WERROR=ON`, `ctest`), prints a summary table with the commit SHA
+and tool versions, and exits non-zero on any failure. The script must pass on the exact merge
+result of a PR, and its summary must be posted on the PR before merging. See
+[CONTRIBUTING.md](CONTRIBUTING.md#local-ci-ci-of-record).
+
 ## Documentation
 
-- [PLAN.md](PLAN.md): design decisions D1–D29, governing equations, layered roadmap, mathematics track, open benchmark items.
+- [PLAN.md](PLAN.md): design decisions D1–D36, governing equations, layered roadmap, mathematics track, open benchmark items.
 - [CONTRIBUTING.md](CONTRIBUTING.md): issue, branch, pull request, CI and gate workflow, code rules.
-- [docs/decisions/](docs/decisions/README.md): architecture decision records 0001–0029.
+- [docs/decisions/](docs/decisions/README.md): architecture decision records 0001–0036.
 - [docs/theory/](docs/theory/README.md): theory manual, the mathematical reference the code is reviewed against.
   - [T1 space-time DG](docs/theory/T1-spacetime-dg.md)
   - [T2 n-phase Baer–Nunziato model](docs/theory/T2-nphase-bn.md)
@@ -110,7 +120,7 @@ Some scripts import further packages (for example `iapws` in the T3 checks); ins
   - [T4 point kinetics, decay heat, poisoning](docs/theory/T4-point-kinetics.md)
   - [T5 radial conduction](docs/theory/T5-radial-conduction.md)
 - [docs/roadmap-dcd-steady.md](docs/roadmap-dcd-steady.md): roadmap to the APR1400 DCD steady state (gates M1 and M2, work packages, dependencies); decisions D21 and D22.
-- [app/apr1400/validation/steady-state.md](app/apr1400/validation/steady-state.md): DCD full-power steady-state target values with sources, the acceptance metric, and the assumptions for unpublished data (D23).
+- [app/apr1400/validation/steady-state.md](app/apr1400/validation/steady-state.md): DCD full-power steady-state target values with sources, the acceptance metric, and the assumptions for unpublished data (D23, D31, D32, D36).
 - [app/apr1400/validation/acceptance.md](app/apr1400/validation/acceptance.md): the acceptance checker, the target file and the results file format; tests in `tests/acc/` (ctest `acc_*`, Python 3 standard library only).
 - [docs/dg.md](docs/dg.md): implicit space-time DG slab for scalar conservation laws (L0-D).
 - [docs/solver.md](docs/solver.md): KINSOL backend and Newton–Krylov wrapper (L0-C).
