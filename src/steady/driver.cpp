@@ -305,7 +305,9 @@ struct SteadyDriver::Impl {
     std::vector<real> H(N);
     residual(x0, H);
     d.B.assign(N, 0.0);
-    solver::residual_group_max(H, d.group, d.B);
+    // ADR 0054 / D79: B_i = T_i B_f / T_f per residual field over the whole steady solve. The
+    // shifted problem (rows T (1 + 1/dtau)) gives the same B, so it is passed unchanged.
+    solver::field_predictor_scale(H, d.T, d.group, d.B);
     d.us.assign(N, 0.0);
     d.fs.assign(N, 0.0);
     d.mass.assign(N, 0.0);

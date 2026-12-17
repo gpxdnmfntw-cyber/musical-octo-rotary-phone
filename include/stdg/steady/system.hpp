@@ -13,7 +13,8 @@
 //                       and parameters) as the globals of that matrix
 //   parameter_jacobian  the column G_theta_k = dG/dtheta_k, exactly
 //   magnitude           the D17 magnitude U of every unknown at w (PLAN.md D17)
-//   residual_fields     the residual field id of every row (the groups of the D17 B)
+//   residual_fields     the residual field id of every row: one per unknown field of the law
+//                       over the whole system (ADR 0054, D79)
 //   operation_count     the declared operation count n of one residual entry (gamma_n of D17)
 //
 // The slab implementation (slab_steady.hpp) obtains G from the slab residual of the constant
@@ -56,7 +57,8 @@ public:
   }
   /// U <- D17 magnitude of every field unknown at w (all > 0 and finite where defined).
   virtual void magnitude(std::span<const real> w, std::span<real> U) const = 0;
-  /// field[i] <- residual field id (>= 0) of row i; rows of one field share the D17 B.
+  /// field[i] <- residual field id (>= 0) of row i: one id per unknown field of the law, the
+  /// same in every element and pipe (ADR 0054, D79); rows of one field share B_f / T_f.
   virtual void residual_fields(std::span<index_t> field) const = 0;
   /// Declared operation count of one residual entry (> 0).
   [[nodiscard]] virtual long operation_count() const = 0;

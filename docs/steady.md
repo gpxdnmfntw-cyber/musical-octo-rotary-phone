@@ -40,10 +40,11 @@ The D17 scaling is computed at the initial guess of every KINSOL solve:
 
 - **U.** For w, `SteadySystem::magnitude`. For θ_k, the declared magnitude (D28 registry field `magnitude`, T8 Rem. 8.10 item 3). For λ_k, min_i T^w_i/|b_ki| over the rows with b_ki ≠ 0, with T^w = |J|U_w the field row magnitudes (D46). Then T^w_i ≤ T_i ≤ 2T^w_i on every field row. λ has no physical size, so no magnitude is declared for it.
 - **T.** T = |J| U over the whole bordered Jacobian (`NetworkMatrix::abs_apply`).
-- **B.** B per residual field of the system, per level row and per calibration row.
+- **Fields.** One residual field per unknown field of the law over the whole system (`SteadySystem::residual_fields`; for `SlabSteady` one per law component, the same in every element). Each level row and each calibration row is a field of its own (ADR 0079).
+- **B.** B_f = max |H_i| and T_f = max T_i over each field at x0.
 - **n.** The system's operation count, or the number of terms of a level row if that is larger.
 
-Then `u_scale` = 1/U, `f_scale` = 1/max(B, 100 γ_n T/u^{1/3}), and the PTC mass is diag(T/U). KINSOL tolerances are never set (D16).
+Then `u_scale` = 1/U, `f_scale`_i = 1/S_i with S_i = T_i max(B_f/T_f, 100 γ_n/u^{1/3}) (ADR 0054, D79), and the PTC mass is diag(T/U). For a field of one row this is max(|H_i|, 100 γ_n T_i/u^{1/3}), ADR 0017. The certificate holds exactly when |H_i| ≤ γ_n T_i on every row (ADR 0054 §3). The shifted problem of the continuation has row sizes T(1 + 1/Δτ) and the same B_i = T_i B_f/T_f. KINSOL tolerances are never set (D16).
 
 **Linear algebra (D26, T8 R10).** The bordered Jacobian is assembled exactly as a `NetworkMatrix`: the system's pipes and nodes, with λ and θ as its globals. `NetworkSolver` factorizes it: one `BlockLine` per pipe and a dense Schur complement on the border. For a one-dimensional network this is the exact line solve with borders of T7 Props. 3.2 and 3.3. It serves as KINSOL's preconditioner, so GMRES needs one iteration while the factors are current. The same matrix gives the exact J v. This is T8 Prop. 8.11 with P_J = J. D47 accepts it for D26 §4: the block-triangular form of Prop. 8.12 with a frozen Σ̃ is not needed for a network that `NetworkSolver` factorizes directly.
 

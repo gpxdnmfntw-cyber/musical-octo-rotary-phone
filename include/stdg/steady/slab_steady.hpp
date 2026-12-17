@@ -183,12 +183,13 @@ public:
     detail::t0_rows<Slab>(Us, U);
   }
 
+  /// Residual fields (ADR 0054, D79): one per law component c, the same in every element.
   void residual_fields(std::span<index_t> field) const override {
     expects(field.size() == static_cast<std::size_t>(size()), "SlabSteady: field size");
     for (std::size_t e = 0; e < static_cast<std::size_t>(elements()); ++e)
       for (std::size_t c = 0; c < m; ++c)
         std::fill_n(field.begin() + static_cast<std::ptrdiff_t>((e * m + c) * n1), n1,
-                    static_cast<index_t>(e * m + c));
+                    static_cast<index_t>(c));
   }
   [[nodiscard]] long operation_count() const override { return slab_.operation_count(); }
 
