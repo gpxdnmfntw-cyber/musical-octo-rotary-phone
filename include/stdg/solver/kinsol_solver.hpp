@@ -201,6 +201,33 @@ struct PtcOptions {
   std::vector<real> mass;
 };
 
+/// Reuse of the preconditioner factorization across Newton iterations and across solves
+/// (WP-PERF, issues #108, #139, #154; ADR 0052 §4, §5 level 0 and 1). J v is not affected: only
+/// the preconditioner is lagged, so a converged solve passes the same KINSOL test (D16, D24 §1).
+/// Every member is a path parameter (D24 §2): it changes the work, never which iterate is
+/// accepted. Every refresh rule is counted, none is a tolerance. Defaults reproduce the
+/// behaviour without reuse. KINSOL's own refresh rules apply in every mode: a setup every
+/// `max_setup_calls` iterations, after a scaled step longer than 1.5, after a too-small step or a
+/// failed linear solve on a stale preconditioner (kinsol.c KINLinSolDrv, KINStop).
+struct PreconditionerReuse {
+  /// Start the next solve with the factors of the last setup (KINSetNoInitSetup), when that
+  /// setup succeeded without a pseudo-transient shift and KinsolSolver::invalidate_preconditioner()
+  /// was not called since. false: KINSOL sets the preconditioner up at the start of every solve.
+  bool hold = false;
+  /// Counted refresh rule (0 = off). A linear solve on a stale preconditioner (not set up in the
+  /// current Newton iteration, e.g. held from an earlier solve) may apply it at most
+  /// `krylov_budget + 1` times, that is `krylov_budget` GMRES iterations plus the application
+  /// that forms the solution (right preconditioning). The next application returns a recoverable
+  /// failure, and KINSOL sets the preconditioner up at the current iterate and repeats the linear
+  /// solve (KINLinSolDrv). A linear solve on a preconditioner set up in the same Newton
+  /// iteration is not limited.
+  long krylov_budget = 0;
+  /// A solve that started on held factors and is not converged is repeated once from the same
+  /// initial guess with a preconditioner set up at that guess (before any pseudo-transient
+  /// fallback). Counted in SolveStats::failure_refreshes.
+  bool refresh_on_failure = true;
+};
+
 struct KinsolOptions {
   Strategy strategy = Strategy::line_search;
 
@@ -247,6 +274,10 @@ struct KinsolOptions {
 
   /// Pseudo-transient continuation fallback (Newton strategies only).
   PtcOptions ptc;
+
+  /// Preconditioner reuse across Newton iterations and solves (Newton strategies with a
+  /// preconditioner only; ignored otherwise).
+  PreconditionerReuse reuse;
 };
 
 /// Counters of one KinsolSolver::solve call.
@@ -276,6 +307,10 @@ struct SolveStats {
   long ptc_steps = 0;               ///< accepted pseudo-time steps
   long ptc_rejected_steps = 0;      ///< rejected pseudo-time steps
   long ptc_polish_attempts = 0;     ///< plain Newton attempts from PTC iterates
+  // Preconditioner reuse (PreconditionerReuse; all 0 without it).
+  long held_starts = 0;        ///< KINSol calls that started on factors held from an earlier solve
+  long budget_refreshes = 0;   ///< linear solves stopped by krylov_budget (each followed by a setup)
+  long failure_refreshes = 0;  ///< solves repeated with a fresh setup after a failure on held factors
   real ptc_final_dt = 0.0;          ///< last pseudo time step size
   /// ||f_scale * F(u)||_2 at the returned iterate u. KIN_SUCCESS / KIN_INITIAL_GUESS_OK of a
   /// plain solve: KINGetFuncNorm (KINSOL evaluated F at u). Every other return, and every PTC
@@ -374,6 +409,12 @@ public:
   void set_f_scale(std::span<const real> scale);
   void set_ptc(const PtcOptions& ptc);
   void set_block_lu(const BlockLuOptions& opt);
+  void set_reuse(const PreconditionerReuse& reuse);
+  /// Forget the held preconditioner: the next solve sets it up at its initial guess. Call when
+  /// the system changes in a way the caller knows of (time step, topology, boundary type).
+  void invalidate_preconditioner() noexcept;
+  /// True if the next solve would start on held factors (PreconditionerReuse::hold).
+  [[nodiscard]] bool holds_preconditioner() const noexcept;
 
   /// Solve in place: `u` holds the initial guess on entry and the last iterate
   /// on return. KINSOL works directly on u's storage (zero copy).

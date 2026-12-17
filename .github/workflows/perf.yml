@@ -1,0 +1,67 @@
+# WP-PERF benchmark harness (issue #154, ADR 0052 §8). Reports unit costs and slab costs as a job
+# summary and an artifact. It is a separate workflow: it is not part of "CI ok", is never merge
+# evidence and never fails on a number (D42, ADR 0052 §7). Hosted runners are shared, so the
+# absolute times vary between runs; compare profiles within one run.
+
+name: perf
+
+# No push trigger: a run on the integration branch must not be read as its CI state
+# (tools/ci/merge_ready.sh reads ci.yml only; PR #162 review B3). Run it on the integration
+# branch by hand (workflow_dispatch) for a reference report.
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: perf-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: perf report (never gates)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build ccache
+      - name: Cache (SUNDIALS source, ccache)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/stdg-perf
+          key: stdg-perf-${{ github.sha }}
+          restore-keys: stdg-perf-
+      - name: Configure and build (Release, benchmark targets only)
+        run: |
+          export CCACHE_DIR=$HOME/.cache/stdg-perf/ccache
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTDG_BUILD_TESTS=OFF \
+            -DCMAKE_CXX_COMPILER=g++-13 -DCMAKE_C_COMPILER=gcc-13 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          targets=$(cmake --build build --target help | sed -n 's/^\(bench_perf[a-z_]*\):.*/\1/p' | tr '\n' ' ')
+          echo "targets: $targets"
+          cmake --build build --parallel "$(nproc)" --target $targets
+      - name: Run (reports only)
+        continue-on-error: true
+        run: |
+          mkdir -p perf-out
+          for exe in build/benchmarks/perf/bench_perf*; do
+            [ -x "$exe" ] || continue
+            name=$(basename "$exe")
+            "$exe" --json "perf-out/$name.json" | tee "perf-out/$name.md"
+          done
+          {
+            echo "## WP-PERF report (hosted runner, reports only, never gates)"
+            echo
+            echo "Runner: $(nproc) CPUs; $(sed -n 's/^model name.*: //p' /proc/cpuinfo | head -n1)."
+            echo "Absolute times vary between hosted runs; compare the profiles within this run."
+            for f in perf-out/*.md; do echo; cat "$f"; done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-report
+          path: perf-out

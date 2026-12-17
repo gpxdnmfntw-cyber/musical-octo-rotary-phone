@@ -20,7 +20,9 @@ INTEG=${STDG_INTEGRATION:-claude/serene-cray-nyaihk}
 REPO=${STDG_REPO:-$(git remote get-url origin | sed -E 's#\.git$##; s#^.*[:/]([^/]+/[^/]+)$#\1#')}
 api() { gh api "$@"; }
 
-RED=$(api "repos/$REPO/actions/runs?branch=$INTEG&event=push&status=completed&per_page=1" --jq '.workflow_runs[0].conclusion // "none"')
+# Only the CI workflow (ci.yml, whose job "CI ok" is the merge evidence, D42) decides whether
+# the integration branch is red; reporting workflows (perf.yml, decision-index.yml) never do.
+RED=$(api "repos/$REPO/actions/workflows/ci.yml/runs?branch=$INTEG&event=push&status=completed&per_page=1" --jq '.workflow_runs[0].conclusion // "none"')
 echo "integration branch $INTEG: last finished CI run: $RED"
 
 for n in $(api "repos/$REPO/issues?state=open&labels=state:ready-to-merge&per_page=100" --jq '.[] | select(.pull_request) | .number' | sort -n); do

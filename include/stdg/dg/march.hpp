@@ -22,6 +22,8 @@ struct MarchOptions {
   /// constant in tau, so the slab-max speed is an exact tie over the tau-nodes at every
   /// face and F is not differentiable there; v -> F'(u; v) is then not linear (see docs/dg.md).
   bool exact_jv = true;
+  /// Source of T in the D17 scaling (SlabSystem::ScalingSource; default: recompute at u0).
+  SlabSystem::ScalingSource scaling_source = SlabSystem::ScalingSource::recompute;
   /// KINSOL settings. Library defaults only (PLAN.md D16): fnormtol = uround^(1/3),
   /// scsteptol = uround^(2/3), Eisenstat-Walker forcing, KINSOL iteration limits; the
   /// slab's scaling hook (ScalarSlab::scaling) makes these defaults mean "solved to the
@@ -35,6 +37,9 @@ struct MarchStats {
   long krylov = 0;           ///< total Krylov iterations
   long residuals = 0;        ///< residual evaluations (incl. difference-quotient J v)
   long prec_setups = 0;
+  long held_starts = 0;        ///< slabs that started on a held preconditioner (KinsolOptions::reuse)
+  long budget_refreshes = 0;   ///< linear solves stopped by the Krylov budget, each with a refresh
+  long failure_refreshes = 0;  ///< slabs repeated with a fresh preconditioner after a failure
   long max_newton = 0;       ///< max nonlinear iterations in one slab
   long max_krylov = 0;       ///< max Krylov iterations in one slab
   bool converged = true;     ///< every slab converged
@@ -62,7 +67,7 @@ MarchStats march(solver::Context& ctx, Slab& slab, index_t nsteps, real dt,
   SlabSystem sys;
   sys.add(slab);
   solver::KinsolOptions ko = mo.kinsol;
-  solver::KinsolSolver kin(ctx, sys.problem({mo.preconditioner, mo.exact_jv}), ko);
+  solver::KinsolSolver kin(ctx, sys.problem({mo.preconditioner, mo.exact_jv, mo.scaling_source}), ko);
 
   const auto n = static_cast<std::size_t>(sys.size());
   std::vector<real> U(n), R(n);
@@ -75,6 +80,9 @@ MarchStats march(solver::Context& ctx, Slab& slab, index_t nsteps, real dt,
     st.krylov += r.stats.linear_iterations;
     st.residuals += r.stats.residual_evaluations + r.stats.linear_residual_evaluations;
     st.prec_setups += r.stats.preconditioner_setups;
+    st.held_starts += r.stats.held_starts;
+    st.budget_refreshes += r.stats.budget_refreshes;
+    st.failure_refreshes += r.stats.failure_refreshes;
     st.max_newton = std::max(st.max_newton, r.stats.nonlinear_iterations);
     st.max_krylov = std::max(st.max_krylov, r.stats.linear_iterations);
     if (!r.converged()) {
