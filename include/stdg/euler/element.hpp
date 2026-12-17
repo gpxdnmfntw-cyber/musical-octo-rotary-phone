@@ -43,6 +43,7 @@
 // Only stdg::cheb (typed coefficient/nodal API, #39) is used for polynomial operations
 // (PLAN.md D15).
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <span>
@@ -125,6 +126,33 @@ void lift_left_face(const face_series<N>& dp, std::span<real> out) {
       for (std::size_t a = 0; a <= N; ++a) out[c * nc + b * (N + 1) + a] += l[a] * dp[c][b];
 }
 
+/// D17 magnitude of the element unknowns (PLAN.md D17): for each conservative component c
+/// the maximum over the (N+1) x (N+1) CGL nodes of magnitude(q; A), written to every
+/// coefficient of component c (out has element_size<N> entries). The coefficients are scaled
+/// per element and field, so a Chebyshev coefficient of a component has the scale of the
+/// component. Inadmissible nodes are skipped; an element without admissible node gets zeros
+/// (d17_scales then uses 1).
+template <std::size_t N, Eos E>
+void element_magnitude(const E& eos, std::span<const real> U, const element_geometry<N>& geo,
+                       std::span<real> out) {
+  constexpr std::size_t nc = (N + 1) * (N + 1);
+  expects(U.size() == element_size<N> && out.size() == element_size<N>,
+          "element_magnitude: element size");
+  using local = typed::coeffs2<N, N>;
+  std::array<typed::nodal2<N, N>, 3> Q{};
+  for (std::size_t c = 0; c < 3; ++c)
+    Q[c] = typed::to_nodes<N, N>(local::from_view(std::span<const real, nc>(U.data() + c * nc, nc)));
+  const auto A = typed::to_nodes<N>(geo.area);
+  vec3<real> m{0.0, 0.0, 0.0};
+  for (std::size_t j = 0; j <= N; ++j)
+    for (std::size_t k = 0; k <= N; ++k) {
+      const auto u = magnitude(eos, vec3<real>{Q[0](k, j), Q[1](k, j), Q[2](k, j)}, A[k]);
+      for (std::size_t c = 0; c < 3; ++c) m[c] = std::max(m[c], u[c]);
+    }
+  for (std::size_t c = 0; c < 3; ++c)
+    for (std::size_t i = 0; i < nc; ++i) out[c * nc + i] = m[c];
+}
+
 /// Element and face kernels of degree N with padded CGL grids (Mx, Mt), Mx, Mt >= N.
 /// Default Mx = Mt = 2N+1 (#29 amendment). One instance = one consistent discretization.
 template <std::size_t N, std::size_t Mx = 2 * N + 1, std::size_t Mt = 2 * N + 1>
@@ -134,6 +162,14 @@ struct element_kernel {
   using grid = typed::nodal2<Mx, Mt>;     // (xi-node, tau-node), xi fastest
   using wide = typed::coeffs2<Mx, Mt>;    // unprojected interpolant
   using local = typed::coeffs2<N, N>;     // element coefficients of one component
+
+  /// Declared operation count n of one element residual entry, for the D17 rounding bound
+  /// gamma_n (stdg/solver/scaling.hpp): the pointwise kernel, then the longest accumulation
+  /// chain of the polynomial operations applied to it: DCT-I in xi and tau (Mx+1, Mt+1 terms),
+  /// the xi-derivative recursion (Mx), Pi_N in both directions (Mx+1, Mt+1), and the lifted face
+  /// and time terms (2 (N+1)). An a priori count, not a tolerance.
+  static constexpr long operation_count = pointwise_operation_count +
+                                          static_cast<long>(3 * Mx + 2 * Mt + 2 * N + 6);
 
   /// Volume term V = Pi_N[d_xi I_M f + I_M(B d_xi q~)] (see header). Returns the worst status.
   template <Eos E>

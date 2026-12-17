@@ -6,3 +6,4 @@
 #include "stdg/precond/low_rank.hpp"    // IWYU pragma: export
 #include "stdg/precond/network.hpp"     // IWYU pragma: export
 #include "stdg/precond/reuse.hpp"       // IWYU pragma: export
+#include "stdg/precond/slab_scaling.hpp"  // IWYU pragma: export
