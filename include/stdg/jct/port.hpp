@@ -41,6 +41,8 @@
 // is a complementarity between two characteristic relations, not a tuned switch. The second
 // argument is scaled to a pressure by the characteristic impedance rho^ c* of the star state.
 // Both branches give p* - p_R at u* = 0, so the row is continuous through flow reversal.
+// Tie rule (ruling on #87, item 12): u* = 0 belongs to the branch u* <= 0 in every row, in the
+// residual, the assembled Jacobian and the matrix-free product alike (branches frozen, T1 C10).
 
 #include <array>
 
@@ -153,7 +155,8 @@ template <class T>
   r.dM_dk_out = T(0.0);
   if (open_end && !(val(us) > 0)) {
     const T c = sqrt_t(th.sound_speed2(r.rho_hat, ps));
-    r.M = min_t(T(ps - J.p), T(r.rho_hat * c * (c - abs_t(us))));
+    // |u*| = -u* on this branch (u* <= 0; the tie u* = 0 belongs to it, ruling on #87 item 12).
+    r.M = min_t(T(ps - J.p), T(r.rho_hat * c * (c + us)));
   } else {
     const T p0 = th.stagnation_pressure(ps, h, r.H);
     if (val(us) > 0) {

@@ -34,7 +34,7 @@ pipe <name>
 endpipe
 ```
 
-`multiplicity n` declares that the pipe stands for n identical parallel paths (for example
+`multiplicity n` (n a positive integer; anything else is an input error) declares that the pipe stands for n identical parallel paths (for example
 the tubes of a steam generator as one pipe): geometry and area are those of one path, and
 solvers multiply the end fluxes of the pipe by n where it meets a node (`stdg::jct`,
 [jct.md](jct.md)). `net::Pipe::multiplicity` carries it.
@@ -72,20 +72,27 @@ belong to the node.
 
 | statement | connections | node attributes |
 |---|---|---|
-| `junction <name> [V=<m3>] c1 c2 ...` | >= 2 | `V` (fluid volume of the junction; optional in the format, required by solvers that model the junction as a volume node, e.g. `stdg::jct`) |
+| `junction <name> [V=<m3>] [z=<m>] c1 c2 ...` | >= 2 | `V` (fluid volume of the junction, e.g. a tee's A D, taken from the adjoining pipes), `z` (as for volumes). `stdg::jct` models a junction as a volume node and rejects one without `V` |
 | `volume <name> V=<m3> [z=<m>] c1 ...` | >= 1 | `V` (required), `z` (elevation of the centre; default mean of the pipe-end elevations) |
 | `reservoir <name> p=<s> T=<s> c1` | 1 | prescribed total pressure and temperature |
 | `massflow <name> mdot=<s> T=<s> c1` | 1 | mass flow into the pipe (positive: from the boundary into the pipe) and temperature |
 | `wall <name> c1` | 1 | none (closed end) |
-| `outflow <name> p=<s> [T=<s>] c1` | 1 | back pressure, backflow temperature |
-| `pump <name> [V=<m3>] curves=<key> H_R=<m> Q_R=<m3/s> omega_R=<rad/s> rho_R=<kg/m3> tau_R=<N m>\|eta_R=<1> speed=<s> c_suction c_discharge` | 2 | homologous pump (issue #68 item 3, ADR 0068 §3): `curves` names the key of its homologous curves, which the run maps to the user's table (D30, ADR 0031 §1); rated head, flow, speed, density and torque (or the rated efficiency, `tau_R = rho_R g H_R Q_R / (eta_R omega_R)`), positive constants; prescribed shaft speed `speed`; `V` as below |
-| `pump <name> [V=<m3>] c_suction c_discharge dp=<s>` | 2 | placeholder, a test device (ADR 0065 §2): prescribed pressure rise; `V` (water volume of the pump; optional in the format, required by `stdg::jct`) |
+| `outflow <name> p=<s> T=<s> c1` | 1 | back pressure, backflow temperature (required) |
+| `pump <name> [V=<m3>] [z=<m>] curves=<key> H_R=<m> Q_R=<m3/s> omega_R=<rad/s> rho_R=<kg/m3> tau_R=<N m>\|eta_R=<1> speed=<s> c_suction c_discharge` | 2 | homologous pump (issue #68 item 3, ADR 0068 §3): `curves` names the key of its homologous curves, which the run maps to the user's table (D30, ADR 0031 §1); rated head, flow, speed, density and torque (or the rated efficiency, `tau_R = rho_R g H_R Q_R / (eta_R omega_R)`), positive constants; prescribed shaft speed `speed`; `V`, `z` as below |
+| `pump <name> [V=<m3>] [z=<m>] c_suction c_discharge dp=<s>` | 2 | placeholder, a test device (ADR 0065 §2): prescribed pressure rise; `V` (water volume of the pump), `z` (as for volumes). `stdg::jct` models a pump as a volume node and rejects one without `V` |
 
 A pump has exactly one of `curves=` and `dp=`; the rated keys and `speed` belong to `curves=`
 only. `net::Node::curves` carries the key; the rated data and the speed are in `params`.
 The model is `stdg::pump` ([pump.md](pump.md), "The pump in the network").
 
-Junction pipe ends should coincide; a gap is reported in `Network::warnings`, not rejected.
+Junction pipe ends should coincide; a gap is reported in `Network::warnings`, not rejected. A
+junction with `V` is a volume node and, like volumes and pumps, may sit at an offset (no warning).
+
+**Network degree as a run input.** `build_network(spec, BuildOptions{.degree = N})` (and
+`load_network_file(path, opts)`) meshes every pipe at degree N and ignores the `degree` keys;
+`Network::degree` is N and `Network::notes` lists each pipe whose key was ignored. A solver
+that needs one degree per network (`stdg::jct`) rejects pipes that disagree when no network
+degree is given, naming the two pipes.
 Volumes and pumps may sit at an offset. No solver tolerances appear in the format (PLAN.md D16);
 `fit_tol` is a geometry-fit input, and an unmet fit tolerance is also only a warning.
 

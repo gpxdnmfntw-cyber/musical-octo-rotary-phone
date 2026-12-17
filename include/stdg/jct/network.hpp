@@ -129,11 +129,31 @@ struct NetworkOptions {
   /// true admits a junction without V= as a direct junction (V = 0), which is singular at zero
   /// throughput (T6 Prop 3.7 (b)): for verification of the junction relations at flow only.
   bool direct_junctions = false;
+  /// Path parameters of the local star solve (D24 §2; listed in docs/solver.md): Newton
+  /// iterations and step halvings per port and tau-node. They cannot change which star state
+  /// is accepted (the round-off test of solve_star decides); a solve that ends at a limit
+  /// without passing it makes the port inadmissible (D19, recoverable), and the statistics
+  /// count it.
+  int star_max_iterations = 200;
+  int star_max_halvings = 64;
   std::vector<CriticalFlowSpec> critical_flow;
   /// Pump model of a `pump` statement with `curves=<key>` (ADR 0068 §3): supplied by stdg::pump
   /// (pump::network_pump_model), which maps the key to the user's curves (D30, ADR 0031 §1).
   /// Required only if the network has such a pump; it must not return null.
   std::function<std::shared_ptr<const PumpWork>(const net::Node&)> pump_model;
+};
+
+/// Counters of the local star solves since the last reset (ruling on #87, item 1).
+struct StarStatistics {
+  long solves = 0;          ///< star solves (ports x padded tau-nodes x evaluations)
+  long iterations = 0;      ///< Newton iterations over all solves
+  long max_iterations = 0;  ///< largest count of one solve
+  long at_limit = 0;        ///< solves that ended at star_max_iterations without passing the test
+  long failed = 0;          ///< solves without an admissible star state (port inadmissible)
+  long sign_changes = 0;    ///< ports whose slab-end u* changed sign at accept() (item 12)
+  [[nodiscard]] real mean_iterations() const noexcept {
+    return solves > 0 ? static_cast<real>(iterations) / static_cast<real>(solves) : 0.0;
+  }
 };
 
 template <euler::Eos E, std::size_t N>
@@ -280,6 +300,17 @@ public:
   /// The start value of a port's star solve and the critical-flow flux of the previous slab
   /// end can be set explicitly (e.g. from a converged state of another network).
   void set_star(std::size_t node, std::size_t port, real u, real p) { nodes_.at(node).star_prev.at(port) = {u, p}; }
+  /// The start value of a port's star solve: the star state (u*, p*) at the previous slab end
+  /// (set_initial: from the pipe trace). It is part of the network state, not recomputed from
+  /// the traces, so a restart snapshot must write it (with set_star to restore) for the run to
+  /// be reproduced bit for bit (D53; ruling on #87, item 1).
+  [[nodiscard]] std::array<real, 2> star(std::size_t node, std::size_t port) const {
+    return nodes_.at(node).star_prev.at(port);
+  }
+  /// Star-solve counters since the last reset (largest and mean iteration counts, solves at
+  /// the iteration limit, failed solves, sign changes of u* at accept()).
+  [[nodiscard]] const StarStatistics& star_statistics() const noexcept { return stats_; }
+  void reset_star_statistics() noexcept { stats_ = {}; }
   void set_critical_flow(std::size_t node, std::size_t k, real g) { nodes_.at(node).cfj.at(k).prev = g; }
   void set_node_state(std::size_t node, real rho, real p) {
     nodes_.at(node).prev = {rho, th_.rho_e(rho, p)};
@@ -315,7 +346,11 @@ public:
     for (auto& nd : nodes_) {
       if (nd.ports.empty()) continue;
       eval_node(nd, U, loc, false);
-      for (std::size_t i = 0; i < nd.ports.size(); ++i) nd.star_prev[i] = loc.star[i][0];  // tau-node 0: tau = +1
+      for (std::size_t i = 0; i < nd.ports.size(); ++i) {
+        const real u0 = nd.star_prev[i][0], u1 = loc.star[i][0][0];
+        if ((u0 > 0) != (u1 > 0)) ++stats_.sign_changes;  // tie u* = 0 with u* <= 0 (item 12)
+        nd.star_prev[i] = loc.star[i][0];  // tau-node 0: tau = +1
+      }
       if (nd.size == 0) continue;
       const auto u = U.subspan(nd.offset, nd.size);
       if (is_volume(nd)) {
@@ -660,6 +695,8 @@ private:
   struct StarSolve {
     real u = 0, p = 0;
     bool ok = false;
+    int iterations = 0;
+    bool at_limit = false;
   };
   [[nodiscard]] StarSolve solve_star(const PortData& pd, const NodeSide<real>& Jr, const std::array<real, 3>& q,
                                      real dp, bool open, const std::array<real, 2>& start,
@@ -694,13 +731,14 @@ private:
     }
     real best = std::abs(f[0]) + std::abs(f[1]);
     real best_rise = rise;
-    for (int it = 0; it < 200 && best > 0; ++it) {
+    int it = 0;
+    for (; it < opt_.star_max_iterations && best > 0; ++it) {
       const real det = jm[0] * jm[3] - jm[1] * jm[2];
       if (!(std::abs(det) > 0) || !std::isfinite(det)) break;
       const real du = (f[0] * jm[3] - f[1] * jm[1]) / det, dq = (jm[0] * f[1] - jm[2] * f[0]) / det;
       real lam = 1;
       bool improved = false;
-      for (int h = 0; h < 64; ++h, lam *= 0.5) {
+      for (int h = 0; h < opt_.star_max_halvings; ++h, lam *= 0.5) {
         const real un = us - lam * du, pn = ps - lam * dq;
         if (un == us && pn == ps) break;
         std::array<real, 4> jn{};
@@ -730,6 +768,8 @@ private:
     r.u = us;
     r.p = ps;
     r.ok = best <= solver::rounding_bound(operation_count()) * level + work_level;
+    r.iterations = it;
+    r.at_limit = !r.ok && it >= opt_.star_max_iterations;
     return r;
   }
 
@@ -811,6 +851,11 @@ private:
           Jr.h = th_.enthalpy(rho, Jr.p);
         }
         const auto st = solve_star(pt.data, Jr, qk, dp, open, nd.star_prev[i], wk, omega);
+        ++stats_.solves;
+        stats_.iterations += st.iterations;
+        stats_.max_iterations = std::max(stats_.max_iterations, static_cast<long>(st.iterations));
+        stats_.at_limit += st.at_limit ? 1 : 0;
+        stats_.failed += st.ok ? 0 : 1;
         if (!st.ok) throw dg::InadmissibleState("EulerNetwork: no admissible star state at a port of '" + nd.name + "'");
         L.star[i][k] = {st.u, st.p};
         PortPoint<D7> r;
@@ -963,8 +1008,16 @@ private:
     for (std::size_t p = 0; p < net_.pipes.size(); ++p) {
       const net::Pipe& pp = net_.pipes[p];
       const net::PipeMesh& mesh = pp.mesh;
+      // One degree per network solve (ruling on #87, item 6): the pipes must agree, and the
+      // network degree, a run input (net::BuildOptions::degree), overrides their `degree` keys.
+      if (p > 0 && mesh.degree != net_.pipes[0].mesh.degree)
+        throw contract_violation("EulerNetwork: pipes '" + net_.pipes[0].name + "' (degree " +
+                                 std::to_string(net_.pipes[0].mesh.degree) + ") and '" + pp.name + "' (degree " +
+                                 std::to_string(mesh.degree) +
+                                 ") disagree; one degree per network: give the network degree as a run input "
+                                 "(net::BuildOptions::degree)");
       if (static_cast<std::size_t>(mesh.degree) != N)
-        throw contract_violation("EulerNetwork: pipe '" + pp.name + "' has degree " + std::to_string(mesh.degree) +
+        throw contract_violation("EulerNetwork: the pipes have degree " + std::to_string(mesh.degree) +
                                  ", the network is built for degree " + std::to_string(N) +
                                  " (SystemSlab ties the time degree to N; all ports of a node share the padded tau-grid)");
       std::vector<typename Slab::aux_series> fields(mesh.num_elements);
@@ -1165,6 +1218,7 @@ private:
   precond::NetworkStructure structure_;
   std::size_t total_ = 0;
   real t_ = 0, dt_ = 1;
+  mutable StarStatistics stats_;
 };
 
 }  // namespace stdg::jct
