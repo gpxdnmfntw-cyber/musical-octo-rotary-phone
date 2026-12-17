@@ -23,7 +23,7 @@ Per layer (layer definitions and gates: PLAN.md §3). "Merged" means merged into
 
 Theory manual (`docs/theory/`): chapters T1–T8 are merged (T6 junctions and critical flow, T7 analytic Jacobians and Chebyshev-structured preconditioners, T8 steady states, pseudo-transient continuation, calibration equations). Decision D17 (solver scaling) is adopted (PLAN.md §1, ADR 0017) and implemented in `stdg::solver` (`scaling.hpp`, PTC mass, initial-guess counter), `stdg::euler` (`magnitude`), `stdg::precond` (`SlabScaling`) and `stdg::dg` (`SlabSystem`); the L1-B system slab adopts it after #67. The convergence rule of D24 (ADR 0024: `KIN_STEP_LT_STPTOL` is converged only if KINSOL's residual test holds at the returned iterate, otherwise `step_tolerance` or `stalled`) is implemented in the KINSOL wrapper. Decision D19 (admissibility, `in_table`/`extended`/`invalid` semantics, $\alpha_{\min}$) is adopted (ADR 0019). Decision D24 (what a converged KINSOL solve is, recovery after a failed slab, steady-state certificate) is adopted (ADR 0024).
 
-First application goal: the APR1400 full-power steady state within 1 % of the DCD, as defined in `app/apr1400/validation/steady-state.md`; the path to it is in `docs/roadmap-dcd-steady.md`. No plant model exists yet. Design decisions are taken and recorded by the decision authority (PLAN.md D20, `docs/decisions/`).
+First application goal: the APR1400 full-power steady state within 1 % of the DCD, as defined in `app/apr1400/validation/steady-state.md`; the path to it is in `docs/roadmap-dcd-steady.md`. No plant model runs yet: the gate M1 driver (`app/apr1400/m1/`, WP-S1) builds the network and the geometry checks, and lists the model components that the steady state still needs (`docs/gates/M1.md`). Design decisions are taken and recorded by the decision authority (PLAN.md D20, `docs/decisions/`).
 
 ## Repository layout
 
@@ -66,7 +66,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `tools/if97/` | IF97 coefficient check, cross-check against independent implementations, reference evaluator |
 | `tools/eos_fit/` | Generator of the IF97 surrogate tables of both candidates (fit, extension, blends, verification, convergence study), with pinned `requirements.txt` (see its README) |
 | `tools/verification/` | Symbolic manufactured-solution generator and checker, with pinned `requirements.txt` |
-| `app/apr1400/` | APR1400 application: public plant data (`plant.kv`, provenance in its README), the first primary-loop network `primary.net` (`stdg-net 1`), and validation targets (so far only `app/apr1400/validation/steady-state.md`: DCD steady-state target values and the 1 % acceptance metric); no plant model or steady-state driver yet |
+| `app/apr1400/` | APR1400 application: public plant data (`plant.kv`, provenance in its README), the first primary-loop network `primary.net` (`stdg-net 1`), the gate M1 driver `m1/` (WP-S1; built and tested from `tests/apr1400/`), and validation targets (so far only `app/apr1400/validation/steady-state.md`: DCD steady-state target values and the 1 % acceptance metric); no plant model or steady-state driver yet |
 | `data/decay_heat/` | Public decay-heat data (ENDF/B-VIII.0 summation), fit and validation reports; provenance in its README |
 | `data/pump/` | No data file: citation, transcription instructions, file format and SHA-256 of the user-supplied homologous pump tables (D30, D31) |
 | `data/eos/` | Generated IF97 surrogate tables `if97_surrogate_{A,B}.txt` (format v1), build and convergence reports; error table in its README |
@@ -150,6 +150,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md#ci-of-record-and-the-merge-rule).
   - [T8 steady states, pseudo-transient continuation, calibration equations](docs/theory/T8-steady-state.md)
   - [L1-D troubled-cell detection and subcell fallback](docs/theory/L1D-robustness.md) (design note with proofs)
 - [docs/roadmap-dcd-steady.md](docs/roadmap-dcd-steady.md): roadmap to the APR1400 DCD steady state (gates M1 and M2, work packages, dependencies); decisions D21 and D22.
+- [docs/gates/M1.md](docs/gates/M1.md): gate M1 report (WP-S1): primary side, with the secondary side imposed; comparison table, missing model components.
 - [app/apr1400/validation/steady-state.md](app/apr1400/validation/steady-state.md): DCD full-power steady-state target values with sources, the acceptance metric, and the assumptions for unpublished data (D23, D31, D32, D36).
 - [docs/dg.md](docs/dg.md): implicit space-time DG slab for scalar conservation laws (L0-D).
 - [docs/dg-systems.md](docs/dg-systems.md): space-time DG slab for systems with non-conservative products; quasi-1D Euler on pipes with open ends (L1-B).

@@ -8,6 +8,7 @@ not repeated here; they are in `app/apr1400/validation/steady-state.md`.
 |---|---|
 | `plant.kv` | Every value with unit, source (document, page, table or section) and note. Plain text `key = value \| unit \| source \| note`; the repository has no YAML, so a plain format was chosen |
 | `primary.net` | `stdg-net 1` sketch 2 of the primary loop (docs/net-format.md) with the choices of ADR 0023 / PLAN.md D23; parsed and checked (vessel 164.48 m3, steam generator 86.81 m3, surge line 1.17 m3) by `tests/net/test_net.cpp` (`apr1400_primary_sketch`) |
+| `m1/` | Gate M1 driver (WP-S1, issue #89): builds the M1 network from `primary.net` and `plant.kv`, computes G1-G8, maps the class C parameters, checks the model components and writes the results file of the WP-ACC checker. Built and tested from `tests/apr1400/`; report in `docs/gates/M1.md` |
 | `validation/steady-state.md` | Steady-state targets and acceptance metric (PR #97) |
 
 ## Rules used
