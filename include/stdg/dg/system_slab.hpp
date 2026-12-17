@@ -27,9 +27,12 @@
 //
 // Ends: periodic, or open with a BoundaryCondition at each end (system_law.hpp): the ghost
 // state is evaluated at every padded tau-node with its time, and the end face is the law's
-// fluctuation between ghost and interior. Junctions and nodes with their own unknowns attach
-// through stdg::net::NodeCondition and the L1-E network solver (follow-up, see
-// docs/dg-systems.md); they are not part of this class.
+// fluctuation between ghost and interior. An open end can instead be a *port* of a network
+// node (T6 Def 4.1, WP-JCT, docs/jct.md): the node supplies the outer flux f(q*) at the
+// padded tau-nodes (set_port_flux) and the end face is the full flux difference
+// f(q_in) - f(q*) (start) or f(q*) - f(q_in) (end), so the pipe receives exactly the flux
+// that the node balances (T6 Prop 4.2). The node rows and star unknowns live in
+// stdg::jct, not in this class.
 //
 // Status (issue #40): a state outside the law's domain (law.admissible false at a volume
 // node, or an invalid fluctuation) throws InadmissibleState from the residual, the
@@ -193,7 +196,51 @@ public:
     expects(!periodic(), "SystemSlab::set_boundary: the slab is periodic");
     expects(side == -1 || side == 1, "SystemSlab::set_boundary: side = -1 or +1");
     bc_[side < 0 ? 0 : 1] = bc;
+    port_[side < 0 ? 0 : 1] = false;
     lin_.valid = false;
+  }
+
+  /// Makes the end on `side` a port of a network node (T6 Def 4.1(i), WP-JCT): the end face
+  /// is the full flux difference to the outer flux set by set_port_flux(), which the node
+  /// computes from its star state q*. Replaces a boundary condition on that side.
+  void set_port(int side) {
+    expects(!periodic(), "SystemSlab::set_port: the slab is periodic");
+    expects(side == -1 || side == 1, "SystemSlab::set_port: side = -1 or +1");
+    port_[side < 0 ? 0 : 1] = true;
+    bc_[side < 0 ? 0 : 1] = nullptr;
+    lin_.valid = false;
+  }
+  [[nodiscard]] bool is_port(int side) const noexcept { return port_[side < 0 ? 0 : 1]; }
+  /// Outer flux f(q*) of a port end at the gt padded tau-nodes, layout [c][k] (m gt values,
+  /// in the pipe's own coordinate s). The residual of the end element is affine in it, with
+  /// the coefficients of port_flux_coupling(); the linearization does not depend on it.
+  void set_port_flux(int side, std::span<const real> F) {
+    expects(is_port(side), "SystemSlab::set_port_flux: not a port end");
+    expects(F.size() == m * gt, "SystemSlab::set_port_flux: size m (Mt+1)");
+    std::copy(F.begin(), F.end(), port_flux_[side < 0 ? 0 : 1].begin());
+  }
+  /// Coefficient of the outer flux in the end element's residual: d R[c][b][a] / d F[c][k] =
+  /// port_flux_coupling(side, a, b, k) (the same for every component c).
+  [[nodiscard]] real port_flux_coupling(int side, std::size_t a, std::size_t b, std::size_t k) const {
+    const index_t e = side < 0 ? 0 : elements() - 1;
+    const real nu = dt_ / ds(e);
+    return side < 0 ? -nu * lm_[a] * op().At(b, k) : nu * lp_[a] * op().At(b, k);
+  }
+  /// The xi-trace of the end element at the pipe start (side -1) or end (+1): tau-series
+  /// [c][b] (the `interior` trace of a network node). It is linear in the element unknowns:
+  /// trace[c][b] = sum_a (side)^a U_e[c][b][a].
+  [[nodiscard]] face_series end_trace(std::span<const real> U, int side) const {
+    expects(U.size() == static_cast<std::size_t>(size()), "SystemSlab::end_trace: size");
+    const auto K = static_cast<std::size_t>(elements());
+    return xi_trace(elem(U, side < 0 ? 0 : K - 1), side);
+  }
+  /// Values of the tau-series of a face at the gt padded tau-nodes (CGL, descending in tau).
+  [[nodiscard]] static const cheb::matrix<gt, n1>& tau_values() { return op().Vt; }
+  /// Pi_N^tau W_Mt: from values at the gt padded tau-nodes to degree-N coefficients.
+  [[nodiscard]] static const cheb::matrix<n1, gt>& tau_projection() { return op().At; }
+  /// Stationary fields at the pipe start (side -1) or end (+1).
+  [[nodiscard]] const aux& end_fields(int side) const {
+    return side < 0 ? aminus_.front() : aplus_.back();
   }
 
   [[nodiscard]] real dt() const noexcept { return dt_; }
@@ -936,6 +983,17 @@ private:
     const aux& a = side < 0 ? aminus_[0] : aplus_[K - 1];
     const auto q = face_values(t);
     std::array<state, gt> v{};
+    if (is_port(side)) {  // T6 Def 4.1(i): full flux difference to the node's f(q*)
+      const auto& F = port_flux_[side < 0 ? 0 : 1];
+      for (std::size_t k = 0; k < gt; ++k) {
+        if (!law_.admissible(q[k], a)) throw InadmissibleState("SystemSlab: inadmissible port trace");
+        const state f = law_.flux(q[k], a);
+        for (std::size_t c = 0; c < m; ++c) v[k][c] = side < 0 ? f[c] - F[c * gt + k] : F[c * gt + k] - f[c];
+      }
+      face_series D{};
+      face_project(v, D);
+      return D;
+    }
     for (std::size_t k = 0; k < gt; ++k) {
       const state g = bc(side).ghost(boundary_point(side, k), q[k], a);
       const FluctuationPair<m> d = side < 0 ? law_.fluctuations(g, q[k], a, a) : law_.fluctuations(q[k], g, a, a);
@@ -952,6 +1010,18 @@ private:
     const aux& a = side < 0 ? aminus_[0] : aplus_[K - 1];
     const auto q = face_values(t);
     fl.J.assign(gt, FluctuationJacobian<m>{});
+    if (is_port(side)) {  // d D^+/d q_in = df/dq (start), d D^-/d q_in = -df/dq (end)
+      for (std::size_t k = 0; k < gt; ++k) {
+        if (!law_.admissible(q[k], a)) throw InadmissibleState("SystemSlab: inadmissible port trace");
+        const smat<m> Fq = law_.flux_jacobian(q[k], a);
+        for (std::size_t r = 0; r < m; ++r)
+          for (std::size_t c = 0; c < m; ++c) {
+            if (side < 0) fl.J[k].dp_dqr[r][c] = Fq[r][c];
+            else fl.J[k].dm_dql[r][c] = -Fq[r][c];
+          }
+      }
+      return;
+    }
     for (std::size_t k = 0; k < gt; ++k) {
       const BoundaryPoint p = boundary_point(side, k);
       const state g = bc(side).ghost(p, q[k], a);
@@ -1027,6 +1097,8 @@ private:
   std::vector<aux> aplus_, aminus_;  ///< ... at xi = +1, -1
   std::array<real, n1> lp_{}, lm_{};
   std::array<const boundary*, 2> bc_{nullptr, nullptr};  ///< open ends: start, end
+  std::array<bool, 2> port_{false, false};                ///< open ends that are node ports
+  std::array<std::array<real, m * gt>, 2> port_flux_{};    ///< f(q*) of the port ends, [c][k]
   std::vector<real> prev_;
   real dt_ = 1.0;
   real t_ = 0.0;

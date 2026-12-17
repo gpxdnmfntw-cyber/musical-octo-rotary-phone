@@ -285,13 +285,13 @@ private:
       if (x.name == n.name)
         return err("node '" + n.name + "' already declared on line " + std::to_string(x.line));
     static const std::map<NodeKind, std::set<std::string>> node_keys = {
-        {NodeKind::junction, {}},
+        {NodeKind::junction, {"V", "z"}},
         {NodeKind::volume, {"V", "z"}},
         {NodeKind::reservoir, {"p", "T"}},
         {NodeKind::massflow, {"mdot", "T"}},
         {NodeKind::wall, {}},
         {NodeKind::outflow, {"p", "T"}},
-        {NodeKind::pump, {"dp"}}};
+        {NodeKind::pump, {"V", "z", "dp"}}};
     bool ok = true;
     for (std::size_t i = 2; i < t.size(); ++i) {
       std::string k, val;
@@ -427,6 +427,11 @@ private:
         if (v < 0) err("roughness must be >= 0");
         else pipe_.roughness = v;
       }
+    } else if (k == "multiplicity") {
+      if (need(t, 2, "count")) {
+        if (!to_size(t[1], n) || n < 1) err("multiplicity must be a positive integer");
+        else pipe_.multiplicity = n;
+      }
     } else if (k == "dh") {
       if (need(t, 2, "metres") && num(t[1], v, "dh")) {
         if (!(v > 0)) err("dh must be > 0");
@@ -532,6 +537,10 @@ Network load_network(std::string_view text, std::string_view source) {
 
 Network load_network_file(const std::string& path) {
   return build_network(parse_network_file(path));
+}
+
+Network load_network_file(const std::string& path, const BuildOptions& opt) {
+  return build_network(parse_network_file(path), opt);
 }
 
 }  // namespace stdg::net

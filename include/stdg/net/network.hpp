@@ -59,6 +59,7 @@ struct Pipe {
   geom::Centerline centerline;
   PipeMesh mesh;
   real roughness = 0.0;
+  std::size_t multiplicity = 1;     ///< identical parallel paths (PipeSpec::multiplicity)
   std::vector<AreaPiece> area;      ///< resolved pieces (s1 filled in), tiling [0, length]
   std::size_t first_element = 0;    ///< global id of element 0
   std::size_t conn_start = npos;    ///< connection at s = 0
@@ -117,6 +118,11 @@ struct Network {
   std::vector<Connection> connections;
   std::size_t total_elements = 0;
   std::vector<std::string> warnings;
+  /// Network degree given as a run input (BuildOptions::degree), 0 if none: every pipe is
+  /// meshed at that degree and its `degree` key is ignored (ruling on #87, item 6).
+  int degree = 0;
+  /// Report lines of the build that are not warnings (e.g. ignored `degree` keys).
+  std::vector<std::string> notes;
 
   [[nodiscard]] std::size_t pipe_index(const std::string& name) const;  ///< npos if absent
   [[nodiscard]] std::size_t node_index(const std::string& name) const;  ///< npos if absent
@@ -129,6 +135,15 @@ struct Network {
 /// Validate the description, fit the centerlines, build meshes, orient and number.
 /// Throws NetworkError listing every problem found (with the source lines).
 [[nodiscard]] Network build_network(const NetworkSpec& spec);
+
+/// Inputs of a run that are not part of the description.
+struct BuildOptions {
+  /// Network degree (> 0): every pipe is meshed at this degree and the `degree` keys of the
+  /// description are ignored; Network::notes says so (ruling on #87, item 6). 0: each pipe
+  /// keeps its own `degree`.
+  int degree = 0;
+};
+[[nodiscard]] Network build_network(const NetworkSpec& spec, const BuildOptions& opt);
 
 // --- Global unknown layout -------------------------------------------------------------
 
