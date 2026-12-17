@@ -407,17 +407,17 @@ struct M1Shape {
   Sys sys, plain;
   std::vector<real> w;
   steady::ContinuationReport rep;
-  static steady::NetworkSteadyOptions options(const Net& nt, bool surge) {
+  static steady::NetworkSteadyOptions options(const Net& nt, bool surge, real T_surge = 300.0) {
     steady::NetworkSteadyOptions opt;
     opt.temperature = temperature;
     opt.temperature_operation_count = temperature_ops;
     opt.stagnant = {{"UHP/UH", {4}, {nt.node_index("UH")}, 315.0}};
-    if (surge) opt.stagnant.push_back({"SURGE", {5}, {}, 300.0});
+    if (surge) opt.stagnant.push_back({"SURGE", {5}, {}, T_surge});
     return opt;
   }
-  M1Shape(bool surge, real pR)
+  M1Shape(bool surge, real pR, real T_surge = 300.0)
       : nw(build(m1_shape_net(surge, pR))), nt(nw, euler::ideal_gas{gam_gas}, gas_options()),
-        sys(nt, options(nt, surge)), plain(nt) {
+        sys(nt, options(nt, surge, T_surge)), plain(nt) {
     const real rho = p0 / (R_gas * T0), u_fb = 0.2 / (rho * 0.01);
     std::vector<real> u{25.0, 25.0, u_fb, u_fb, 0.0, 0.0};
     u.resize(nw.pipes.size());
@@ -484,6 +484,14 @@ void print_mode(const char* what, const net::Network& nw, const Net& nt, const S
 }
 
 /// The four tests of ADR 0082 and the per-branch report of ADR 0082 §7.
+void print_replaced(const steady::NetworkCertificate& nc) {
+  std::printf("  (a) ADR 0091: rows not replaced max s_u %.3e (bound 1); %zu replaced rows\n", nc.unreplaced_max,
+              nc.replaced.size());
+  for (const auto& q : nc.replaced)
+    std::printf("    row %zu (%s): s_u %.3e, b_i %.3e, ratio %.3e%s\n", q.row, q.branch_id.c_str(), q.scaled_residual,
+                q.bound, q.ratio, q.available ? "" : " (bound not available)");
+}
+
 void print_certificate(const steady::NetworkCertificate& nc) {
   std::printf("  (a) unmodified: %s, max |G|/(gamma_n T) %.3e; (b) solved: %s, s = %.3e; (c) rank: evaluated %d, "
               "deficient %d, sigma_min %.3e (ratio %.3e); (d) B %.3e, available %d, stagnant %d => %s\n",
@@ -547,7 +555,12 @@ STDG_TEST(stagnant_branches_regular_after_replacement) {
   STDG_CHECK(nc.rank_regular);
   STDG_CHECK(nc.stagnation.available() && nc.stagnation.stagnant());
   STDG_CHECK(nc.certificate.status == steady::Status::certified);
-  STDG_CHECK(nc.certificate.calls == 2);
+  STDG_CHECK(nc.certificate.calls == 1);
+  // ADR 0091 §4, first test: the replaced rows of both branches pass at their b_i.
+  print_replaced(nc);
+  STDG_CHECK(nc.test_a && nc.unreplaced_max <= 1);
+  STDG_CHECK(nc.replaced.size() == 19);
+  for (const auto& q : nc.replaced) STDG_CHECK(q.passes() && q.bound >= 1 && q.ratio <= 1);
   // After (b), s <= 1 at the certified state up to the rows below the largest of their group
   // (ADR 0082 §5): reported.
   {
@@ -595,6 +608,31 @@ STDG_TEST(stagnant_branches_regular_after_replacement) {
   }
   std::printf("  null transient: %ld slabs of 0.01 s, %ld returns at the initial guess\n", slabs, returns);
   STDG_CHECK(slabs == 10 && returns == slabs);
+}
+
+// ADR 0091 §4, third test: SURGE declared at 330 K, 30 K above the reservoir it ends in and
+// above the ring at J (about 320 K), so the held branch has a temperature jump at
+// both ports. The state is the root of the solved system (stage 1 of that declaration).
+STDG_TEST(replaced_rows_with_temperature_jump) {
+  auto& root = m1_root();
+  M1Shape m(true, root.p_J(), 330.0);
+  m.solve();
+  STDG_CHECK(m.rep.status == steady::Status::certified);
+  const auto nc = m.sys.certify(ctx(), m.w);
+  print_certificate(nc);
+  print_replaced(nc);
+  STDG_CHECK(nc.rank_regular);
+  STDG_CHECK(nc.certificate.status == steady::Status::certified);
+  STDG_CHECK(nc.test_a);
+  STDG_CHECK(!nc.replaced.empty());
+  bool surge = false;
+  for (const auto& q : nc.replaced) {
+    STDG_CHECK(q.available && std::isfinite(q.bound) && q.bound >= 1);
+    STDG_CHECK(q.scaled_residual <= q.bound);
+    STDG_CHECK(q.ratio == q.scaled_residual / q.bound);
+    surge = surge || q.branch_id == "SURGE";
+  }
+  STDG_CHECK(surge);
 }
 
 // (b') ADR 0082 §8 (review B1): a state at the wrong branch temperature is not_certified, by
@@ -783,7 +821,7 @@ STDG_TEST(not_certified_paths) {
     const auto nc = wrong.certify(ctx(), v, bv, {}, {}, bm, drv.multipliers());
     print_certificate(nc);
     STDG_CHECK(nc.certificate.status == steady::Status::not_certified);
-    STDG_CHECK(nc.certificate.calls == 2);
+    STDG_CHECK(nc.certificate.calls == 1);
     // ADR 0082 §8: by test (d) alone.
     STDG_CHECK(nc.unmodified.status == steady::Status::certified);
     STDG_CHECK(nc.solved.status == steady::Status::certified);

@@ -156,6 +156,18 @@ struct StagnationReport {
   }
 };
 
+/// ADR 0091 §3: test (a) on one replaced row (ADR 0070 §3).
+struct ReplacedRowReport {
+  std::size_t row = 0;     ///< index in w
+  std::size_t branch = 0;  ///< index into NetworkSteadyOptions::stagnant
+  std::string branch_id;
+  real scaled_residual = 0;  ///< s_u,i of the unmodified residual
+  real bound = std::numeric_limits<real>::quiet_NaN();  ///< b_i (NaN: not computed)
+  real ratio = std::numeric_limits<real>::quiet_NaN();  ///< s_u,i / b_i
+  bool available = false;  ///< b_i finite and b_i gamma_n,u < 1
+  [[nodiscard]] bool passes() const noexcept { return available && scaled_residual <= bound; }
+};
+
 /// ADR 0082 §1 at one state: the four tests, each kept, and their conjunction.
 struct NetworkCertificate {
   /// certified iff (a) to (d) pass; with no declared branch the driver's certificate of the
@@ -166,6 +178,10 @@ struct NetworkCertificate {
   RankReport rank;         ///< (c) D26 §5 on the solved system; empty without declared branches
   StagnationReport stagnation;  ///< (d) ADR 0082 §3
   bool rank_regular = false;    ///< (c) passed: the outcome is regular (ADR 0089 §4)
+  /// (a) ADR 0091: every replaced row with s_u,i and b_i (empty without declared branches)
+  std::vector<ReplacedRowReport> replaced;
+  real unreplaced_max = 0;  ///< (a) largest s_u,i over the rows that are not replaced (bound 1)
+  bool test_a = false;      ///< (a) passed
 };
 
 template <class Net>
@@ -469,17 +485,33 @@ public:
     return r;
   }
 
+  /// The rows of w replaced under ADR 0070 §3 (pipe energy rows, node temperature rows), with the
+  /// index of their branch in `options().stagnant`.
+  [[nodiscard]] std::vector<std::pair<std::size_t, std::size_t>> replaced_rows() const {
+    std::vector<std::pair<std::size_t, std::size_t>> out;
+    for (std::size_t b = 0; b < opt_.stagnant.size(); ++b) {
+      for (const std::size_t p : opt_.stagnant[b].pipes)
+        for (std::size_t e = 0; e < static_cast<std::size_t>(net_.pipe(p).elements()); ++e)
+          for (std::size_t a = 0; a < n1; ++a) out.emplace_back(pipe_off_[p] + (e * m + 2) * n1 + a, b);
+      for (const std::size_t j : opt_.stagnant[b].nodes) out.emplace_back(node_off_[j] + 1, b);
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+  }
+
   /// ADR 0082 §1 at w, with the borders, parameters and multipliers of the solve. With at least
   /// one declared branch the status is certified only if all four tests pass at w:
-  ///   (a) the certificate test of D24 §6 on the *unmodified* steady residual (ADR 0070 §4);
+  ///   (a) the certificate test of D24 §6 on the *unmodified* steady residual (ADR 0070 §4), by
+  ///       rows (ADR 0091 §2): s_u,i <= 1 on every row that is not replaced, s_u,i <= b_i on a
+  ///       replaced row, b_i from the solved system's LU factors of (c); not available (no
+  ///       regular rank, b_i not finite or b_i gamma_n,u >= 1) fails;
   ///   (b) the same test on this (solved, replaced) system;
   ///   (c) the rank check of D26 §5 (SteadyDriver::rank_check) of this system: evaluated (D49)
   ///       and regular (ADR 0070 §5);
   ///   (d) the stagnation bound of every declared branch (stagnation(), ADR 0082 §3).
-  /// (a) and (b) are the driver's probe (one default solve on a copy, certified iff it returns
-  /// at the initial guess): no solve of the unmodified system is kept, since its Jacobian is
-  /// singular in the branch temperature and a solve can move w along that kernel. w is not
-  /// changed. `solved_borders` (default: `borders`) and `solved_multipliers` are those of the
+  /// (b) is the driver's probe (one default solve on a copy, certified iff it returns at the
+  /// initial guess). (a) is one residual evaluation of the unmodified system and its Jacobian
+  /// rows (no solve: its Jacobian is singular in the branch temperature). w is not changed. `solved_borders` (default: `borders`) and `solved_multipliers` are those of the
   /// solved system, whose invariants can differ (a declared branch fixes its enthalpy, so the
   /// energy total is not an invariant of it). Without declared branches this is the driver's
   /// certify (repeated default solves, which change w) and nothing else. A state at which the
@@ -518,11 +550,40 @@ public:
     try {
       SteadyDriver da(ctx, unmodified, std::move(borders), params);
       if (!multipliers.empty()) da.set_multipliers(multipliers);
-      r.unmodified = da.probe(w);
       SteadyDriver db(ctx, *this, std::move(sb), std::move(params));
       if (!sm.empty()) db.set_multipliers(sm);
       r.solved = db.probe(w);
-      r.rank = db.rank_check(w, false, RankOptions{.refine = opt_.rank_refine});
+      const auto rr = replaced_rows();
+      RankOptions ro{.refine = opt_.rank_refine};
+      ro.unmodified = &da;
+      for (const auto& [row, br] : rr) ro.replaced_rows.push_back(row);
+      r.rank = db.rank_check(w, false, ro);
+      // (a), ADR 0091 §2: by rows, from one residual evaluation of the unmodified system.
+      const std::vector<real> su = da.scaled_residual_rows(w);
+      std::vector<bool> is_replaced(su.size(), false);
+      for (std::size_t k = 0; k < rr.size(); ++k) {
+        const auto& rb = r.rank.replaced[k];
+        ReplacedRowReport q;
+        q.row = rr[k].first;
+        q.branch = rr[k].second;
+        q.branch_id = opt_.stagnant[q.branch].id;
+        q.scaled_residual = su[q.row];
+        q.bound = rb.bound;
+        q.available = rb.available;
+        q.ratio = rb.available ? q.scaled_residual / rb.bound : std::numeric_limits<real>::quiet_NaN();
+        is_replaced[q.row] = true;
+        r.replaced.push_back(std::move(q));
+      }
+      for (std::size_t i = 0; i < su.size(); ++i)
+        if (!is_replaced[i]) r.unreplaced_max = std::max(r.unreplaced_max, su[i]);
+      r.test_a = r.rank.regular() && r.unreplaced_max <= 1 &&
+                 std::all_of(r.replaced.begin(), r.replaced.end(), [](const ReplacedRowReport& q) { return q.passes(); });
+      r.unmodified.status = r.test_a ? Status::certified : Status::not_certified;
+      r.unmodified.calls = 0;
+      r.unmodified.bound = 0;
+      r.unmodified.max_scaled_residual = su.empty() ? 0 : *std::max_element(su.begin(), su.end());
+      r.unmodified.message = "no solve (ADR 0091): rows not replaced max s " + std::to_string(r.unreplaced_max) +
+                             "; replaced rows " + std::to_string(r.replaced.size());
       // ADR 0089 §4.3: B uses sigma~_min - delta and exists only for a regular outcome.
       r.stagnation = stagnation(w, r.rank.regular() ? r.rank.sigma_min_lower : std::numeric_limits<real>::quiet_NaN(),
                                 r.solved.max_scaled_residual, dim);
@@ -542,7 +603,8 @@ public:
       c.message += "; FAILED " + why;
     };
     if (r.unmodified.status != Status::certified)
-      reject("(a) the certificate test of the unmodified residual (ADR 0070 §4)");
+      reject("(a) the certificate test of the unmodified residual: a row that is not replaced above 1, or a "
+             "replaced row above its bound b_i or without one (ADR 0091 §2)");
     if (r.solved.status != Status::certified)
       reject("(b) the certificate test of the solved system (ADR 0082 §1)");
     if (!r.rank.evaluated) reject("(c) rank of the solved system not evaluated (D49, ADR 0089 §1, ADR 0070 §5)");

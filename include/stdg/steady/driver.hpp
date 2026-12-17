@@ -233,7 +233,15 @@ struct CalibrationReport {
 
 /// Resource choices of the rank check (ADR 0089 §4.2): the refinement can be switched off; that
 /// can turn a verdict into "not evaluated" and nothing else.
+class SteadyDriver;
+
 struct RankOptions {
+  /// ADR 0091 §2.2: rows of the solved system (field rows, indices into w) that are replaced, and
+  /// the driver of the unmodified system at the same state (same layout, same multipliers).
+  /// Then rank_check solves J^T y_i = j_i^T for each row with the LU factors of the pivot test
+  /// (no new factorization) and reports RankReport::replaced. Not used for a verdict here.
+  SteadyDriver* unmodified = nullptr;
+  std::vector<std::size_t> replaced_rows{};
   /// Run jacobi_svd (with its cap) if the enclosure does not decide (the band), and for the
   /// singular vector if the pivot test failed.
   bool refine = true;
@@ -248,6 +256,19 @@ struct RankOptions {
 /// solves once rho has settled; it cannot change an outcome except through the guard.
 inline constexpr int inverse_iteration_max_steps = 50;
 inline constexpr real inverse_iteration_tolerance = 1e-8;
+
+/// ADR 0091 §2.2 for one replaced row i: b_i = 1 + (gamma_n / gamma_n,u) sum_j |y_ij| (1 + s_j),
+/// with J^T y_i = j_i^T, J the D17-scaled Jacobian of the solved system, j_i the scaled row i
+/// of the unmodified Jacobian (the column magnitudes of the solved system) and s_j the scaled
+/// residuals of the solved system.
+struct ReplacedRowBound {
+  std::size_t row = 0;
+  real sum = std::numeric_limits<real>::quiet_NaN();    ///< sum_j |y_ij| (1 + s_j)
+  real bound = std::numeric_limits<real>::quiet_NaN();  ///< b_i (NaN: not computed, no LU factors)
+  real gamma_u = 0;                                     ///< gamma_n,u of the unmodified system
+  /// b_i is finite and b_i gamma_n,u < 1 (ADR 0091 §2.5). The rank outcome is judged by the caller.
+  bool available = false;
+};
 
 /// T8 R9 / D26, ADR 0089: singular values of the D17-scaled bordered steady Jacobian, as the
 /// enclosure sigma~ +- delta of the direct method (Householder bidiagonalization and bisection
@@ -281,6 +302,7 @@ struct RankReport {
   double seconds_total = 0;      ///< wall time of the whole rank check, from the dense copy of the assembled Jacobian
   std::vector<real> singular_vector;     ///< right singular vector of sigma_min (scaled unknowns); empty: not available
   std::vector<index_t> largest_components;  ///< indices of its largest |entries|, descending
+  std::vector<ReplacedRowBound> replaced;  ///< RankOptions::replaced_rows, in that order (ADR 0091)
   [[nodiscard]] bool regular() const noexcept { return outcome == RankOutcome::regular; }
 };
 
@@ -308,6 +330,9 @@ public:
   /// max_i |H_i| / (gamma_n T_i) of the stage 1 system at w, D17-scaled at w; with
   /// `calibration` of the stage 2 system (parameters() as unknowns, targets at their values).
   real scaled_residual(std::span<const real> w, bool calibration = false);
+  /// |H_i| / (gamma_n T_i) of every row of the stage 1 system at w (ADR 0091): the rows whose
+  /// maximum is scaled_residual(w). A row with H_i = 0 gives 0; T_i = 0 with H_i != 0 gives inf.
+  std::vector<real> scaled_residual_rows(std::span<const real> w);
   /// D17 row magnitudes T = |J| U of the stage 1 system at w (field rows first, then the
   /// level rows), and gamma_n of its operation count: the round-off bound of row i is
   /// gamma_n T_i.
