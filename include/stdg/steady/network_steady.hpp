@@ -14,9 +14,12 @@
 // to the sum of its tau-coefficients, i.e. to w exactly (sums with zeros), and the start values
 // of the condensed port solves to the star states at w. accept also advances the network clock
 // by dt = 2 per evaluation, so the boundary data must not depend on time: the constructor
-// rejects a node whose parameters are not constants (a steady state needs steady data). An
-// accessor that writes the slab start without the clock is requested from PR #150 (ADR 0068
-// §5.1); this header then uses it and nothing else changes.
+// rejects a node whose parameters are not constants (a steady state needs steady data). Side
+// effects of every evaluation (residual, Jacobian, magnitude, certify): the network is left at
+// the slab start of the last evaluated state, not of the caller's w, so a caller that runs a
+// transient from w calls load(w) first; and star_statistics().sign_changes counts every
+// evaluation at a port with u* near 0 (the ports of stagnant branches). The accessors of
+// ADR 0083 (in P1, #166) remove both; a follow-up of WP-NSS switches load() to them.
 //
 // Not supported (constructor error): direct junctions (V = 0, a test option of WP-JCT, ADR 0065
 // §3) and critical-flow junctions (no M1 component has one).
@@ -40,14 +43,14 @@
 //   * pipe element e: its N+1 energy rows are replaced by the N+1 Chebyshev coefficients of the
 //     degree-N interpolant of T(q) - T_d at the CGL nodes of the element (equivalently:
 //     T(q(xi_j)) = T_d at the N+1 CGL nodes); coefficient a takes the row of the energy
-//     coefficient a;
+//     coefficient a (ADR 0086: the form of record; the per-node rows stall, docs/steady.md §10);
 //   * dead-end node: its energy row is replaced by T(rho_J, E_J) - T_d.
 // Mass and momentum rows are unchanged: the branch finds its discrete hydrostatic state under
 // the pressure of the node it hangs on. T(rho, rho e) with its two derivatives is supplied by the
-// caller (the thermodynamics of the case; with P1 its port-thermodynamics model). The
-// certificate is evaluated on the unmodified residual (certify(), ADR 0070 §4), and a declared
-// branch must be stagnant at the certified state (stagnation(), §6). The rank check of D26 §5
-// is the driver's (SteadyDriver::rank_check) on this system; it is measured in
+// caller (the thermodynamics of the case; with P1 its port-thermodynamics model). certify()
+// runs the four tests of ADR 0082 at one state, without changing it: the certificate test of
+// the unmodified residual and of this (solved) system, the rank check of D26 §5 of this system,
+// and the stagnation bound (stagnation()). The rank is measured in
 // tests/steady/test_network_steady.cpp, not argued.
 //
 // D17. magnitude: the network's (EulerNetwork::magnitude at the slab start w), T_0 entries.
@@ -61,6 +64,7 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -105,43 +109,57 @@ struct NetworkSteadyOptions {
   std::vector<NetworkParameterColumn> columns;
 };
 
-/// ADR 0070 §6: the largest |u| in each declared branch against its rounding bound.
+/// ADR 0070 §6 with ADR 0082 §3 to §7: the largest |u| in each declared branch against its
+/// rounding bound.
 ///
-/// The bound. At a state with max_i |G_i| / (gamma_n T_i) = s of the solved system (s <= 1 at
-/// a certified state, T8 Def. 5.1), in
-/// the D17-scaled unknowns x^ = x / U its distance from the exact root of the solved system is
-/// at most (to first order) sqrt(n) gamma_n max(1, s) / sigma_min, sigma_min the smallest singular value of the
-/// D17-scaled Jacobian T^-1 J U (the rank check of D26 §5 on the solved system, ADR 0070 §5).
-/// A pipe value q_1(xi) is a sum of N+1 coefficients, so its distance is at most sqrt(N+1)
-/// times that, in units of the momentum magnitude U_q1 of its element. The exact root has
-/// q_1 = 0 in a stagnant branch; the bound is that distance (the "rounding bound" of §6):
-///   q1_bound = sqrt(N+1) sqrt(n) gamma_n max(1, s) / sigma_min U_q1.
-/// At a dead-end node the port mass flux rho^ |u*| is compared with the same factor times the
-/// D17 momentum magnitude per area rho_J c_J of the node.
+/// The bound. Let s = max_i |G_i| / (gamma_n T_i) of the solved system at w (the computed
+/// residual is at most s gamma_n T_i and its evaluation error at most gamma_n T_i), sigma_min the
+/// smallest singular value of the D17-scaled Jacobian T^-1 J U of the solved system at w (the
+/// rank check of D26 §5, ADR 0070 §5) and n its dimension. To first order the D17-scaled
+/// distance of w from the exact root of the solved system is at most
+/// sqrt(n) gamma_n (1 + s) / sigma_min, and a pipe value q_1(xi) is a sum of N+1 coefficients,
+/// so
+///   B = sqrt(N+1) sqrt(n) gamma_n (1 + s) / sigma_min,
+///   pipe:  |q_1(xi_j)| <= B U_q1 at every CGL node of every element (U_q1 the D17 momentum
+///          magnitude of the element, its largest momentum magnitude);
+///   dead-end node:  rho^ |u*| <= B rho_J c_J at each port (rho_J c_J from the node magnitudes).
+/// The exact root of the solved system has q_1 = 0 in a branch without throughflow. B is not
+/// available if sigma_min was not evaluated (D49), B is not finite, or B >= 1 (the bound would
+/// exceed the magnitude it is measured in); then no branch is stagnant (ADR 0082 §6).
 struct StagnationReport {
   struct Branch {
     std::string id;
-    real max_scaled_velocity = 0;  ///< max |q_1| / q1_bound over the branch (<= 1: stagnant)
-    real max_velocity = 0;         ///< max |u| in the branch, m/s (reported)
+    real max_velocity = 0;  ///< max |u| over the branch, m/s
+    /// The bound as a velocity, B U_q1 / (A rho) at a pipe node and B rho_J c_J / rho^ at a
+    /// port, smallest over the branch, m/s
+    real bound_velocity = std::numeric_limits<real>::infinity();
+    /// max over the nodes and ports of the branch of |u| / bound there, i.e. |q_1| / (B U_q1)
+    /// and rho^ |u*| / (B rho_J c_J) (<= 1: stagnant)
+    real ratio = 0;
   };
   std::vector<Branch> branches;
-  real gamma_n = 0;
-  real factor = 0;  ///< sqrt(N+1) sqrt(n) gamma_n max(1, s) / sigma_min (NaN: not available)
-  /// Every branch at or below its bound. False if the bound is not available.
+  real gamma_n = 0;          ///< of the operation count of the solved system
+  real sigma_min = 0;        ///< of its D17-scaled Jacobian (NaN: not evaluated)
+  real scaled_residual = 0;  ///< s
+  std::size_t dimension = 0; ///< n
+  real factor = 0;           ///< B (NaN if sigma_min is not evaluated)
+  [[nodiscard]] bool available() const noexcept { return std::isfinite(factor) && factor < 1; }
+  /// The bound is available and every branch is at or below it.
   [[nodiscard]] bool stagnant() const noexcept {
-    return std::isfinite(factor) && std::all_of(branches.begin(), branches.end(), [](const Branch& b) {
-             return b.max_scaled_velocity <= 1;
-           });
+    return available() && std::all_of(branches.begin(), branches.end(), [](const Branch& b) { return b.ratio <= 1; });
   }
 };
 
-/// ADR 0070 §4 to §6 at one state.
+/// ADR 0082 §1 at one state: the four tests, each kept, and their conjunction.
 struct NetworkCertificate {
-  /// The certificate of the unmodified residual (§4); not_certified as well if the solved
-  /// system is rank deficient or not evaluated (§5), or a declared branch is not stagnant (§6).
+  /// certified iff (a) to (d) pass; with no declared branch the driver's certificate of the
+  /// unmodified residual (D24 §6) and nothing else. message names every test that failed.
   Certificate certificate;
-  RankReport rank;  ///< D26 §5 on the solved (replaced) system; empty without declared branches
-  StagnationReport stagnation;
+  Certificate unmodified;  ///< (a) probe of the unmodified residual (ADR 0070 §4)
+  Certificate solved;      ///< (b) probe of the solved (replaced) system
+  RankReport rank;         ///< (c) D26 §5 on the solved system; empty without declared branches
+  StagnationReport stagnation;  ///< (d) ADR 0082 §3
+  bool rank_regular = false;    ///< (c) passed: evaluated (D49) and not deficient
 };
 
 template <class Net>
@@ -355,90 +373,137 @@ public:
     return std::max(Net::operation_count(), rep);
   }
 
-  /// ADR 0070 §6 at w: the largest scaled |u| in every declared branch, with sigma_min of the
-  /// D17-scaled Jacobian of this system and the scaled residual s of the certificate at w
-  /// (StagnationReport).
-  [[nodiscard]] StagnationReport stagnation(std::span<const real> w, real sigma_min, real scaled_residual) const {
+  /// ADR 0082 §3 at w: B from sigma_min of the D17-scaled Jacobian of this system (NaN if not
+  /// evaluated), its dimension n (with the border rows) and the scaled residual s of this system
+  /// at w; per declared branch the largest |u|, the bound as a velocity, and their ratio.
+  [[nodiscard]] StagnationReport stagnation(std::span<const real> w, real sigma_min, real scaled_residual,
+                                            std::size_t dimension) const {
     StagnationReport r;
     r.gamma_n = solver::rounding_bound(operation_count());
-    r.factor = std::sqrt(static_cast<real>(n1)) * std::sqrt(static_cast<real>(n_)) * r.gamma_n *
-               std::max<real>(1, scaled_residual) / sigma_min;
+    r.sigma_min = sigma_min;
+    r.scaled_residual = scaled_residual;
+    r.dimension = dimension;
+    r.factor = std::sqrt(static_cast<real>(n1)) * std::sqrt(static_cast<real>(dimension)) * r.gamma_n *
+               (1 + scaled_residual) / sigma_min;
     if (!(sigma_min > 0) || !std::isfinite(r.factor)) r.factor = std::numeric_limits<real>::quiet_NaN();
     load(w);
     std::vector<real> Uf(net_.size());
     net_.magnitude(Uf);
     const auto& x = cheb::cgl_nodes<N>();
+    const real B = r.factor;
     for (const auto& br : opt_.stagnant) {
       StagnationReport::Branch b;
       b.id = br.id;
+      auto add = [&](real u, real bound_u) {
+        b.max_velocity = std::max(b.max_velocity, std::abs(u));
+        b.bound_velocity = std::min(b.bound_velocity, bound_u);
+        b.ratio = std::max(b.ratio, std::abs(u) / bound_u);
+      };
       for (const std::size_t p : br.pipes) {
         const auto& s = net_.pipe(p);
         for (std::size_t e = 0; e < static_cast<std::size_t>(s.elements()); ++e) {
           const real Uq1 = Uf[net_.pipe_offset(p) + e * nb + 1 * nc];
           for (std::size_t j = 0; j < n1; ++j) {
             const auto q = point(w, p, e, x[j]);
-            b.max_velocity = std::max(b.max_velocity, std::abs(q[1] / q[0]));
-            b.max_scaled_velocity = std::max(b.max_scaled_velocity, std::abs(q[1]) / (r.factor * Uq1));
+            add(q[1] / q[0], B * Uq1 / std::abs(q[0]));  // |q_1| / (B U_q1) = |u| / (B U_q1 / (A rho))
           }
         }
       }
       for (const std::size_t j : br.nodes) {
         const auto& nd = net_.node(j);
         const real rho = Uf[nd.offset], c = std::sqrt(Uf[nd.offset + n1] / rho);
-        for (const auto& pr : net_.port_report(U_, j, 0)) {
-          b.max_velocity = std::max(b.max_velocity, std::abs(pr.u));
-          b.max_scaled_velocity = std::max(b.max_scaled_velocity, std::abs(pr.rho * pr.u) / (r.factor * rho * c));
-        }
+        for (const auto& pr : net_.port_report(U_, j, 0)) add(pr.u, B * rho * c / pr.rho);
       }
+      if (std::isnan(B)) b.ratio = b.bound_velocity = std::numeric_limits<real>::quiet_NaN();
       r.branches.push_back(std::move(b));
     }
     return r;
   }
 
-  /// ADR 0070 §4 to §6 at w, with the borders and parameters of the solve:
-  ///   §4  the certificate of D24 §6 (SteadyDriver::certify: repeated default solves, each
-  ///       linearized afresh at its initial guess) of the *unmodified* steady residual;
-  ///   §5  the rank check of D26 §5 (SteadyDriver::rank_check) of this system, at the state the
-  ///       certificate returns; it must be regular;
-  ///   §6  the stagnation check with the bound of StagnationReport.
-  /// The status is certified only if all three pass. Without declared branches this is the
-  /// driver's certify and nothing else (no rank check). w is changed only by the certificate
-  /// solves. A state at which the residual is not defined (dg::InadmissibleState, D19) has no
-  /// certificate: not_certified with no solve (calls = 0), so the results file writes
-  /// max_scaled_residual null (D48).
+  /// ADR 0082 §1 at w, with the borders, parameters and multipliers of the solve. With at least
+  /// one declared branch the status is certified only if all four tests pass at w:
+  ///   (a) the certificate test of D24 §6 on the *unmodified* steady residual (ADR 0070 §4);
+  ///   (b) the same test on this (solved, replaced) system;
+  ///   (c) the rank check of D26 §5 (SteadyDriver::rank_check) of this system: evaluated (D49)
+  ///       and regular (ADR 0070 §5);
+  ///   (d) the stagnation bound of every declared branch (stagnation(), ADR 0082 §3).
+  /// (a) and (b) are the driver's probe (one default solve on a copy, certified iff it returns
+  /// at the initial guess): no solve of the unmodified system is kept, since its Jacobian is
+  /// singular in the branch temperature and a solve can move w along that kernel. w is not
+  /// changed. `solved_borders` (default: `borders`) and `solved_multipliers` are those of the
+  /// solved system, whose invariants can differ (a declared branch fixes its enthalpy, so the
+  /// energy total is not an invariant of it). Without declared branches this is the driver's
+  /// certify (repeated default solves, which change w) and nothing else. A state at which the
+  /// residual is not defined (dg::InadmissibleState, D19) has no certificate: not_certified
+  /// with no solve (calls = 0), so the results file writes max_scaled_residual null (D48).
   [[nodiscard]] NetworkCertificate certify(solver::Context& ctx, std::span<real> w, std::vector<Border> borders = {},
                                            std::vector<Parameter> params = {},
-                                           std::span<const real> multipliers = {}) const {
+                                           std::span<const real> multipliers = {},
+                                           std::optional<std::vector<Border>> solved_borders = std::nullopt,
+                                           std::span<const real> solved_multipliers = {}) const {
     NetworkSteadyOptions plain = opt_;
     plain.stagnant.clear();
     const NetworkSteady unmodified(net_, std::move(plain));
-    NetworkCertificate nc_;
-    auto& c = nc_.certificate;
-    try {
-      SteadyDriver drv(ctx, unmodified, borders, params);
-      if (!multipliers.empty()) drv.set_multipliers(multipliers);
-      c = drv.certify(w);
-      if (opt_.stagnant.empty()) return nc_;
-      SteadyDriver solved(ctx, *this, std::move(borders), std::move(params));
-      solved.set_multipliers(drv.multipliers());
-      nc_.rank = solved.rank_check(w);
-      nc_.stagnation = stagnation(w, nc_.rank.evaluated ? nc_.rank.sigma_min : 0.0, solved.scaled_residual(w));
-    } catch (const dg::InadmissibleState& e) {
+    NetworkCertificate r;
+    auto& c = r.certificate;
+    auto inadmissible = [&](const dg::InadmissibleState& e) {
       c = Certificate{};
       c.status = Status::not_certified;
       c.max_scaled_residual = std::numeric_limits<real>::quiet_NaN();
       c.message = std::string("no certificate: the residual is not defined at the state (") + e.what() + ")";
-      return nc_;
-    }
-    auto reject = [&](const char* why) {
-      if (c.status == Status::certified) c.status = Status::not_certified;
-      c.message += why;
     };
-    if (!nc_.rank.evaluated) reject("; rank of the solved system not evaluated (D49, ADR 0070 §5)");
-    else if (nc_.rank.deficient) reject("; the solved system is rank deficient (ADR 0070 §5)");
-    if (!nc_.stagnation.stagnant())
-      reject("; a declared stagnant branch carries flow above its rounding bound (ADR 0070 §6)");
-    return nc_;
+    if (opt_.stagnant.empty()) {
+      try {
+        SteadyDriver drv(ctx, unmodified, std::move(borders), std::move(params));
+        if (!multipliers.empty()) drv.set_multipliers(multipliers);
+        c = drv.certify(w);
+        r.unmodified = c;
+      } catch (const dg::InadmissibleState& e) {
+        inadmissible(e);
+      }
+      return r;
+    }
+    std::vector<Border> sb = solved_borders ? std::move(*solved_borders) : borders;
+    const std::span<const real> sm = solved_borders ? solved_multipliers : multipliers;
+    const std::size_t dim = n_ + sb.size();
+    try {
+      SteadyDriver da(ctx, unmodified, std::move(borders), params);
+      if (!multipliers.empty()) da.set_multipliers(multipliers);
+      r.unmodified = da.probe(w);
+      SteadyDriver db(ctx, *this, std::move(sb), std::move(params));
+      if (!sm.empty()) db.set_multipliers(sm);
+      r.solved = db.probe(w);
+      r.rank = db.rank_check(w);
+      r.stagnation = stagnation(w, r.rank.evaluated ? r.rank.sigma_min : std::numeric_limits<real>::quiet_NaN(),
+                                r.solved.max_scaled_residual, dim);
+    } catch (const dg::InadmissibleState& e) {
+      inadmissible(e);
+      return r;
+    }
+    r.rank_regular = r.rank.evaluated && !r.rank.deficient;
+    // The conjunction; the figures of (a) (scaled residual, multipliers, pivots) are reported.
+    c = r.unmodified;
+    c.calls = r.unmodified.calls + r.solved.calls;
+    c.counts.add(r.solved.counts);
+    c.message = "(a) unmodified: " + r.unmodified.message + "; (b) solved: " + r.solved.message;
+    bool ok = true;
+    auto reject = [&](const std::string& why) {
+      ok = false;
+      c.message += "; FAILED " + why;
+    };
+    if (r.unmodified.status != Status::certified)
+      reject("(a) the certificate test of the unmodified residual (ADR 0070 §4)");
+    if (r.solved.status != Status::certified)
+      reject("(b) the certificate test of the solved system (ADR 0082 §1)");
+    if (!r.rank.evaluated) reject("(c) rank of the solved system not evaluated (D49, ADR 0070 §5)");
+    else if (r.rank.deficient) reject("(c) the solved system is rank deficient (ADR 0070 §5)");
+    if (!r.stagnation.available())
+      reject("(d) the stagnation bound is not available (sigma_min not evaluated, B not finite, or B >= 1; "
+             "ADR 0082 §6)");
+    else if (!r.stagnation.stagnant())
+      reject("(d) a declared stagnant branch carries flow above its bound (ADR 0070 §6, ADR 0082 §3)");
+    c.status = ok ? Status::certified : Status::not_certified;
+    return r;
   }
 
   /// Conserved state of pipe p, element e, at xi from w.

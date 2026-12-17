@@ -6,15 +6,25 @@
 //      Prop. 3.2 (both invariants verified), the exact steady Jacobian against differences,
 //      Algorithm 4.8 from a state with flow to a certified state, and the junction relations of
 //      that state (uniform pipes, stagnation enthalpy uniform, pump rise = the two port losses).
-//  (b) The M1 shape of ADR 0070, with gravity: the ring with a feed (massflow in) and a bleed
-//      (massflow out), a vertical dead-end stub UHP to the volume UH, and a surge line SURGE to
-//      a reservoir, the only pressure boundary. The rank of the D17-scaled steady Jacobian is
-//      MEASURED with and without the replacement of the stagnant energy rows; the state is
-//      certified on the unmodified residual; the stagnation check of §6; the null transient
-//      (jct::NetworkStepper) returns at the initial guess in every slab.
+//  (b) The test shape of ADR 0070 (not M1 as such, ADR 0084), with gravity: the ring with a feed
+//      (massflow in) and a bleed (massflow out), a vertical dead-end stub UHP to the volume UH,
+//      and a surge line SURGE to a reservoir. The rank of the D17-scaled steady Jacobian is
+//      MEASURED with and without the replacement of the stagnant energy rows; the four tests of
+//      ADR 0082 at the state (certificate of the unmodified and of the solved system, rank of
+//      the solved system, stagnation bound); the null transient (jct::NetworkStepper) returns at
+//      the initial guess in every slab.
+//  (b') A state at the wrong branch temperature is not_certified (ADR 0082 §8, review B1).
+//  (b'') The closed shape (ADR 0084 §1): the ring without feed and bleed, the surge line the
+//      only pressure boundary, both branches replaced: rank of the solved system MEASURED at a
+//      root to rounding, and the mode of its kernel named.
 //  (c) not_certified: a perturbed state, and a flowing pipe declared stagnant (ADR 0070 §6).
 //      null: a run without a certificate solve writes max_scaled_residual null (D48).
-//  Cost per residual and per Jacobian is reported (ADR 0068 §1).
+//  (d) The T-junction of test_jct_split with a volume node (ADR 0085 §1): solved and certified
+//      through NetworkSteady, against the closed form of the junction relations within the
+//      first-order bound, rank regular, null transient.
+//  Cost per residual and per Jacobian is reported (ADR 0068 §1). The comparison of a network
+//  loop with SlabSteady (the loop of test_steady_loop) is open: it needs the pipe sources of P1
+//  (ADR 0085 §4, #179).
 
 #include <algorithm>
 #include <array>
@@ -22,7 +32,11 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <limits>
+#include <map>
+#include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -374,8 +388,9 @@ STDG_TEST(ring_certified_steady_state) {
   STDG_CHECK(spread_rel <= 4 * rel);
 }
 
-// (b) The ADR 0070 shape. MEASURED: the rank of the D17-scaled steady Jacobian at the certified
-// state with the replacement (must be regular, ADR 0070 §5) and without it (T8 Prop. 3.4).
+// (b) The ADR 0070 test shape (not M1 as such, ADR 0084). MEASURED: the rank of the D17-scaled
+// steady Jacobian at the certified state with the replacement (must be regular, ADR 0070 §5)
+// and without it (T8 Prop. 3.4).
 //
 // The surge line joins J horizontally, so at rest it holds the node pressure p_J; its
 // reservoir pressure is p_J of the certified state of the network without it (stage 1), so the
@@ -408,12 +423,76 @@ struct M1Shape {
     steady::SteadyDriver drv(ctx(), sys);
     rep = drv.continuation(w);
     std::printf("  continuation (%zu pipes): %s, %ld pseudo steps (%ld rejected), Newton %ld, Krylov %ld, residuals "
-                "%ld; certificate of the solved system %s\n",
+                "%ld; certificate of the solved system %s, max |G|/(gamma_n T) %.3e\n",
                 nt.num_pipes(), steady::to_string(rep.status), rep.pseudo_steps, rep.rejected_steps, rep.counts.newton,
-                rep.counts.krylov, rep.counts.residuals, steady::to_string(rep.certificate.status));
+                rep.counts.krylov, rep.counts.residuals, steady::to_string(rep.certificate.status),
+                rep.certificate.max_scaled_residual);
   }
   [[nodiscard]] real p_J() const { return (gam_gas - 1) * w[sys.node_offset(nt.node_index("J")) + 1]; }
 };
+
+/// Stage 1 and stage 2 of the test shape, solved once for the tests that use its root.
+M1Shape& m1_root() {
+  static std::unique_ptr<M1Shape> m = [] {
+    M1Shape s1(false, 0);
+    s1.solve();
+    STDG_CHECK(s1.rep.status == steady::Status::certified);
+    const real pR = s1.p_J();
+    std::printf("  stage 1: p_J %.17g Pa\n", pR);
+    auto r = std::make_unique<M1Shape>(true, pR);
+    r->solve();
+    STDG_CHECK(r->rep.status == steady::Status::certified);
+    return r;
+  }();
+  return *m;
+}
+
+std::size_t pipe_index(const net::Network& nw, const std::string& name) {
+  for (std::size_t p = 0; p < nw.pipes.size(); ++p)
+    if (nw.pipes[p].name == name) return p;
+  throw std::runtime_error("no pipe " + name);
+}
+
+/// Name of unknown i of `sys` (pipe element component coefficient, or node rho / E).
+std::string unknown_name(const net::Network& nw, const Net& nt, const Sys& sys, std::size_t i) {
+  for (std::size_t p = 0; p < nt.num_pipes(); ++p) {
+    const std::size_t o = sys.pipe_offset(p), len = static_cast<std::size_t>(nt.pipe(p).elements()) * 3 * (N + 1);
+    if (i >= o && i < o + len) {
+      const std::size_t rel = i - o;
+      return nw.pipes[p].name + " e" + std::to_string(rel / (3 * (N + 1))) + " c" + std::to_string((rel / (N + 1)) % 3) +
+             " a" + std::to_string(rel % (N + 1));
+    }
+  }
+  for (std::size_t j = 0; j < nt.nodes().size(); ++j)
+    if (sys.node_offset(j) != Sys::npos && (i == sys.node_offset(j) || i == sys.node_offset(j) + 1))
+      return nt.node(j).name + (i == sys.node_offset(j) ? " rho" : " E");
+  return "border " + std::to_string(i);
+}
+
+void print_mode(const char* what, const net::Network& nw, const Net& nt, const Sys& sys, const steady::RankReport& r) {
+  std::printf("  v_min %s, largest components:", what);
+  for (const auto i : r.largest_components) {
+    const auto iu = static_cast<std::size_t>(i);
+    std::printf(" %s (%.3f)", unknown_name(nw, nt, sys, iu).c_str(), r.singular_vector[iu]);
+  }
+  std::printf("\n");
+}
+
+/// The four tests of ADR 0082 and the per-branch report of ADR 0082 §7.
+void print_certificate(const steady::NetworkCertificate& nc) {
+  std::printf("  (a) unmodified: %s, max |G|/(gamma_n T) %.3e; (b) solved: %s, s = %.3e; (c) rank: evaluated %d, "
+              "deficient %d, sigma_min %.3e (ratio %.3e); (d) B %.3e, available %d, stagnant %d => %s\n",
+              steady::to_string(nc.unmodified.status), nc.unmodified.max_scaled_residual,
+              steady::to_string(nc.solved.status), nc.solved.max_scaled_residual, nc.rank.evaluated, nc.rank.deficient,
+              nc.rank.sigma_min, nc.rank.ratio, nc.stagnation.factor, nc.stagnation.available(),
+              nc.stagnation.stagnant(), steady::to_string(nc.certificate.status));
+  for (const auto& b : nc.stagnation.branches)
+    std::printf("  stagnation %-12s max |u| %.3e m/s, bound %.3e m/s, ratio %.3e; s %.3e, sigma_min %.3e, gamma_n "
+                "%.3e (n %zu)\n",
+                b.id.c_str(), b.max_velocity, b.bound_velocity, b.ratio, nc.stagnation.scaled_residual,
+                nc.stagnation.sigma_min, nc.stagnation.gamma_n, nc.stagnation.dimension);
+  std::printf("  message: %s\n", nc.certificate.message.c_str());
+}
 
 STDG_TEST(stagnant_branches_regular_after_replacement) {
   {
@@ -426,16 +505,9 @@ STDG_TEST(stagnant_branches_regular_after_replacement) {
     const real jerr = jacobian_error(m.sys, w2);
     std::printf("  steady Jacobian with replaced rows: max |J - D| / uncertainty %.3e\n", jerr);
     STDG_CHECK(jerr <= 1);
-    report_cost("M1 shape, 6 pipes", m.sys, w2);
+    report_cost("test shape, 6 pipes", m.sys, w2);
   }
-  M1Shape s1(false, 0);
-  s1.solve();
-  STDG_CHECK(s1.rep.status == steady::Status::certified);
-  const real pR = s1.p_J();
-  std::printf("  stage 1: p_J %.17g Pa\n", pR);
-  M1Shape m(true, pR);
-  m.solve();
-  STDG_CHECK(m.rep.status == steady::Status::certified);
+  auto& m = m1_root();
   auto& w = m.w;
 
   // ADR 0070 §5: measured.
@@ -445,24 +517,7 @@ STDG_TEST(stagnant_branches_regular_after_replacement) {
   steady::SteadyDriver drv0(ctx(), m.plain);
   const auto r0 = drv0.rank_check(w);
   print_rank("without it (as drawn)", r0);
-  std::printf("  v_min without the replacement, largest components:");
-  for (const auto i : r0.largest_components) {
-    const auto iu = static_cast<std::size_t>(i);
-    std::string where = "?";
-    for (std::size_t p = 0; p < m.nt.num_pipes(); ++p) {
-      const std::size_t o = m.sys.pipe_offset(p), len = static_cast<std::size_t>(m.nt.pipe(p).elements()) * 3 * (N + 1);
-      if (iu >= o && iu < o + len) {
-        const std::size_t rel = iu - o;
-        where = m.nw.pipes[p].name + " e" + std::to_string(rel / (3 * (N + 1))) + " c" +
-                std::to_string((rel / (N + 1)) % 3) + " a" + std::to_string(rel % (N + 1));
-      }
-    }
-    for (std::size_t j = 0; j < m.nt.nodes().size(); ++j)
-      if (m.sys.node_offset(j) != Sys::npos && (iu == m.sys.node_offset(j) || iu == m.sys.node_offset(j) + 1))
-        where = m.nt.node(j).name + (iu == m.sys.node_offset(j) ? " rho" : " E");
-    std::printf(" %s (%.3f)", where.c_str(), r0.singular_vector[iu]);
-  }
-  std::printf("\n");
+  print_mode("without the replacement", m.nw, m.nt, m.sys, r0);
   STDG_CHECK(r1.evaluated && !r1.deficient && !r1.pivot_failure);
   STDG_CHECK(r0.evaluated && r0.deficient);
   // Each branch on its own: with only one of the two replaced the system is still singular.
@@ -477,19 +532,19 @@ STDG_TEST(stagnant_branches_regular_after_replacement) {
     STDG_CHECK(rp.evaluated && rp.deficient);
   }
 
-  // ADR 0070 §4 to §6: certificate on the unmodified residual, rank of the solved system,
-  // stagnation.
+  // ADR 0082 §1: the four tests at w, by probe; w is not changed.
+  const std::vector<real> before = w;
   const auto nc = m.sys.certify(ctx(), w);
-  std::printf("  certificate on the unmodified residual: %s in %ld solves, max |G|/(gamma_n T) %.3f; %s\n",
-              steady::to_string(nc.certificate.status), nc.certificate.calls, nc.certificate.max_scaled_residual,
-              nc.certificate.message.c_str());
-  std::printf("  stagnation bound factor %.3e (gamma_n %.3e, sigma_min %.3e)\n", nc.stagnation.factor,
-              nc.stagnation.gamma_n, nc.rank.sigma_min);
-  for (const auto& b : nc.stagnation.branches)
-    std::printf("  stagnation %-7s max |u| %.3e m/s, max |q1| / bound %.3e\n", b.id.c_str(), b.max_velocity,
-                b.max_scaled_velocity);
+  print_certificate(nc);
+  STDG_CHECK(w == before);
+  STDG_CHECK(nc.unmodified.status == steady::Status::certified);
+  STDG_CHECK(nc.solved.status == steady::Status::certified);
+  STDG_CHECK(nc.rank_regular);
+  STDG_CHECK(nc.stagnation.available() && nc.stagnation.stagnant());
   STDG_CHECK(nc.certificate.status == steady::Status::certified);
-  STDG_CHECK(nc.stagnation.stagnant());
+  STDG_CHECK(nc.certificate.calls == 2);
+  // After (b), s <= 1 at the certified state up to the rows below the largest of their group
+  // (ADR 0082 §5): reported.
   {
     // The declared temperatures hold in the branches; the ring carries flow at the feed
     // temperature.
@@ -501,10 +556,27 @@ STDG_TEST(stagnant_branches_regular_after_replacement) {
                 temperature(rho_b, rhoe)[0], qr[1] / qr[0], temperature(rho_r, rhoe_r)[0]);
     STDG_CHECK(std::abs(temperature(rho_b, rhoe)[0] - 315.0) <= 1e-9 * 315.0);
     STDG_CHECK(qr[1] / qr[0] > 1);
+    // ADR 0082 §7: the bound of every branch lies below the smallest of the largest |u| of
+    // the pipes not declared stagnant (else the test cannot tell a stagnant pipe from a
+    // flowing one in this shape).
+    real flowing = std::numeric_limits<real>::infinity();
+    const auto& x = cheb::cgl_nodes<N>();
+    for (const std::size_t p : {0u, 1u, 2u, 3u}) {
+      real mx = 0;
+      for (index_t e = 0; e < m.nt.pipe(p).elements(); ++e)
+        for (const real xi : x) {
+          const auto qq = m.sys.point(w, p, static_cast<std::size_t>(e), xi);
+          mx = std::max(mx, std::abs(qq[1] / qq[0]));
+        }
+      flowing = std::min(flowing, mx);
+    }
+    std::printf("  smallest largest |u| of the flowing pipes %.4f m/s\n", flowing);
+    for (const auto& b : nc.stagnation.branches) STDG_CHECK(b.bound_velocity < flowing);
   }
 
   // Null transient (ADR 0070 §4: the unmodified transient model): every slab returns at the
-  // initial guess (T8 Prop. 5.3).
+  // initial guess (T8 Prop. 5.3). The evaluations above left the network at the last evaluated
+  // state (accept(), docs/steady.md §10): load(w) first.
   m.sys.load(w);
   jct::NetworkStepper<Net> st(ctx(), m.nt);
   std::vector<real> U;
@@ -520,9 +592,149 @@ STDG_TEST(stagnant_branches_regular_after_replacement) {
   STDG_CHECK(slabs == 10 && returns == slabs);
 }
 
+// (b') ADR 0082 §8 (review B1): a state at the wrong branch temperature is not_certified, by
+// test (b). The reviewer's probe: rho_UH times 1.05 at fixed E_UH (the same pressure), i.e.
+// 300 K in UH against the declared 315 K. There s of the solved system is so large that B >= 1
+// as well, so (d) fails too (bound not available). A small temperature error (rho_UH times
+// 1 + 1e-9, 3.2e-7 K) is rejected by (b) alone.
+STDG_TEST(wrong_branch_temperature_not_certified) {
+  auto& m = m1_root();
+  const std::size_t oUH = m.sys.node_offset(m.nt.node_index("UH"));
+  for (const real f : {1.05, 1 + 1e-9}) {
+    std::vector<real> wx = m.w;
+    wx[oUH] *= f;
+    const real T_UH = temperature(wx[oUH], wx[oUH + 1])[0];
+    const auto nc = m.sys.certify(ctx(), wx);
+    std::printf("  rho_UH x %.9f: T_UH %.9f K (declared 315)\n", f, T_UH);
+    print_certificate(nc);
+    STDG_CHECK(nc.certificate.status == steady::Status::not_certified);
+    STDG_CHECK(nc.solved.status == steady::Status::not_certified && nc.solved.max_scaled_residual > 1);
+    STDG_CHECK(nc.unmodified.status == steady::Status::certified);
+    STDG_CHECK(nc.rank_regular);
+    if (f < 1.01) STDG_CHECK(nc.stagnation.stagnant());  // (b) alone
+    else STDG_CHECK(!nc.stagnation.available());
+  }
+}
+
+// (b'') ADR 0084 §1: the closed shape. The ring without feed and bleed, the surge line to the
+// reservoir the only pressure boundary, both branches replaced. The state is the root of the
+// test shape with the feed and bleed lines removed: at that root the feed and bleed fluxes at J
+// cancel (the same mass flow, the enthalpy of the ring), the pump placeholder does no work, so
+// it is a root of the closed shape to rounding (its scaled residual is reported). Argued
+// (PR #173): the temperature of the ring is undetermined without heat terms (a ring at another
+// temperature at the same p_J carries the flow that balances dp), so the solved system is
+// deficient, and its kernel is the ring temperature: the kernel the heat terms of P1 must
+// remove (ADR 0084 §2).
+std::string closed_shape_net(real pR) {
+  std::string s = R"(stdg-net 1
+gravity 0 0 -9.80665
+pipe P1
+  point 0 0 0
+  point 2 0 0
+  area const 0.02
+  degree 2
+  elements 3
+endpipe
+pipe P2
+  point 2 0 0
+  point 1 1 0
+  point 0 0 0
+  corner 1
+  area const 0.02
+  degree 2
+  elements 3
+endpipe
+pipe UHP
+  point 2 0 0
+  point 2 0 1.5
+  area const 0.005
+  degree 2
+  elements 3
+endpipe
+pipe SURGE
+  point 2 0 0
+  point 3 1 0
+  area const 0.005
+  degree 2
+  elements 3
+endpipe
+pump PU V=0.01 P2:end P1:start dp=500
+junction J V=0.01 P1:end k=0.6 P2:start k=0.4 UHP:start SURGE:start
+volume UH V=0.004 z=1.5 UHP:end
+)";
+  char buf[64];
+  std::snprintf(buf, sizeof buf, "%.17g", pR);
+  return s + "reservoir R SURGE:end p=" + buf + " T=300\n";
+}
+
+STDG_TEST(closed_shape_rank) {
+  auto& m = m1_root();
+  const auto nw = build(closed_shape_net(m.p_J()));
+  Net nt(nw, euler::ideal_gas{gam_gas}, gas_options());
+  steady::NetworkSteadyOptions opt;
+  opt.temperature = temperature;
+  opt.temperature_operation_count = temperature_ops;
+  opt.stagnant = {{"UHP/UH", {pipe_index(nw, "UHP")}, {nt.node_index("UH")}, 315.0},
+                  {"SURGE", {pipe_index(nw, "SURGE")}, {}, 300.0}};
+  const Sys sys(nt, opt);
+  // The state: every pipe and node of the closed shape from the root of the test shape.
+  std::vector<real> w(static_cast<std::size_t>(sys.size()));
+  for (std::size_t p = 0; p < nt.num_pipes(); ++p) {
+    const std::size_t q = pipe_index(m.nw, nw.pipes[p].name);
+    const std::size_t len = static_cast<std::size_t>(nt.pipe(p).elements()) * 3 * (N + 1);
+    std::copy_n(m.w.begin() + static_cast<std::ptrdiff_t>(m.sys.pipe_offset(q)), len,
+                w.begin() + static_cast<std::ptrdiff_t>(sys.pipe_offset(p)));
+  }
+  for (std::size_t j = 0; j < nt.nodes().size(); ++j)
+    if (sys.node_offset(j) != Sys::npos) {
+      const std::size_t k = m.nt.node_index(nt.node(j).name);
+      w[sys.node_offset(j)] = m.w[m.sys.node_offset(k)];
+      w[sys.node_offset(j) + 1] = m.w[m.sys.node_offset(k) + 1];
+    }
+  steady::SteadyDriver drv(ctx(), sys);
+  const real s = drv.scaled_residual(w);
+  const auto rk = drv.rank_check(w);
+  std::printf("  closed shape (%td unknowns): solved-system max |G|/(gamma_n T) at the state %.3e\n", sys.size(), s);
+  print_rank("closed shape, both replaced", rk);
+  print_mode("of the closed shape", nw, nt, sys, rk);
+  STDG_CHECK(s <= 1);  // a root to rounding
+  STDG_CHECK(rk.evaluated);
+  if (rk.deficient) {
+    // The mode, by its share of |v_min|^2 (D17-scaled unknowns): the ring (P1, P2, PU, J) by
+    // component, and the branches.
+    std::array<real, 3> ring{};
+    real branches = 0, total = 0;
+    for (std::size_t i = 0; i < w.size(); ++i) {
+      const real v2 = rk.singular_vector[i] * rk.singular_vector[i];
+      total += v2;
+      const std::string nm = unknown_name(nw, nt, sys, i);
+      const bool ring_pipe = nm.rfind("P1 ", 0) == 0 || nm.rfind("P2 ", 0) == 0;
+      const bool ring_node = nm.rfind("PU ", 0) == 0 || nm.rfind("J ", 0) == 0;
+      if (ring_pipe) ring[static_cast<std::size_t>(nm[nm.find(" c") + 2] - '0')] += v2;
+      else if (ring_node) ring[nm.back() == 'o' ? 0 : 2] += v2;  // "rho" or "E"
+      else branches += v2;
+    }
+    std::printf("  deficient; share of |v_min|^2: ring mass %.6f, ring momentum %.6f, ring energy %.6f, branches "
+                "%.3e\n",
+                ring[0] / total, ring[1] / total, ring[2] / total, branches / total);
+    // The mode: the density of the ring at fixed energy per volume, i.e. at fixed pressure, so
+    // the temperature of the ring (with the momentum that keeps rho u^2, the loss balance of
+    // dp, fixed); the branches do not take part.
+    STDG_CHECK((ring[0] + ring[1]) / total > 0.99);
+    STDG_CHECK(ring[0] > ring[1]);
+    STDG_CHECK(branches / total < 1e-6);
+  } else {
+    // Regular: the argument is wrong, and test (b) runs on the closed shape (ADR 0084 §1).
+    const auto c = drv.probe(w);
+    std::printf("  regular: test (b) on the closed shape %s, s %.3e\n", steady::to_string(c.status),
+                c.max_scaled_residual);
+    STDG_CHECK(c.status == steady::Status::certified);
+  }
+}
+
 // (c) not_certified: a perturbed state (probe), and a flowing pipe declared stagnant: the
-// replaced system has a certified root, the unmodified residual there is not at round-off or
-// the branch carries flow, and the state is not_certified (ADR 0070 §4, §6).
+// replaced system has a certified root, the unmodified residual is at round-off there, and only
+// the stagnation bound rejects the state (ADR 0070 §6, ADR 0082 §8).
 STDG_TEST(not_certified_paths) {
   Ring r;
   auto b = ring_borders(r.nt, r.sys, r.w);
@@ -557,13 +769,21 @@ STDG_TEST(not_certified_paths) {
     std::printf("  P2 declared stagnant at %.6f K: replaced system %s\n", opt.stagnant[0].temperature,
                 steady::to_string(rep.status));
     STDG_CHECK(rep.status == steady::Status::certified);
-    const auto nc = wrong.certify(ctx(), v, b, {}, {});
-    std::printf("  certificate: %s (%s); P2 max |u| %.3e m/s, scaled %.3e\n", steady::to_string(nc.certificate.status),
-                nc.certificate.message.c_str(), nc.stagnation.branches[0].max_velocity,
-                nc.stagnation.branches[0].max_scaled_velocity);
+    // (a) on the unmodified residual with both borders; (b) to (d) on the solved system with
+    // its own border and multiplier.
+    // The energy total at v is set by the declared P2 temperature, not by the level of the
+    // start: the unmodified system's borders are taken at v (the closed ring has a root for
+    // every mass and energy total, T8 Prop. 3.2).
+    const auto bv = ring_borders(r.nt, r.sys, v);
+    const auto nc = wrong.certify(ctx(), v, bv, {}, {}, bm, drv.multipliers());
+    print_certificate(nc);
     STDG_CHECK(nc.certificate.status == steady::Status::not_certified);
-    STDG_CHECK(nc.certificate.calls >= 1);
-    STDG_CHECK(!nc.stagnation.stagnant());
+    STDG_CHECK(nc.certificate.calls == 2);
+    // ADR 0082 §8: by test (d) alone.
+    STDG_CHECK(nc.unmodified.status == steady::Status::certified);
+    STDG_CHECK(nc.solved.status == steady::Status::certified);
+    STDG_CHECK(nc.rank_regular);
+    STDG_CHECK(nc.stagnation.available() && !nc.stagnation.stagnant());
   }
 }
 
@@ -658,6 +878,203 @@ STDG_TEST(rejected_inputs) {
     std::printf("  time-dependent dp: %s\n", e.what());
   }
   STDG_CHECK(threw);
+}
+
+// (d) ADR 0085 §1: the T-junction of test_jct_split (PR #150) with a volume node J (V = 0.01),
+// solved by the continuation of NetworkSteady and certified, against the closed form of the
+// junction relations. The relations are written here (ADR 0085 §3: a copy of those of
+// tests/jct/test_jct_split.cpp until the follow-up of WP-NSS moves them into one header):
+// frictionless uniform pipes; isentropic inflow from the reservoir stagnation state; stagnation
+// pressure minus the form loss on each port equals p_J (a node at rest); H uniform (adiabatic
+// mixing); mass balance; subsonic outlets at their static pressure. Closed-form ideal-gas
+// thermodynamics, nested bisection, independent of the junction code. test_jct_split states
+// these for direct junctions (V = 0); with a volume node at rest the same relations hold at
+// the root (h_J = H, p_J the node pressure).
+namespace tee {
+
+constexpr real ex = gam_gas / (gam_gas - 1);
+
+real bisect(const std::function<real(real)>& f, real a, real b) {
+  real fa = f(a);
+  for (int it = 0; it < 400; ++it) {
+    const real mid = 0.5 * (a + b);
+    if (mid <= a || mid >= b) break;
+    const real fm = f(mid);
+    if ((fm > 0) == (fa > 0)) {
+      a = mid;
+      fa = fm;
+    } else {
+      b = mid;
+    }
+  }
+  return 0.5 * (a + b);
+}
+
+struct Uniform {
+  real rho, u, p;
+};
+
+/// Outflow from a node (p_J, H) through a port with loss k into a pipe that discharges at
+/// static pressure p_out: p_out (H/h)^ex = p_J - k rho u^2/2, h = H - u^2/2.
+Uniform branch_to_outlet(real pJ, real H, real k, real p_out) {
+  auto f = [&](real u) {
+    const real h = H - 0.5 * u * u, rho = ex * p_out / h;
+    return p_out * std::pow(H / h, ex) - pJ + 0.5 * k * rho * u * u;
+  };
+  const real us = std::sqrt(2 * (gam_gas - 1) * H / (gam_gas + 1));
+  const real u = bisect(f, 0.0, us);
+  const real h = H - 0.5 * u * u;
+  return {ex * p_out / h, u, p_out};
+}
+
+/// Isentropic inflow from the reservoir stagnation state (p_R, H) at velocity u.
+Uniform from_reservoir(real pR, real H, real u) {
+  const real h = H - 0.5 * u * u, p = pR * std::pow(h / H, ex);
+  return {ex * p / h, u, p};
+}
+
+real p0_of(const Uniform& s, real H) {
+  const real h = H - 0.5 * s.u * s.u;
+  return s.p * std::pow(H / h, ex);
+}
+
+struct ClosedForm {
+  std::map<std::string, Uniform> pipe;
+  real pJ = 0, H = 0;
+};
+
+/// R (1.05 bar, 300 K) -> A (0.1 m^2) -> J (k_in 0.5) -> B (0.06 m^2, k_out 1.0, 1.0 bar),
+/// C (0.05 m^2, k_out 2.0, 1.01 bar).
+ClosedForm closed_form() {
+  const real pR = 1.05e5, H = cp * 300;
+  ClosedForm cf;
+  auto solve_for = [&](real ua, bool fill) {
+    const auto a = from_reservoir(pR, H, ua);
+    const real pJ = p0_of(a, H) - 0.5 * a.rho * ua * ua * 0.5;
+    const auto b = branch_to_outlet(pJ, H, 1.0, 1.0e5);
+    const auto c = branch_to_outlet(pJ, H, 2.0, 1.01e5);
+    if (fill) cf = {{{"A", a}, {"B", b}, {"C", c}}, pJ, H};
+    return 0.1 * a.rho * a.u - 0.06 * b.rho * b.u - 0.05 * c.rho * c.u;
+  };
+  solve_for(bisect([&](real u) { return solve_for(u, false); }, 1.0, 150.0), true);
+  return cf;
+}
+
+// The network of test_jct_split with J a volume node (V=0.01).
+const char* net_text = R"(stdg-net 1
+gravity 0 0 0
+pipe A
+  point 0 0 0
+  point 1 0 0
+  area const 0.1
+  degree 2
+  elements 2
+endpipe
+pipe B
+  point 1 0 0
+  point 2 0 0
+  area const 0.06
+  degree 2
+  elements 2
+endpipe
+pipe C
+  point 1 0 0
+  point 1 1 0
+  area const 0.05
+  degree 2
+  elements 2
+endpipe
+reservoir R A:start p=1.05e5 T=300
+junction J V=0.01 A:end k_in=0.5 B:start k_out=1.0 C:start k_out=2.0
+outflow OB B:end p=1.0e5 T=300
+outflow OC C:end p=1.01e5 T=300
+)";
+
+}  // namespace tee
+
+STDG_TEST(tee_junction_against_closed_form) {
+  const auto cf = tee::closed_form();
+  const auto nw = build(tee::net_text);
+  Net nt(nw, euler::ideal_gas{gam_gas}, gas_options());
+  const Sys sys(nt);
+  const euler::ideal_gas eos{gam_gas};
+  // Closed-form state in the unknowns of sys.
+  nt.set_initial(
+      [&](std::size_t p, real, const dg::svec<2>& a) {
+        const auto& s = cf.pipe.at(nw.pipes[p].name);
+        return euler::to_conservative(eos, s.rho, s.u, s.p, a[0]);
+      },
+      [&](std::size_t) { return std::array<real, 2>{tee::ex * cf.pJ / cf.H, cf.pJ}; });
+  const std::vector<real> wcf = start_w(nt, sys);
+  // Start: uniform 1 bar, 300 K, every pipe at half its closed-form velocity.
+  {
+    const real rho = p0 / (R_gas * 300);
+    nt.set_initial(
+        [&](std::size_t p, real, const dg::svec<2>& a) {
+          return euler::to_conservative(eos, rho, 0.5 * cf.pipe.at(nw.pipes[p].name).u, p0, a[0]);
+        },
+        [&](std::size_t) { return std::array<real, 2>{rho, p0}; });
+  }
+  std::vector<real> w = start_w(nt, sys);
+  steady::SteadyDriver drv(ctx(), sys);
+  const auto rep = drv.continuation(w);
+  std::printf("  continuation: %s, %ld pseudo steps (%ld rejected), Newton %ld, Krylov %ld; certificate %s in %ld "
+              "solves, max |G|/(gamma_n T) %.3f\n",
+              steady::to_string(rep.status), rep.pseudo_steps, rep.rejected_steps, rep.counts.newton, rep.counts.krylov,
+              steady::to_string(rep.certificate.status), rep.certificate.calls, rep.certificate.max_scaled_residual);
+  STDG_CHECK(rep.status == steady::Status::certified);
+  const auto nc = sys.certify(ctx(), w);
+  STDG_CHECK(nc.certificate.status == steady::Status::certified);
+  const auto rk = drv.rank_check(w);
+  print_rank("(T-junction)", rk);
+  STDG_CHECK(rk.evaluated && !rk.deficient && !rk.pivot_failure);
+  // The first-order bound of ADR 0082 §4 / ADR 0085 §1: every D17-scaled unknown within
+  // sqrt(n) gamma_n (1 + s) / sigma_min of the exact root, s the scaled residual at w.
+  const real s = drv.scaled_residual(w);
+  const auto n = w.size();
+  const real rel = std::sqrt(static_cast<real>(n)) * rk.gamma_n * (1 + s) / rk.sigma_min;
+  std::vector<real> Um(n);
+  sys.magnitude(w, Um);
+  real worst = 0;
+  std::size_t at = 0;
+  for (std::size_t i = 0; i < n; ++i) {
+    const real d = std::abs(w[i] - wcf[i]) / (rel * Um[i]);
+    if (d > worst) {
+      worst = d;
+      at = i;
+    }
+  }
+  std::printf("  bound: sqrt(n) gamma_n (1 + s) / sigma_min = %.3e (n %zu, s %.3e, sigma_min %.3e, gamma_n %.3e)\n", rel,
+              n, s, rk.sigma_min, rk.gamma_n);
+  std::printf("  max |w - w_closed form| / (bound U) %.3e at %s (|dw| %.3e, U %.3e)\n", worst,
+              unknown_name(nw, nt, sys, at).c_str(), std::abs(w[at] - wcf[at]), Um[at]);
+  // Per quantity: mid-element mass flux of every pipe and p_J.
+  for (std::size_t p = 0; p < nt.num_pipes(); ++p) {
+    const auto& c = cf.pipe.at(nw.pipes[p].name);
+    const auto q = sys.point(w, p, 0, 0.0);
+    const real A = nw.pipes[p].mesh.area.front();
+    std::printf("  %s: rho u closed form %.12e, NetworkSteady %.12e (relative %.2e)\n", nw.pipes[p].name.c_str(),
+                c.rho * c.u, q[1] / A, std::abs(q[1] / A - c.rho * c.u) / (c.rho * c.u));
+  }
+  const real pJ = (gam_gas - 1) * w[sys.node_offset(nt.node_index("J")) + 1];
+  std::printf("  p_J closed form %.9f Pa, NetworkSteady %.9f Pa (relative %.2e)\n", cf.pJ, pJ,
+              std::abs(pJ - cf.pJ) / cf.pJ);
+  STDG_CHECK(worst <= 1);
+
+  // Null transient at the initial guess (T8 Prop. 5.3).
+  sys.load(w);
+  jct::NetworkStepper<Net> st(ctx(), nt);
+  std::vector<real> U;
+  long slabs = 0, returns = 0;
+  for (int k = 0; k < 10; ++k) {
+    const auto rr = st.step(0.01, U);
+    STDG_CHECK(rr.converged());
+    if (!rr.converged()) break;
+    ++slabs;
+    returns += rr.stats.initial_guess_returns;
+  }
+  std::printf("  null transient: %ld slabs of 0.01 s, %ld returns at the initial guess\n", slabs, returns);
+  STDG_CHECK(slabs == 10 && returns == slabs);
 }
 
 int main() { return stdg::test::run_all(); }
