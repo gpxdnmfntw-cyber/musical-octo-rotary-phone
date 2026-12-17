@@ -16,6 +16,7 @@ D15 (Chebyshev only), D16 (KINSOL defaults), D17 (scaling), D18 (break flow), D1
 | `critical_flow.hpp` | Critical-flow junction row of D18 (ii); `ChebyshevSurface` for G_c(p_0, h_0) |
 | `network.hpp` | `EulerNetwork<E, N>`: network residual, exact Jacobian, D17 hooks, conservation diagnostics |
 | `solve.hpp` | `NetworkStepper`: one KINSOL solve per slab with D17 scaling and the L1-E preconditioner |
+| `pump_work.hpp` | `PumpWork`: the interface of a pump model (pressure rise and power as first-order jets, prescribed speed); the model is `stdg::pump` ([pump.md](pump.md), P2) |
 | `jct.hpp` | Umbrella header |
 
 ## 1. Network statements and junction models
@@ -24,7 +25,8 @@ D15 (Chebyshev only), D16 (KINSOL defaults), D17 (scaling), D18 (break flow), D1
 |---|---|---|
 | `volume V= [z=]` | volume node, T6 Def 4.1(iii) | `rho_J`, `E_J = rho_J e_J`: degree-N series in tau |
 | `junction V= [z=]` | volume node (T6 decision 1: a node carries its physical volume; #68 item 1; D65) | as volume |
-| `pump V= [z=] c_s c_d dp=` | placeholder: volume node (T6 §8.4: "a pump is a volume node; a volume is required") with the pressure rise `dp(t)` in row (M) of the discharge port | as volume |
+| `pump V= [z=] curves= ... speed= c_s c_d` | homologous pump (P2, ADR 0068 §3): volume node with rho_J g H(Q) in row (M) of the discharge port, Q = mdot_d/rho_J from that port's star state, and the hydraulic power in the energy balance; model from `stdg::pump` through `NetworkOptions::pump_model` ([pump.md](pump.md)) | as volume |
+| `pump V= [z=] c_s c_d dp=` | placeholder, a test device: volume node (T6 §8.4: "a pump is a volume node; a volume is required") with the pressure rise `dp(t)` in row (M) of the discharge port | as volume |
 | `junction` without `V=`, with `NetworkOptions::direct_junctions` | direct junction, V = 0 (T6 Def 4.1 with V = 0), for verification at flow only | `rho_J`, `E_J` at the gt = 2N+2 padded tau-nodes |
 | `reservoir p= T=`, `outflow p= T=` | open end, D18 (i) | none |
 | `wall`, `massflow mdot= T=` | the L1-B boundary conditions `EulerWall`, `EulerMassFlowInlet` | none |
@@ -39,8 +41,8 @@ physical and is taken from the adjoining pipes, so the class G totals do not cha
 `app/apr1400/primary.net` gives the RCPs the DCD pump volume (3.26 m^3, plant.kv, G3; the legs
 keep G6) and JSURGE the tee volume A D = 0.95354 m^3 of T6, taken from the two hot-leg pipes
 (G5 unchanged).
-The pump placeholder stands in for the homologous pump of WP-PUMP (PR #114) and carries no
-shaft work into the energy balance. Reservoir and outflow statements give a temperature (`outflow` requires `T=`, the backflow
+The pump placeholder is a test device (ADR 0065 §2) and carries no shaft work into the
+energy balance; the homologous pump does (P2, [pump.md](pump.md)). Reservoir and outflow statements give a temperature (`outflow` requires `T=`, the backflow
 state);
 `NetworkOptions::density_from_temperature(p, T)` supplies the density until the EOS has a
 temperature (L2), and `massflow_density(T)` the inflow density of a massflow boundary.
@@ -72,7 +74,10 @@ into the pipe), with the pipe trace q and the node state (p_J, h_J, rho_J):
 - **(C)** `p* - p - rho c (u* - u) = 0`: the characteristic leaving the pipe.
 - **(M)** `p_0(w*) - p_Ji - dp + K (A/A_ref)^2 rho^ u*|u*|/2 = 0`: stagnation pressure of the
   star state against the node, with K = k_out for u* > 0 and k_in otherwise (D33: each
-  coefficient with its reference area; derivative in K exact, `loss_derivative`).
+  coefficient with its reference area; derivative in K exact, `loss_derivative`). dp is the
+  pressure rise of a pump on its discharge port: the placeholder's dp(t), or rho_J g H of the
+  pump model at the port's own outward mass flow n A rho^ u* (a function of the star state,
+  so part of the local solve and of its derivatives).
 - The star density is upwinded along the u-characteristic: u* > 0 `rho^ = rho(p*, H_Ji - u*^2/2)`,
   `H* = H_Ji`; u* <= 0 `rho^` on the isentrope of the pipe trace, `H* = h(rho^, p*) + u*^2/2`.
 - **Elevation** (T6 §3.4): with `dphi = phi_port - phi_node` the node is seen at the port as
@@ -207,7 +212,7 @@ The L1-E preconditioner tests (`tests/precond`) are unchanged and pass.
   dt = 0.2 s, 4 at dt = 0.1 s). Under D54, with the field taken over the whole solve, the
   quiet pipe shares the factor of the active rows.
 - One degree N per network (run input); no friction (not part of the L1-B Euler law); pump placeholder without
-  shaft work; the energy of a pipe with gravity is conserved only to truncation error
+  shaft work; homologous pump with prescribed speed only (shaft row before RT1); the energy of a pipe with gravity is conserved only to truncation error
   (dg-systems.md §1), the node rule above conserves it exactly.
 - Water enters as the L1-A stiffened gas; IF97 needs `rho(p, h)` and the isentrope in closed or
   surrogate form (L2).
