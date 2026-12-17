@@ -108,13 +108,14 @@ STDG_TEST(primary_net_applies_the_rulings_of_issue_89) {
     STDG_CHECK(c.relative <= 1e-9);  // primary.net prints 10 significant digits
   }
   STDG_CHECK(reservoir_rows == 2);
-  // B6 (ADR 0071 s3): one degree, TUBES at h_max 0.6, and h_max/2 doubles the elements.
+  // B6 (ADR 0071 s3): one degree, TUBES at h_max 0.6, and h_max/2 doubles the elements (up to one
+  // element lost to rounding in each of the pieces, whose ends are the ends of the heated length).
   const net::Network fine = load_m1_network(net_file, 4, 0.5);
   for (const char* t : {"TUBES1", "TUBES2"}) {
     const auto& p = nw.pipes[nw.pipe_index(t)];
     STDG_CHECK(p.mesh.n() == 5);
     for (std::size_t e = 0; e < p.num_elements(); ++e) STDG_CHECK(p.mesh.h(e) <= 0.6 * (1 + 4 * u));
-    STDG_CHECK(fine.pipes[fine.pipe_index(t)].num_elements() >= 2 * p.num_elements() - 3);
+    STDG_CHECK(fine.pipes[fine.pipe_index(t)].num_elements() >= 2 * p.num_elements() - 4);
   }
   // ADR 0070 s2: the two declared stagnant branches with their class I temperatures.
   const auto sb = stagnant_branches(nw, opt);

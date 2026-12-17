@@ -124,6 +124,13 @@ struct M1Options {
   /// Degree M of the homologous fit, the input of the M1 case (ADR 0071 s7, ruling B11); the
   /// input report of ADR 0031 s8 also gives 2M = 256.
   std::size_t pump_fit_order = 128;
+  /// Trial EOS of the first solve: a table of format v1 (data/eos/if97_surrogate_B.txt; the gate
+  /// EOS, P6 of ADR 0068, is not in this tree). Empty: no solve is attempted. A solve with the
+  /// trial EOS never completes the inventory (the gate verdict stays FAIL).
+  std::string eos_table;
+  /// Steady state of the trial solve (binary, one double per unknown): read if the file exists
+  /// (the continuation is then skipped), written after the continuation. Empty: neither.
+  std::string state_file;
   /// Operating flow ratio v = Q/Q_R of the pump input report: the DCD state is at 91.7 % of
   /// the rated flow (ADR 0023 E1, ADR 0031 E3).
   real pump_flow_ratio = 0.917;
@@ -199,6 +206,7 @@ struct M1Run {
   steady::Evidence evidence;
   bool steady_state_run = false;  ///< step 5 ran
   std::string message;            ///< why step 5 did not run, or its outcome
+  std::string trial_report;       ///< report of the trial solve (empty if none was made)
 };
 
 /// Steps 1-6 of the file comment. Does not write the results file.

@@ -71,19 +71,27 @@ struct PipePoint {
 };
 
 /// The wall-heat slot (ADR 0068 §2.2): q'_w [W/m] into the fluid as one scalar-templated
-/// function of the pipe state q = (A rho, A rho u, A rho E), the local geometry, the slot's
-/// stationary fields f and its parameters theta. It must accept X = real, euler::dual<n> and std::complex<real> (the
-/// law differentiates it; complex for verification). `operation_count` is its D17 count.
-template <class W>
+/// function of the law's EOS, the pipe state q = (A rho, A rho u, A rho E), the local geometry,
+/// the slot's stationary fields f and its parameters theta. The EOS is the law's own
+/// (`EulerLaw::eos`), so that one instance serves the pipe and its slot (review of #178, open
+/// point for #153 B2). The slot must accept X = real, euler::dual<3> (the Jacobian dS/dq),
+/// euler::dual<1> (the parameter derivative dS/dtheta_k) and std::complex<real> (complex-step
+/// verification): the law differentiates it with all of them. `operation_count` is its D17
+/// count.
+template <class W, class E>
 concept WallHeat = requires {
   { W::n_fields } -> std::convertible_to<std::size_t>;
   { W::n_params } -> std::convertible_to<std::size_t>;
   { W::operation_count } -> std::convertible_to<long>;
-} && requires(const W& w, const std::array<real, 3>& q, const PipePoint& g, const svec<W::n_fields>& f,
-              const std::array<real, W::n_params>& th, const std::array<euler::dual<3>, 3>& qd,
-              const std::array<euler::dual<3>, W::n_params>& thd) {
-  { w.heat(q, g, f, th) } -> std::same_as<real>;
-  { w.heat(qd, g, f, thd) } -> std::same_as<euler::dual<3>>;
+} && requires(const W& w, const E& eos, const std::array<real, 3>& q, const PipePoint& g,
+              const svec<W::n_fields>& f, const std::array<real, W::n_params>& th,
+              const std::array<euler::dual<3>, 3>& qd3, const std::array<euler::dual<3>, W::n_params>& thd3,
+              const std::array<euler::dual<1>, 3>& qd1, const std::array<euler::dual<1>, W::n_params>& thd1,
+              const std::array<std::complex<real>, 3>& qc, const std::array<std::complex<real>, W::n_params>& thc) {
+  { w.heat(eos, q, g, f, th) } -> std::same_as<real>;
+  { w.heat(eos, qd3, g, f, thd3) } -> std::same_as<euler::dual<3>>;
+  { w.heat(eos, qd1, g, f, thd1) } -> std::same_as<euler::dual<1>>;
+  { w.heat(eos, qc, g, f, thc) } -> std::same_as<std::complex<real>>;
 };
 
 /// The empty slot.
@@ -91,13 +99,13 @@ struct NoWallHeat {
   static constexpr std::size_t n_fields = 0;
   static constexpr std::size_t n_params = 0;
   static constexpr long operation_count = 0;
-  template <class X>
-  [[nodiscard]] X heat(const std::array<X, 3>& /*q*/, const PipePoint& /*g*/, const svec<0>& /*f*/,
-                       const std::array<X, 0>& /*th*/) const {
+  template <class E, class X>
+  [[nodiscard]] X heat(const E& /*eos*/, const std::array<X, 3>& /*q*/, const PipePoint& /*g*/,
+                       const svec<0>& /*f*/, const std::array<X, 0>& /*th*/) const {
     return X(0.0);
   }
 };
-static_assert(WallHeat<NoWallHeat>);
+static_assert(WallHeat<NoWallHeat, euler::stiffened_gas>);
 
 /// Field indices of EulerSourceLaw (the slot's fields follow at `wall_fields`).
 enum SourceField : std::size_t {
@@ -110,7 +118,7 @@ enum SourceField : std::size_t {
   wall_fields = 6,
 };
 
-template <euler::Eos E, euler::Viscosity V = euler::constant_viscosity, WallHeat W = NoWallHeat>
+template <euler::Eos E, euler::Viscosity V = euler::constant_viscosity, WallHeat<E> W = NoWallHeat>
 struct EulerSourceLaw {
   static constexpr std::size_t m = 3;
   static constexpr std::size_t n_wall_fields = W::n_fields;
@@ -218,7 +226,7 @@ struct EulerSourceLaw {
       for (std::size_t i = 0; i < n_wall_fields; ++i) f[i] = a[wall_fields + i];
       std::array<X, n_wall_params> th{};
       for (std::size_t j = 0; j < n_wall_params; ++j) th[j] = param(parameters.wall[j], parameters.wall_value[j]);
-      S[2] = S[2] + wall.heat(q, PipePoint{A, a[hydraulic_diameter_field]}, f, th);
+      S[2] = S[2] + wall.heat(base.eos, q, PipePoint{A, a[hydraulic_diameter_field]}, f, th);
     }
     return S;
   }

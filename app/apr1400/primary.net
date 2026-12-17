@@ -117,7 +117,11 @@ pipe TUBES1
   fit_tol 1e-5
   break_at 7.98
   break_at 12.71438
-  area const 2.944716
+  # equal-area pieces: their edges are element boundaries, and the ends of the heated length 19.391 m
+  # (ADR 0069 s3, U10; unheated 0.65169 m at each end) are where the wall term jumps
+  area piece 0 0.65169 const 2.944716
+  area piece 0.65169 20.04269 const 2.944716
+  area piece 20.04269 end const 2.944716
   dh 0.016916
   degree 4     # N = 4 for the whole network (ADR 0066, ADR 0071 s3)
   h_max 0.6    # ADR 0071 s3 (ruling B6 on #89); the gate is judged at h_max/2 (T8 R12)
@@ -173,7 +177,11 @@ pipe TUBES2
   fit_tol 1e-5
   break_at 7.98
   break_at 12.71438
-  area const 2.944716
+  # equal-area pieces: their edges are element boundaries, and the ends of the heated length 19.391 m
+  # (ADR 0069 s3, U10; unheated 0.65169 m at each end) are where the wall term jumps
+  area piece 0 0.65169 const 2.944716
+  area piece 0.65169 20.04269 const 2.944716
+  area piece 20.04269 end const 2.944716
   dh 0.016916
   degree 4     # N = 4 for the whole network (ADR 0066, ADR 0071 s3)
   h_max 0.6    # ADR 0071 s3 (ruling B6 on #89); the gate is judged at h_max/2 (T8 R12)

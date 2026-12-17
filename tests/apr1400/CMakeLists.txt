@@ -3,12 +3,15 @@
 # network junctions (WP-JCT).
 if(TARGET stdg::steady AND TARGET stdg::precond_kinsol AND TARGET stdg::pump)
   add_library(stdg_apr1400_m1 STATIC ${PROJECT_SOURCE_DIR}/app/apr1400/m1/m1.cpp
-                                     ${PROJECT_SOURCE_DIR}/app/apr1400/m1/walls.cpp)
+                                     ${PROJECT_SOURCE_DIR}/app/apr1400/m1/walls.cpp
+                                     ${PROJECT_SOURCE_DIR}/app/apr1400/m1/model.cpp)
   target_include_directories(stdg_apr1400_m1 PUBLIC ${PROJECT_SOURCE_DIR}/app/apr1400/m1)
   target_link_libraries(stdg_apr1400_m1 PUBLIC stdg stdg_net stdg_if97 stdg::dg stdg::precond_kinsol stdg::steady
                                                stdg::pump)
   add_executable(apr1400_m1 ${PROJECT_SOURCE_DIR}/app/apr1400/m1/main.cpp)
   target_link_libraries(apr1400_m1 PRIVATE stdg_apr1400_m1)
+  add_executable(apr1400_m1_probe ${PROJECT_SOURCE_DIR}/app/apr1400/m1/probe.cpp)
+  target_link_libraries(apr1400_m1_probe PRIVATE stdg_apr1400_m1)
 
   stdg_add_test(test_apr1400_m1 SOURCES test_apr1400_m1.cpp LIBS stdg_apr1400_m1 LABELS apr1400)
   target_compile_definitions(test_apr1400_m1 PRIVATE STDG_SOURCE_DIR="${PROJECT_SOURCE_DIR}")

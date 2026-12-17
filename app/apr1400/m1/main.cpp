@@ -29,6 +29,8 @@ int main(int argc, char** argv) {
       else if (a == "--plant") opt.plant_path = value();
       else if (a == "--out") out = value();
       else if (a == "--pump-table") opt.pump_table = value();
+      else if (a == "--eos-table") opt.eos_table = value();
+      else if (a == "--state-file") opt.state_file = value();
       else if (a == "--degree") opt.degree = std::stoi(value());
       else if (a == "--pump-fit-order") opt.pump_fit_order = static_cast<std::size_t>(std::stoul(value()));
       else throw std::invalid_argument("unknown argument " + a);
@@ -38,7 +40,7 @@ int main(int argc, char** argv) {
     }
   }
   if (opt.net_path.empty() || opt.plant_path.empty() || out.empty()) {
-    std::fprintf(stderr, "usage: apr1400_m1 --net FILE --plant FILE --out FILE [--pump-table FILE] [--degree N] [--pump-fit-order M]\n");
+    std::fprintf(stderr, "usage: apr1400_m1 --net FILE --plant FILE --out FILE [--pump-table FILE] [--eos-table FILE [--state-file FILE]] [--degree N] [--pump-fit-order M]\n");
     return 2;
   }
   try {

@@ -2,6 +2,7 @@
 
 #include "m1.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
@@ -21,6 +22,8 @@
 #include "stdg/net/parse.hpp"
 #include "stdg/pump/homologous.hpp"
 #include "stdg/pump/input_report.hpp"
+#include "model.hpp"
+#include "stdg/dg/euler_source_law.hpp"
 #include "walls.hpp"
 
 namespace stdg::apr1400 {
@@ -283,17 +286,18 @@ std::vector<Component> component_inventory(const net::Network& nw, const M1Optio
 #endif
   out.push_back({"steady residual of a pipe network with declared stagnant branches (steady::NetworkSteady)",
                  "every class P and C quantity; certificate; calibration; null transient", network_steady,
-                 "header stdg/steady/network_steady.hpp present: " + std::string(network_steady ? "yes" : "no"),
-                 "P3 of ADR 0068 (WP-NSS, #168); stagnant rows by ADR 0070 s3"});
+                 "header stdg/steady/network_steady.hpp present: " + std::string(network_steady ? "yes" : "no") +
+                     "; M1Model (model.hpp) builds it on primary.net with the D83 accessors",
+                 "P3 of ADR 0068 (WP-NSS, #173, #184); stagnant rows by ADR 0070 s3"});
   // P1: sources in the pipes of a network (friction, form loss, prescribed heat, wall slot).
-  constexpr bool law_sources = dg::EulerLaw<euler::stiffened_gas>::has_source;
+  constexpr bool law_sources = dg::WallHeat<dg::NoWallHeat, euler::stiffened_gas>;
   out.push_back({"pipe law with sources in network pipes: friction, form loss, prescribed linear heat rate, "
                  "wall heat slot",
                  "A9-A17, B4.p, B6.p, C1-C5, the six loss parameters; every temperature, A8, A18, A19, F1, H_SECONDARY",
                  law_sources,
-                 "dg::EulerLaw<E>::has_source = " + std::string(law_sources ? "true" : "false") +
-                     " (the law jct::EulerNetwork is built on)",
-                 "P1 of ADR 0068 (#166)"});
+                 "dg::EulerSourceLaw with the wall slot over any EOS and scalar (real, dual<1>, complex): " +
+                     std::string(law_sources ? "yes" : "no"),
+                 "P1 of ADR 0068 (#166, #178)"});
   // This pull request: what fills the two heat slots (ADR 0069).
   out.push_back({"core heat rate and steam generator wall term in their steady limit (B1, B2)",
                  "every temperature, A8, A18, A19, F1, H_SECONDARY", true,
@@ -320,14 +324,13 @@ std::vector<Component> component_inventory(const net::Network& nw, const M1Optio
   }
   out.push_back({"pump curve set INAC 2015 (U4)", "pump head at the operating flow, shaft power", table_ok, table_note,
                  "P7 of ADR 0068: the user (D30, D31); absent in hosted CI"});
-  // P1 (concept and generic model) and P6 (the EOS of the gate).
-  constexpr bool eos_ok = JunctionThermo<eos::surrogate_a::euler_eos>;
-  out.push_back({"IF97-class water EOS in junction and port thermodynamics",
-                 "every temperature (tolerance 0.33 K), volumetric flows, A8", eos_ok,
-                 "jct::thermo_of(surrogate_a::euler_eos) exists: " + std::string(eos_ok ? "yes" : "no") +
-                     " (only the closed-form stiffened gas has one)",
-                 "P1 of ADR 0068 (#166: port-thermodynamics concept, generic model); P6 (#125 and the L2 gate: the EOS "
-                 "of the gate)"});
+  // P6: the EOS of the gate. The generic junction thermodynamics exist (P1), the gate EOS does not.
+  out.push_back({"IF97 water EOS of the gate (the EOS the gate is judged with)",
+                 "every temperature (tolerance 0.33 K), volumetric flows, A8", false,
+                 "not in this tree (#125, the L2 gate). A trial EOS, candidate (B) of data/eos/if97_surrogate_B.txt "
+                 "(table format v1), runs through the generic junction thermodynamics and is selected with "
+                 "--eos-table; it is not the gate EOS",
+                 "P6 (#125 and the L2 gate)"});
   // This pull request: the pressurizer boundary (ADR 0070 s1).
   const std::size_t pz = nw.node_index("PZR");
   const bool pzr_boundary = pz != net::npos && nw.nodes[pz].kind == net::NodeKind::reservoir;
@@ -413,6 +416,122 @@ std::vector<StagnantBranch> stagnant_branches(const net::Network& nw, const M1Op
 
 // ------------------------------------------------------------------------- driver
 
+// First solve with the trial EOS (opt.eos_table): the continuation at the initial parameters
+// with KINSOL defaults, the certificate of ADR 0082 (a) to (d) with the rank and the stagnation
+// bound, the rank of the system as drawn, and the quantities of targets.json. The inventory is
+// not complete (P6, P7), so the verdict stays FAIL: the results file carries these figures, the
+// outcome and the message say why they are not a gate result.
+static void trial_solve(M1Run& run, const M1Options& opt, const PlantData& plant) {
+  std::ostringstream o;
+  char buf[512];
+  M1Model m(opt, plant, opt.eos_table);
+  solver::Context ctx;
+  const auto theta = m.initial_theta();
+  auto w = m.initial_state();
+  o << m.eos_description() << "\n";
+  std::snprintf(buf, sizeof buf, "unknowns %zu, EOS operation count of the network %ld\n", m.unknowns(),
+                m.operation_count());
+  o << buf;
+  steady::Status stage1_status = steady::Status::failed;
+  bool have_state = false;
+  if (!opt.state_file.empty()) {
+    std::ifstream in(opt.state_file, std::ios::binary);
+    if (in) {
+      in.read(reinterpret_cast<char*>(w.data()), static_cast<std::streamsize>(w.size() * sizeof(real)));
+      have_state = static_cast<std::size_t>(in.gcount()) == w.size() * sizeof(real);
+      if (have_state) o << "state read from " << opt.state_file << " (continuation not repeated)\n";
+    }
+  }
+  if (!have_state) {
+    auto s1 = m.stage1(ctx, w, theta);
+    w = std::move(s1.w);
+    const auto& r = s1.report;
+    stage1_status = r.status;
+    std::snprintf(buf, sizeof buf,
+                  "stage 1 (continuation, KINSOL defaults): %s, %ld pseudo steps (%ld rejected), Newton %ld, "
+                  "residuals %ld, Krylov %ld; max scaled residual %.3e\n",
+                  steady::to_string(r.status), r.pseudo_steps, r.rejected_steps, r.counts.newton, r.counts.residuals,
+                  r.counts.krylov, r.certificate.max_scaled_residual);
+    o << buf;
+    if (!opt.state_file.empty()) {
+      std::ofstream out(opt.state_file, std::ios::binary);
+      out.write(reinterpret_cast<const char*>(w.data()), static_cast<std::streamsize>(w.size() * sizeof(real)));
+    }
+  }
+  auto nc = m.certify(ctx, w, theta);
+  auto cert_line = [&](const char* tag, const steady::Certificate& c) {
+    std::snprintf(buf, sizeof buf, "  %-34s %s, max scaled residual %.3e, %ld calls\n", tag,
+                  steady::to_string(c.status), c.max_scaled_residual, c.calls);
+    o << buf;
+    if (!c.message.empty()) o << "      " << c.message << "\n";
+  };
+  o << "Certificate of ADR 0082\n";
+  cert_line("(a) unmodified residual probe", nc.unmodified);
+  cert_line("(b) solved system probe", nc.solved);
+  std::snprintf(buf, sizeof buf,
+                "  (c) rank of the solved system: %s, sigma_min %.6e, sigma_max %.6e, ratio %.3e, gamma_n %.3e\n",
+                !nc.rank.evaluated ? "not evaluated" : (nc.rank.deficient ? "DEFICIENT" : "regular"),
+                nc.rank.sigma_min, nc.rank.sigma_max, nc.rank.ratio, nc.rank.gamma_n);
+  o << buf;
+  const auto& sg = nc.stagnation;
+  std::snprintf(buf, sizeof buf,
+                "  (d) stagnation bound: B = %.6e (n = %zu, gamma_n %.3e, s = %.3e, sigma_min %.6e): %s\n", sg.factor,
+                sg.dimension, sg.gamma_n, sg.scaled_residual, sg.sigma_min,
+                sg.stagnant() ? "every declared branch at or below the bound"
+                              : (sg.available() ? "a branch exceeds the bound" : "bound not available (B >= 1 or not finite)"));
+  o << buf;
+  for (const auto& b : sg.branches) {
+    std::snprintf(buf, sizeof buf, "      branch %-12s max|u| %.3e m/s, bound velocity %.3e m/s, ratio %.3e\n",
+                  b.id.c_str(), b.max_velocity, b.bound_velocity, b.ratio);
+    o << buf;
+  }
+  cert_line("certificate (a) to (d)", nc.certificate);
+  // Smallest max|u| over the pipes that are not declared (ADR 0082 s7).
+  const auto& declared = m.stagnant_pipe_names();
+  std::string smallest;
+  real smallest_u = std::numeric_limits<real>::infinity();
+  for (const auto& [name, u] : m.pipe_max_velocity(w)) {
+    if (std::find(declared.begin(), declared.end(), name) != declared.end()) continue;
+    if (u < smallest_u) {
+      smallest_u = u;
+      smallest = name;
+    }
+  }
+  std::snprintf(buf, sizeof buf, "  smallest max|u| over the undeclared pipes: %.4e m/s (%s)\n", smallest_u,
+                smallest.c_str());
+  o << buf;
+  o << "Rank evidence (D84), dense SVD of the D17-scaled Jacobian\n";
+  for (const auto& e : m.rank(ctx, w, theta, true)) {
+    const auto& r = e.report;
+    std::snprintf(buf, sizeof buf,
+                  "  %s\n      n %zu, %s, sigma_min %.6e, sigma_max %.6e, ratio %.3e, gamma_n %.3e, sigma_min/gamma_n "
+                  "%.3e\n",
+                  e.what.c_str(), e.dimension, !r.evaluated ? "not evaluated" : (r.deficient ? "DEFICIENT" : "regular"),
+                  r.sigma_min, r.sigma_max, r.ratio, r.gamma_n, r.gamma_n > 0 ? r.sigma_min / r.gamma_n : 0.0);
+    o << buf;
+    if (r.deficient && !r.largest_components.empty()) {
+      o << "      largest components of the singular vector:";
+      for (std::size_t i = 0; i < r.largest_components.size() && i < 8; ++i)
+        o << " " << r.largest_components[i] << " (" << r.singular_vector[static_cast<std::size_t>(r.largest_components[i])]
+          << ")";
+      o << "\n";
+    }
+  }
+  o << "Quantities (targets.json ids, si_unit)\n";
+  for (const auto& [id, v] : m.quantities(w, theta)) {
+    std::snprintf(buf, sizeof buf, "  %-8s %.8g\n", id.c_str(), v);
+    o << buf;
+    run.evidence.quantities.emplace_back(id, v);
+  }
+  run.evidence.certificate = nc.certificate;
+  run.evidence.outcome = steady::Status::failed;
+  run.steady_state_run = true;
+  run.message = "TRIAL solve, not a gate result: the inventory is incomplete (P6 gate EOS, P7 pump table); stage 1 "
+                "status " + std::string(have_state ? "(state read from file)" : steady::to_string(stage1_status)) +
+                "; certificate " + steady::to_string(nc.certificate.status);
+  run.trial_report = o.str();
+}
+
 M1Run run_m1(const M1Options& opt) {
   M1Run run;
   const PlantData plant = PlantData::load(opt.plant_path);
@@ -469,6 +588,8 @@ M1Run run_m1(const M1Options& opt) {
   for (const auto& c : run.components)
     if (!c.available) missing += (missing.empty() ? "" : "; ") + c.name + " [" + c.supplied_by + "]";
   if (!inventory_complete(run.components)) {
+    if (!opt.eos_table.empty()) trial_solve(run, opt, plant);
+    if (run.steady_state_run) return run;
     // D48: no certificate solve was made; the results file says so and carries the outcome.
     ev.outcome = steady::Status::failed;
     ev.certificate.status = steady::Status::not_certified;
@@ -535,6 +656,7 @@ std::string report(const M1Run& run) {
   }
   o << "\nPump input report (ADR 0031 s8; M = 128 is the M1 input, 2M = 256 reported, ADR 0071 s7)\n";
   o << (run.pump_input_report.empty() ? std::string("  not made: no pump table (P7)\n") : run.pump_input_report);
+  if (!run.trial_report.empty()) o << "\nTrial solve\n" << run.trial_report;
   o << "\nsteady state: " << (run.steady_state_run ? "run" : "not run") << "\n  " << run.message << "\n";
   return o.str();
 }
