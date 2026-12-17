@@ -20,7 +20,7 @@ Per layer (layer definitions and gates: PLAN.md §3). "Merged" means merged into
 | L7 Components | Started early | Merged: the reactor coolant pump (`stdg::pump`): homologous head and torque curves as Chebyshev series in Suter form, shaft dynamics in the time-DG slab, the pump volume node of T6 §8.4 for single-phase stiffened-gas fluid; the generic PWR pump set (INAC 2015, not APR1400 data) is read from a user-supplied file (D30, D31; instructions in `data/pump/`). Not yet coupled to the DG pipes (needs the port-flux face of L1-B). Pressurizer, steam generators, safety injection tanks, valves, trips: not started |
 | L8 and later | Not started | No code |
 
-Theory manual (`docs/theory/`): chapters T1–T8 are merged (T6 junctions and critical flow, T7 analytic Jacobians and Chebyshev-structured preconditioners, T8 steady states, pseudo-transient continuation, calibration equations). Decision D17 (solver scaling) is adopted (PLAN.md §1, ADR 0017) and implemented in `stdg::solver` (`scaling.hpp`, PTC mass, initial-guess counter), `stdg::euler` (`magnitude`), `stdg::precond` (`SlabScaling`) and `stdg::dg` (`SlabSystem`); the L1-B system slab adopts it after #67. The convergence rule of D24 (ADR 0024: `KIN_STEP_LT_STPTOL` is converged only if KINSOL's residual test holds at the returned iterate, otherwise `step_tolerance` or `stalled`) is implemented in the KINSOL wrapper. Decision D19 (admissibility, `in_table`/`extended`/`invalid` semantics, $\alpha_{\min}$) is adopted (ADR 0019). Decision D24 (what a converged KINSOL solve is, recovery after a failed slab, steady-state certificate) is adopted (ADR 0024).
+Theory manual (`docs/theory/`): chapters T1–T8 are merged (T6 junctions and critical flow, T7 analytic Jacobians and Chebyshev-structured preconditioners, T8 steady states, pseudo-transient continuation, calibration equations). T9 (wall boiling, two-phase wall friction and interphase closures) is a draft in review (PR #120). Decision D17 (solver scaling) is adopted (PLAN.md §1, ADR 0017) and implemented in `stdg::solver` (`scaling.hpp`, PTC mass, initial-guess counter), `stdg::euler` (`magnitude`), `stdg::precond` (`SlabScaling`) and `stdg::dg` (`SlabSystem`); the L1-B system slab adopts it after #67. The convergence rule of D24 (ADR 0024: `KIN_STEP_LT_STPTOL` is converged only if KINSOL's residual test holds at the returned iterate, otherwise `step_tolerance` or `stalled`) is implemented in the KINSOL wrapper. Decision D19 (admissibility, `in_table`/`extended`/`invalid` semantics, $\alpha_{\min}$) is adopted (ADR 0019). Decision D24 (what a converged KINSOL solve is, recovery after a failed slab, steady-state certificate) is adopted (ADR 0024).
 
 First application goal: the APR1400 full-power steady state within 1 % of the DCD, as defined in `app/apr1400/validation/steady-state.md`; the path to it is in `docs/roadmap-dcd-steady.md`. No plant model exists yet. Design decisions are taken and recorded by the decision authority (PLAN.md D20, `docs/decisions/`).
 
@@ -37,6 +37,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `include/stdg/euler/` | Quasi-1D single-phase Euler kernels: state, EOS concept, fluctuations, element residual, dual numbers; wall friction and form losses (`friction.hpp`, `source_kernel.hpp`) |
 | `include/stdg/bn/` | n-phase Baer–Nunziato kernels: state, per-phase EOS concept, fluctuations, relaxation sources, law, element residual, monitors, surrogate adapter, slab indicators (`slab_report.hpp`) |
 | `include/stdg/net/` | Pipe network input format, topology, components, boundary conditions, time series |
+| `include/stdg/jct/` | Junctions and volume nodes of single-phase pipe networks: port kernels (T6), critical-flow junction and open end (D18), `EulerNetwork` (network residual, exact Jacobian, D17 hooks), `NetworkStepper` (KINSOL per slab) |
 | `include/stdg/precond/` | Network preconditioner: block-line LU with low-rank couplings, junction Schur complement, reuse, D17 per-slab scaling (`slab_scaling.hpp`) |
 | `include/stdg/pump/` | Pump component: homologous Chebyshev curves (`homologous.hpp`), pump model and shaft time-DG rows (`pump.hpp`), pump volume node `PumpNode<Nt>` (`node.hpp`), input report (`input_report.hpp`), scalar helpers for exact Jacobians and complex step (`scalar.hpp`) |
 | `include/stdg/steady/` | Steady-state driver (WP-SS): steady residual of a slab (`slab_steady.hpp`), pseudo-transient continuation, D24 certificate, staged calibration and rank check (`driver.hpp`), null transient (`null_transient.hpp`), WP-ACC results file (`evidence.hpp`) |
@@ -57,6 +58,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `src/steady/` | Steady-state driver and results-file writer |
 | `tests/` | Test harness (`tests/test_util.hpp`) and one directory of tests per module (`tests/<module>/`; the directory name is the `ctest` label), including `tests/bn/` |
 | `benchmarks/eos/` | EOS benchmark harness (`bench_eos`) and report script |
+| `benchmarks/perf/` | WP-PERF harness (`bench_perf`): unit costs per element and slab costs with and without preconditioner reuse; run by the workflow `perf.yml`, which reports and never gates |
 | `cmake/Sundials.cmake` | Fetches and builds the pinned SUNDIALS; defines `stdg::sundials` |
 | `tools/ci/` | `local_ci.sh`, the definition of the CI legs (run by the hosted workflow, optional locally); `merge_ready.sh`, the steward's merge loop; `preflight.py`, the author self-check; checks `check_chebyshev_only.py` (D15), `check_readme_sync.py` (README entries), `gen_decision_index.py` (decision index) |
 | `tools/decay_heat/` | Generator for the decay-heat data files (see its README) |
@@ -73,7 +75,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `prototypes/python/` | P0 Python reference prototype of the space-time DG and its recorded results |
 | `docs/` | Documentation; see the index below |
 | `docs/decisions/` | Architecture decision records |
-| `docs/theory/` | Theory manual T1–T5, T8, the L1-D design note `L1D-robustness.md`, and `checks/`, the Python scripts that check the derivations |
+| `docs/theory/` | Theory manual T1–T5, T8, T9, the L1-D design note `L1D-robustness.md`, and `checks/`, the Python scripts that check the derivations |
 | `docs/verification/` | Verification case definitions (`L1.md`) |
 | `docs/eos/` | EOS benchmark protocol; surrogate table format v1 (`table-format.md`) |
 | `docs/examples/` | Example input files (`docs/examples/net/`: networks) |
@@ -114,6 +116,7 @@ Theory checks (not part of the C++ build or of ctest):
 python3 -m venv .venv && .venv/bin/pip install sympy numpy mpmath scipy
 .venv/bin/python docs/theory/checks/t5_run_all.py
 .venv/bin/python docs/theory/checks/t8_run_all.py
+.venv/bin/python docs/theory/checks/t9_all.py   # needs iapws
 ```
 
 Some scripts import further packages (for example `iapws` in the T3 checks); install what a script reports as missing. See [docs/theory/README.md](docs/theory/README.md).
@@ -147,6 +150,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md#ci-of-record-and-the-merge-rule).
   - [T3 IF97 Chebyshev surrogates](docs/theory/T3-if97-surrogates.md)
   - [T4 point kinetics, decay heat, poisoning](docs/theory/T4-point-kinetics.md)
   - [T5 radial conduction](docs/theory/T5-radial-conduction.md)
+  - [T9 wall boiling, wall friction and interphase closures](docs/theory/T9-closures.md)
   - [T8 steady states, pseudo-transient continuation, calibration equations](docs/theory/T8-steady-state.md)
   - [L1-D troubled-cell detection and subcell fallback](docs/theory/L1D-robustness.md) (design note with proofs)
 - [docs/roadmap-dcd-steady.md](docs/roadmap-dcd-steady.md): roadmap to the APR1400 DCD steady state (gates M1 and M2, work packages, dependencies); decisions D21 and D22.
@@ -161,6 +165,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md#ci-of-record-and-the-merge-rule).
 - [docs/friction.md](docs/friction.md): single-phase wall friction, form losses and water transport properties (WP-FRIC).
 - [docs/net-format.md](docs/net-format.md): network input format `stdg-net 1` (L1-C); examples in [docs/examples/net/](docs/examples/net/).
 - [docs/precond.md](docs/precond.md): network preconditioner (L1-E).
+- [docs/jct.md](docs/jct.md): junctions, volume nodes, open ends and critical-flow junctions of single-phase pipe networks (WP-JCT).
 - [docs/pump.md](docs/pump.md): pump component (WP-PUMP): homologous curves, shaft, pump volume node, adapter requirements.
 - [docs/steady.md](docs/steady.md): steady-state driver: continuation to the steady root, certificate, staged calibration, null transient, results file (WP-SS).
 - [docs/kinetics.md](docs/kinetics.md): point kinetics, decay heat and poisoning (L2b-PK).

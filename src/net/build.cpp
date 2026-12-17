@@ -226,6 +226,42 @@ void check_series_positive(const NodeSpec& n, const char* key, Diag& d) {
                       " must stay positive (minimum " + fmt(lo) + ")");
 }
 
+/// A pump is either the homologous pump of issue #68 item 3 (curves=<key>, constant positive
+/// rated data H_R, Q_R, omega_R, rho_R and one of tau_R, eta_R, prescribed speed=<series>;
+/// ADR 0068 §3.3) or the dp=<series> placeholder, a test device (ADR 0065 §2).
+void check_pump(const NodeSpec& n, Diag& d) {
+  static const std::array<const char*, 7> rated{"H_R", "Q_R", "omega_R", "rho_R", "tau_R", "eta_R", "speed"};
+  const std::string who = "pump '" + n.name + "'";
+  const bool dp = n.params.count("dp") > 0, hom = !n.curves.empty();
+  if (dp == hom) {
+    d.err(n.line, who + " needs exactly one of curves=<key> (homologous pump) and dp=<series> (placeholder)");
+    return;
+  }
+  if (dp) {
+    for (const char* k : rated)
+      if (n.params.count(k))
+        d.err(n.line, who + ": " + k + "= belongs to a homologous pump (curves=<key>), not to the dp= placeholder");
+    return;
+  }
+  for (const char* k : {"H_R", "Q_R", "omega_R", "rho_R"}) {
+    const auto it = n.params.find(k);
+    if (it == n.params.end()) {
+      d.err(n.line, who + " needs " + k + "=<number> (rated data)");
+    } else if (!it->second.is_constant() || !(it->second.value(0) > 0)) {
+      d.err(n.line, who + ": " + k + " must be a positive constant");
+    }
+  }
+  const bool tau = n.params.count("tau_R") > 0, eta = n.params.count("eta_R") > 0;
+  if (tau == eta) {
+    d.err(n.line, who + " needs exactly one of tau_R=<N m> and eta_R=<rated efficiency>");
+  } else {
+    const TimeSeries& s = n.params.at(tau ? "tau_R" : "eta_R");
+    if (!s.is_constant() || !(s.value(0) > 0))
+      d.err(n.line, who + ": " + (tau ? "tau_R" : "eta_R") + " must be a positive constant");
+  }
+  if (!n.params.count("speed")) d.err(n.line, who + " needs speed=<series> (prescribed shaft speed, rad/s)");
+}
+
 }  // namespace
 
 Network build_network(const NetworkSpec& spec) {
@@ -267,6 +303,7 @@ Network build_network(const NetworkSpec& spec) {
     p.name = ps.name;
     p.line = ps.line;
     p.roughness = ps.roughness;
+    p.multiplicity = ps.multiplicity;
     if (ps.points.size() < 2 || ps.area.empty() || ps.degree < 1) {
       d.err(ps.line, "pipe '" + ps.name + "': needs >= 2 points, an area law and degree >= 1");
       net.pipes.push_back(std::move(p));
@@ -315,6 +352,7 @@ Network build_network(const NetworkSpec& spec) {
     n.line = ns.line;
     n.params = ns.params;
     n.volume = ns.volume;
+    n.curves = ns.curves;
     const std::size_t nc = ns.connections.size();
     auto want = [&](std::size_t lo, std::size_t hi) {
       if (nc < lo || nc > hi)
@@ -338,7 +376,7 @@ Network build_network(const NetworkSpec& spec) {
         break;
       case NodeKind::pump:
         want(2, 2);
-        req("dp");
+        check_pump(ns, d);
         break;
       case NodeKind::reservoir:
         want(1, 1);
@@ -353,6 +391,7 @@ Network build_network(const NetworkSpec& spec) {
       case NodeKind::outflow:
         want(1, 1);
         if (req("p")) check_series_positive(ns, "p", d);
+        if (req("T")) check_series_positive(ns, "T", d);  // backflow state (ruling on #87, item 9)
         break;
       case NodeKind::wall: want(1, 1); break;
     }
@@ -437,7 +476,9 @@ Network build_network(const NetworkSpec& spec) {
       c.angle_deg = cs.angle_deg ? *cs.angle_deg : (k == 0 ? 0.0 : angle_deg(c.axis_from_node, c0.axis_from_node));
     }
     n.z = ns.z ? *ns.z : zsum / static_cast<real>(n.connections.size());
-    if (n.kind == NodeKind::junction) {  // gap between the ends: reported, not rejected (D16)
+    // Gap between the ends of a junction without volume: reported, not rejected (D16). A
+    // junction with V= is a volume node and may sit at an offset, like volumes and pumps.
+    if (n.kind == NodeKind::junction && !(ns.volume > 0)) {
       for (std::size_t a = 0; a < n.connections.size(); ++a)
         for (std::size_t b = a + 1; b < n.connections.size(); ++b) {
           const auto& ca = net.connections[n.connections[a]];
@@ -503,6 +544,26 @@ Network build_network(const NetworkSpec& spec) {
     c.element = p.first_element + (c.end == End::start ? 0 : p.num_elements() - 1);
   }
   return net;
+}
+
+
+Network build_network(const NetworkSpec& spec, const BuildOptions& opt) {
+  if (opt.degree <= 0) return build_network(spec);
+  if (opt.degree > 32)
+    throw NetworkError(std::vector<Diagnostic>{{spec.source, 0, "network degree must be an integer in [1, 32]"}});
+  NetworkSpec s = spec;
+  std::vector<std::string> notes;
+  for (auto& p : s.pipes)
+    if (p.degree != opt.degree) {
+      notes.push_back(spec.source + ":" + std::to_string(p.line) + ": pipe '" + p.name + "': degree " +
+                      std::to_string(p.degree) + " ignored, network degree " + std::to_string(opt.degree) +
+                      " (run input)");
+      p.degree = opt.degree;
+    }
+  Network n = build_network(s);
+  n.degree = opt.degree;
+  n.notes.insert(n.notes.end(), notes.begin(), notes.end());
+  return n;
 }
 
 }  // namespace stdg::net

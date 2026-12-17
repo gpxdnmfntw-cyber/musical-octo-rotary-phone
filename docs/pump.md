@@ -7,7 +7,7 @@ This module implements the reactor coolant pump of T6 §8.4 (merged). It has fou
 - the pump volume node `PumpNode<Nt>`, a `net::NodeCondition` with exact Jacobian blocks;
 - an interface for two-phase degradation (interface only).
 
-The pump node is single phase. The fluid is a stiffened gas (ideal gas included). It is not yet coupled to the DG pipes; see "Adapter for PR #67" below.
+The pump node is single phase. The fluid is a stiffened gas (ideal gas included). The pump is coupled to the DG pipes as a node model of `jct::EulerNetwork`; see "The pump in the network" below (P2, issue #167). `PumpNode` with star unknowns is the earlier, uncoupled form (ADR 0063, ADR 0068 §3.4).
 
 ## Why a separate module
 
@@ -170,7 +170,66 @@ Pointwise derivatives come from forward-mode `euler::dual<13>`. The curves, √ 
 
 `operation_count()` gives the declared n of γ_n for the residual-scale floor.
 
+## The pump in the network (P2, `network_pump.hpp`)
+
+Rulings: #87 item 7 and #89 (P2); ADR 0063 (star states condensed, ADR 0031 §4 amended), ADR 0065 (a pump is a volume node with `V=`), ADR 0068 §3. Design brief: issue #167.
+
+**What the pump adds to a volume node.** The pump is a volume node of `jct::EulerNetwork`. Its mass and energy balances, the condensed star states of its two ports and the port fluxes are those of every volume node (jct.md §2). The pump enters at two places:
+
+- Row (M) of the discharge port (slot 1) receives the pressure rise ρ_J g H(a, v). It is evaluated at Q = ṁ_d/ρ_J, where ṁ_d = n A ρ̂ u\* is the outward mass flow from the discharge port's own star state (ADR 0031 §5). The head is therefore part of the local star solve of ADR 0063 and of its implicit-function derivatives.
+- The energy balance of the node receives the hydraulic power τ_hyd ω, with τ_hyd = τ_R (ρ_J/ρ_R) r² W_B (ADR 0031 §6), at every padded τ-node. The friction torque does not enter the fluid (ADR 0031 §7).
+
+The suction port and the mass balance are unchanged. In a steady state the power that the head row delivers, ρ_J g H Q, together with the rest of τ_hyd ω, leaves with the discharge enthalpy.
+
+**Interface (ADR 0068 §3.1, §3.2).** `stdg::jct` holds no pump formula. It defines `jct::PumpWork` (`jct/pump_work.hpp`), which has four members:
+
+- the prescribed speed ω(t);
+- the pressure rise as a first-order jet, the value with ∂/∂ṁ_d, ∂/∂ρ_J and ∂/∂ω;
+- the power, as the same kind of jet;
+- the declared operation count.
+
+`jct` lifts a jet to its scalar type with `lift2` (real, `dual`, complex step). This is the same convention by which the homologous series already enter the kernels (`scalar.hpp`), so the Jacobian stays exact.
+
+`pump::NetworkPump` implements the interface. `pump::pressure_rise<T>` and `pump::hydraulic_power<T>` are templated on the scalar, and a jet is their `dual<3>` evaluation. The head in metres is converted with `PumpModel::gravity` (standard gravity), whatever the gravity vector of the network.
+
+`EulerNetwork<E, N>` keeps its template signature. A pump node holds a `shared_ptr<const PumpWork>` from `NetworkOptions::pump_model`. `pump::network_pump_model(curves)` supplies that factory: it maps the statement's `curves=` key to the run's fitted curves, and reads the rated data and the speed series from the statement (net-format.md).
+
+**Input (ADR 0068 §3.3, #68 item 3).** The statement is:
+
+    pump <name> V= curves=<key> H_R= Q_R= omega_R= rho_R= tau_R=|eta_R= speed=<series> c_suction c_discharge
+
+The builder rejects the following:
+
+- missing rated data;
+- rated data that are not positive constants;
+- both or neither of `tau_R` and `eta_R`;
+- both or neither of `curves=` and `dp=`.
+
+The network rejects a `curves=` pump without `pump_model`, and the factory rejects an unknown key. The key, not a path, is in the file. The run reads the user's table and fits it at its degree M, which has no default (D30, ADR 0031 §1, §8). Under ADR 0053 §2 this fit is offline: a model package holds the coefficients. The `dp=` placeholder stays as a test device with a volume (ADR 0065 §2).
+
+**Speed.** The speed is prescribed now (M1, M2). The shaft row follows before RT1: the speed becomes one more series of node unknowns, with I dω/dt = τ_m − τ_hyd − τ_fr as its row, a field of its own (ADR 0064 §4). The jets already carry ∂/∂ω, so the interface does not change.
+
+**Real time, D17.** The head and the torque are explicit Chebyshev evaluations of fixed degree M, so no loop is added (ADR 0052 §4, ADR 0053 §2). `operation_count()` declares 6(M + 1) + 40 operations. The acceptance level of the star solve adds γ of that count times |ρ_J g H|. Otherwise the star solve keeps its bounds and its round-off test. In speed mode the pump adds no unknowns, magnitudes or residual groups.
+
+**Cost** (`test_pump_network`, `cost_per_residual_and_jacobian`). This is the open test network: 3 pipes, a volume and the pump, N = 2, ideal gas, GCC 13 RelWithDebInfo, on a shared machine.
+
+| Curves | Residual | Jacobian |
+|---|---|---|
+| M = 128, homologous pump | 0.29 ms | 1.0 ms |
+| `dp=` placeholder | 0.15 to 0.16 ms | 0.78 to 0.89 ms |
+
+The difference is the series evaluations. The residual evaluates them in every star-solve iteration, at every padded τ-node.
+
+**Not yet.**
+
+- The shaft row.
+- Retiring `PumpNode` (ADR 0068 §3.4). This needs the coastdown case, which needs the shaft row, and the cooler of `test_pump_loop`, which needs the heat source of P1.
+- Pump statements in `app/apr1400/primary.net`. These are data of PR #153.
+- The admissibility line in the run log (ADR 0031 §9), which comes with the driver.
+
 ## Adapter for PR #67, and what #68 must provide
+
+*Superseded by the network coupling above (ADR 0063, ADR 0068 §3); kept for `PumpNode`.*
 
 **What PR #67 must provide.** Conservation over the network (T6 Prop. 4.2) needs the pipe face at a port to use exactly the flux the node balances: the face fluctuation must be f(q) − f(q*) with f(q*) at the same Mt + 1 padded τ nodes. Concretely:
 
@@ -211,7 +270,16 @@ It replaces the `dp=` placeholder. `PumpNodeConfig` is the target of that input.
 | `test_pump_loop` | steady single loop (pump + friction pipe + cooler), KINSOL defaults, D17 scaling with u = DBL_EPSILON, slabs to t = 319 s | Q = 6.2260 vs analytic 6.2235 m³/s: 4.0e-4 against the first-order bound M² + Δρ/ρ = 1.3e-3; mass identity 6e-16; efficiency 0.80; ṁ(H_d − H_s) = shaft work to 4.0e-10 |
 | | coastdown, ω = ω₀/(1 + kω₀t), homologous flow, slab-end order | Nt = 1: 2.97, Nt = 2: 4.78 (2Nt + 1 = 5); Nt = 3 below Nt = 2 at the KINSOL floor (3.9e-10) |
 
-All tests run on the synthetic characteristic; none needs the INAC file. The unit round-off of D17 (γ_n and u^(1/3)) is u = DBL_EPSILON, as in SUNDIALS (`SUN_UNIT_ROUNDOFF`) and in the kinetics slab.
+| `test_pump_network` | pump jets (ρ g H, τ_hyd ω and their derivatives) against an independent closed form of the synthetic characteristic, differentiated by complex steps, all four quadrants | ≤ 7.5e-3 of γ_n times the term size |
+| | port kernel with the pump head: dual against complex step (gas and water, both orientations, forward and reverse flow) | ≤ 4.3e-2 of γ_n times the scale |
+| | exact network Jacobian against differences, all columns (reservoir, volume, homologous pump with a speed ramp, open end, gravity) | 6.1e-2 of the uncertainty |
+| | mass and energy, with the pump work, at random states | 4.6e-16 relative (mass); 1.7e-16 (energy) |
+| | head against flow at steady state, reservoir-pump-reservoir with the back pressure swept (v = 0.60 to 1.20), KINSOL defaults to a stationary slab | p₀(D) − p₀(S) = ρ_J g H(Q) to 3.2e-3 Pa of 5.8e5 to 9.2e5 Pa; bound: KINSOL's test on the pressure term size, 1.9e2 Pa |
+| | the same on the synthetic eight-octant table fitted at M = 128 | defect 3.1e-3 Pa; head ratio differs from the table interpolant by 4.0e-4 (fit error at the table points 1.6e-3) |
+| | net format: the pump statement and its errors | |
+| `test_pump_network_inac` | only with `-DSTDG_PUMP_INAC_FILE=...`, otherwise skipped: the steady head relation with the user's table at M = 128, and the distance to the table interpolant | |
+
+Apart from `test_pump_inac` and `test_pump_network_inac`, all tests run on the synthetic characteristic; none needs the INAC file. The unit round-off of D17 (γ_n and u^(1/3)) is u = DBL_EPSILON, as in SUNDIALS (`SUN_UNIT_ROUNDOFF`) and in the kinetics slab.
 
 **Notes on the loop test.**
 
@@ -225,6 +293,6 @@ All tests run on the synthetic characteristic; none needs the INAC file. The uni
 
 - Single phase, stiffened-gas thermodynamics. IF97 needs a backward p(h, s).
 - All ports are at the node elevation. The T6 §3.4 rule for ports at different elevations is not implemented.
-- Not yet coupled to the DG pipes: this needs the port-flux face of #67.
+- `PumpNode` (star unknowns) is not coupled to the DG pipes; the network pump of `network_pump.hpp` is (P2).
 - The fitting error of tabulated data converges at first order (see the table above).
 - The INAC set has no stated specific speed (see "Data"). The SHA-256 of a user file is checked by `tools/pump/homologous_data.py`, not by the C++ reader.

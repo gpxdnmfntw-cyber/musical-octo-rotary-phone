@@ -19,5 +19,6 @@ inline constexpr int kFormatVersion = 1;
 /// parse + build.
 [[nodiscard]] Network load_network(std::string_view text, std::string_view source = "<string>");
 [[nodiscard]] Network load_network_file(const std::string& path);
+[[nodiscard]] Network load_network_file(const std::string& path, const BuildOptions& opt);
 
 }  // namespace stdg::net

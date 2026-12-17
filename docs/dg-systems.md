@@ -80,12 +80,16 @@ Long natural-circulation transients should monitor it.
   The L1-A EOS concept has no temperature, so the network's $T$ is given as a density here; the
   conversion $T\to\rho$, and an isentropic reservoir, need the EOS layer (L2). Data are functions of
   $t$, e.g. a wrapped `net::TimeSeries`.
-- **Not in this class: junctions and nodes with their own unknowns.** A `net::NodeCondition` supplies a
-  ghost τ-series from the traces of *all* its connections and its node unknowns, and it adds node rows;
-  T6 / #68 make every junction a node with its volume. These attach in a follow-up through L1-E
-  (`precond::NetworkSolver`, `BlockLine` / `LowRank` attach blocks); issue #117. The slab side of that interface is: the end trace (`xi_trace` at $\xi=\mp1$, layout
-  `[variable][time degree]`), the end face residual from a given ghost τ-series, and the end element's
-  Jacobian with respect to its own trace and to the ghost.
+- **Port ends (WP-JCT, #87, #117).** Junctions and nodes with their own unknowns are not in this
+  class; `stdg::jct` ([jct.md](jct.md)) couples slabs through *port* ends. `set_port(side)` marks an
+  end as a port; `set_port_flux(side, F)` gives the port flux $f(q^*)$ at the padded τ-nodes
+  (layout `[c][k]`), and the end face then uses the full flux difference, $D=\Pi(f(q_{\rm in})-F)$ at
+  the start and $\Pi(F-f(q_{\rm in}))$ at the end, so pipe and node see the same flux (T6 Prop 4.2).
+  `end_trace(U, side)` (layout `[c][b]`), `tau_values()`, `tau_projection()`,
+  `port_flux_coupling(side, a, b, k)` and `end_fields(side)` give the network the trace, the τ-grid
+  maps, the projection of $F$ into the end element rows and the area and potential at the end; the
+  end element's Jacobian includes $\partial f(q_{\rm in})/\partial q_{\rm in}$, and the network adds
+  $\partial F/\partial$ trace and the node couplings.
 - `SystemSlab<Law, N, Mx, Mt>` (`include/stdg/dg/system_slab.hpp`) is a `SlabComponent`. It provides
   `residual`, exact `tangent` ($Jv$), `element_jacobian`, `element_coupling` (±1; zero at an open end;
   for $K=2$ periodic both sides name the same neighbour and its true block is their sum),
@@ -203,9 +207,9 @@ Measurements and open points: `docs/gates/L3.md`.
 
 ## 4. Limitations and open points
 
-- Junctions, volumes and two-port nodes (#68) attach through `net::NodeCondition` and L1-E in a
-  follow-up (#117). In tests with flow, $A$ is continuous across faces; area jumps appear only in rest tests
-  (T6).
+- Junctions, volumes and two-port nodes attach through port ends and `stdg::jct` (#87,
+  [jct.md](jct.md)); valves and the other #68 components are not yet modelled. In tests with flow, $A$ is
+  continuous across faces; area jumps appear only in rest tests (T6).
 - Smooth $A$ together with gravity: $Ap$ has degree $2N$, so the hydrostatic state is not in $V_N$ in
   conservative unknowns and is preserved only to truncation error. The rest tests use piecewise-constant
   $A$ with gravity, or smooth $A$ without gravity.

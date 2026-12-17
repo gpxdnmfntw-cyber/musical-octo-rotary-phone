@@ -163,6 +163,15 @@ KinsolSolver kin(ctx, sys.problem({Preconditioner::line, /*exact_jv=*/true}), op
   Couplings to other components are not in $T$. Components without `magnitude` keep their own
   `scaling()`; `ScalarSlab` keeps the L0 rule of §2 (unchanged). Cross-checked against
   `stdg::precond::SlabScaling` in `tests/verify/test_verify_lowmach.cpp`.
+- **Shared linearization and reuse (WP-PERF, issue #154).** The Jacobian the scaling assembles
+  at $u_0$ is kept, and KINSOL's first setup at bitwise the same $u_0$ factorizes it without
+  assembling again (line preconditioner; block-Jacobi when $T$ also comes from element blocks).
+  `ProblemOptions::scaling_source = held` takes $T$ from the unfactorized Jacobian of the last
+  preconditioner setup. Whether that is allowed is pending the ruling on #91. Reuse of the
+  factorization across slabs is `KinsolOptions::reuse` (docs/solver.md).
+  `invalidate_linearization()` drops the held linearizations when the system changes (dt,
+  flags); `march_subcell` calls it with `invalidate_preconditioner()` on every such change.
+  `linearization_stats()` counts assemblies; see `tests/dg/test_dg_linearization.cpp`.
 - `test_dg_solver.multi_component_system` solves an advection pipe ($N=3$) and a Burgers pipe
   ($N=2$) in one KINSOL vector and reproduces the separate solves to $10^{-13}$.
 
