@@ -11,6 +11,7 @@ Headers (all in `include/stdg/heat/`; `heat.hpp` includes everything):
 | `materials.hpp` | UO₂, Zircaloy, SS304, SS316, alloy 690, constant; sources below |
 | `closure.hpp` | Surface closures: the `SurfaceClosure` interface, `Adiabatic`, `Robin`, `WaterTransport` (adaptor to `stdg::eos::transport`), the free function `nusselt(Re, Pr, options)` with its monotonicity check, and `LiquidConvection` (single-phase liquid, correlation named per surface) |
 | `structure.hpp` | `Geometry` (layers, gaps), `RadialModel` (elements, exact operators, the templated spatial residual) |
+| `axial.hpp` | `AxialMesh`: the structure's curve (`geom::Centerline`), arc-length interval, axial elements, degree, station positions and measures (D51, ADR 0051) |
 | `coupling.hpp` | `FluidPort`: what a fluid component provides to the walls it wets |
 | `slab.hpp` | `TimeOps` (time operators and the padded time collocation), `HeatStructure`, a `dg::SlabComponent`: slab residual, exact Jacobian blocks, J v, D17 scaling, outputs for the fluid |
 
@@ -45,7 +46,7 @@ This section summarises T5 and says where the code deviates or adds to it.
 
 ## Coupling to the fluid (T5 §9)
 
-**Stations.** A structure has one radial wall per station. The stations are the fluid's collocation nodes, every CGL node of every axial element, including the duplicated face nodes. Their axial measures are the fluid's integral weights (`FluidPort::station_length`), so the total wall energy 2π Σ_s ℓ_s E_s and the total heat flow Σ_s ℓ_s P_s q''_s are integrals in the fluid's own quadrature. The fluid owns the numbering.
+**Stations.** The stations belong to the structure (D51, ADR 0051 §1). A structure is defined on a `geom::Centerline` and an interval [a, b] of its arc length, and owns its axial elements, its axial degree N_w ≥ 1 and its stations; `heat::AxialMesh` (`include/stdg/heat/axial.hpp`) holds the curve, the interval, the element boundaries, the degree, and the station positions and measures, and `HeatStructure` is constructed with it. The stations are the CGL nodes of every axial element, duplicated at element boundaries (station k(N_w + 1) + j at ξ_j = cos(πj/N_w), descending in each element), and one radial wall sits at each. The measure of a station is the integral of its CGL cardinal function, ℓ_{k,j} = (h_k/2)∫ℓ_j dξ; the total wall energy 2π Σ_s ℓ_s E_s, and the total heat flow Σ_s ℓ_s P_s q''_s use these measures. Stand-alone structures in the tests use a straight curve (`AxialMesh::straight`). Every attachment in this PR is coincident (ADR 0051 §2): the structure has the channel's element boundaries and degree, so station s is the fluid's node s and the structure's measures equal the fluid's integral weights (`test_heat_coupled` asserts this to rounding). `FluidPort` reports its number of stations only as a contract check. Attachments with other boundaries or degrees (transfer operators of `stdg::cheb`) come with issue #130.
 
 **Time nodes.** Wall and fluid exchange values at the padded time nodes of the heat structure: `HeatStructure::time_nodes()` = M_t + 1 nodes at `time_node_tau()` (τ_0 = 1, descending). `FluidPort::trace` and `trace_tangent` receive these τ and return the closure inputs there; every `surface_flux*` output has one value per padded node. The fluid integrates the same nodal fluxes with the same projection P (`time_ops().P`), so wall + fluid enthalpy is conserved exactly (T5 Prop. 9.1 with padded nodes, T6 Prop. 4.2; ADR 0032 E5).
 
@@ -147,7 +148,7 @@ Tests are in `tests/heat/`, label `heat`; run them with `ctest -L heat`. All num
 | `test_heat_steady` | Rod with uniform source, Robin surface (exact: quadratic in s and in r), 1 or 3 elements | max error ≤ 6.8e-13 K at T ≈ 1020 K |
 | | Annulus, Robin on both sides, vs log profile / series resistance | 1.5e-1, 2.5e-3, 6.2e-5, 1.6e-6, 1.2e-9, 1.3e-12 K for N = 1, 2, 3, 4, 6, 8; inflow = outflow to rounding |
 | | Fuel (k = 1/(A+BT)) / gap / clad (k = c₀ + c₁T), Kirchhoff exact solution | 2.3e-2, 2.8e-3, 4.6e-6, 5.2e-9, 5.0e-12 K for N = 3, 4, 6, 8, 10 |
-| `test_heat_transient` | Bessel-series cylinder, N_t = 8, 4 slabs, Bi = 1 | 1.1e-4, 1.3e-7, 9.3e-11, 8.5e-13, 2.8e-13 for N = 3, 5, 7, 9, 11 (as T5 §6) |
+| `test_heat_transient` (label `slow`) | Bessel-series cylinder, N_t = 8, 4 slabs, Bi = 1 | 1.1e-4, 1.3e-7, 9.3e-11, 8.5e-13, 2.8e-13 for N = 3, 5, 7, 9, 11 (as T5 §6) |
 | | Same, Bi = 100 | 1.6e-4, 1.2e-6, 1.5e-9, 6.3e-13 for N = 3, 5, 7, 9 |
 | | Slab-end order in time (Bessel, autonomous linear) | 3.1/2.9, 5.4/4.9, 8.1/7.0 for N_t = 1, 2, 3 (expected 2N_t + 1) |
 | | Eigenfunction manufactured solution (review B2): T = 600 + A(t) J₀(βr), βJ₁(β) = (h/k)J₀(β), k = 2, ρc_p = 1, h = 10, A = 100(1 + sin(3t)/2), time-dependent source; N = 14, 2 elements, 4/8/16/32 slabs to t = 1; two-sided gate \|p − (2N_t+1)\| ≤ 0.5 on pairs above 1e-10 K | orders 2.91/2.90/2.93, 4.78/4.91/4.96, 6.99/6.96/6.91 for N_t = 1, 2, 3 (last N_t = 3 error 1.9e-11 K) |
@@ -172,6 +173,7 @@ Tests are in `tests/heat/`, label `heat`; run them with `ctest -L heat`. All num
 | `test_heat_materials` | Fits, e' = ρc_p, Θ(e(T)) = T, extension | fit errors ≤ 1.3e-14; inverse ≤ 3.5e-16 |
 | | Plateau cut keeps polynomial degrees; alloy 690 is its four coefficients | Zircaloy 3/2, SS 2/2 terms |
 | `test_heat_coupled` | Single-pipe steady heat-up: UO₂/gap/Zircaloy rod in a 1 m pipe (2 elements, N = 4, 10 stations), 18 kW/m, 0.3 kg/s at 15.5 MPa, liquid convection (Dittus–Boelter, n = 0.4) on the EOS surrogate, KINSOL with D17 scaling (T with the fluid columns) and default tolerances | ṁ(h_out − h_in) = P'L to 1.2e-14 relative |
+| | Station measures of the rod (pipe's boundaries and degree, straight curve) vs the fluid's integral weights (D51) | equal to rounding (measured 0); Σ ℓ_s = L to rounding |
 | | Coupled J v (fluid + wall) vs central differences | ≤ 1.3e-9 (difference-quotient truncation) |
 | | Transient after a 10 % power step, N_t = 2, 5 slabs: wall + fluid balance identity (fluxes at the padded nodes) | identity to ≤ 8e-11 J on 90 J per slab; converged imbalance ≤ 1.1e-6 J |
 

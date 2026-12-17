@@ -49,7 +49,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `include/stdg/kinetics/` | Chebyshev-native point kinetics: decay-heat data loader, Xe/Sm poisons, DG slab residual and exact Jacobian, bordered coupling, KINSOL march, step guard |
 | `include/stdg/verify/` | Exact and manufactured reference solutions and gate helpers for L1 |
 | `include/stdg/closures/` | Two-phase closures of T9: wall boiling and heat partition, two-phase wall friction, interfacial drag, interphase heat and mass transfer, saturation point (IF97 pair in `if97_pair.hpp`) |
-| `include/stdg/heat/` | Heat structures: radial conduction slab component, materials, wall heat-transfer closures and the Nusselt function, fluid coupling interface |
+| `include/stdg/heat/` | Heat structures: radial conduction slab component on an axial mesh of a `geom` centerline that the structure owns (stations and measures, D51), materials, wall heat-transfer closures and the Nusselt function, fluid coupling interface |
 | `src/dg/` | Compiled part of `stdg::dg` (slab system, block-tridiagonal) |
 | `src/eos/` | IF97 reference implementation, coefficient tables, inverse solves |
 | `src/geom/` | Centerline curves and mesh |

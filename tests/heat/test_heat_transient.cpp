@@ -66,7 +66,7 @@ struct Bessel {
 real bessel_error(const Bessel& ex, std::size_t N, std::size_t Nt, int slabs) {
   Geometry g;
   g.layers.push_back({materials::constant(1.0, 1.0), 1.0, 1, N});
-  HeatStructure hs(RadialModel(g), 1, {.time_degree = Nt, .steady = false});
+  HeatStructure hs(RadialModel(g), testing::straight_stations(2), {.time_degree = Nt, .steady = false});
   hs.set_surface(Side::outer, std::make_shared<Robin>(ex.Bi, 300.0));
   const real t0 = 0.02, t1 = 0.2;
   hs.set_temperature_projected([&](std::size_t, real r) { return ex.T(r, t0); });
@@ -141,7 +141,7 @@ struct Eigen {
 real eigen_error(const Eigen& ex, std::size_t N, std::size_t Nt, int slabs) {
   Geometry g;
   g.layers.push_back({materials::constant(Eigen::k, 1.0), 1.0, 2, N});
-  HeatStructure hs(RadialModel(g), 1, {.time_degree = Nt, .steady = false});
+  HeatStructure hs(RadialModel(g), testing::straight_stations(2), {.time_degree = Nt, .steady = false});
   hs.set_surface(Side::outer, std::make_shared<Robin>(Eigen::h, 600.0));
   hs.set_volumetric_source([&](std::size_t, std::size_t, real r, real t) { return ex.source(r, t); });
   hs.set_temperature_projected([&](std::size_t, real r) { return ex.T(r, 0.0); });
@@ -166,7 +166,7 @@ HeatStructure autonomous(std::size_t Nt) {
   const Material m("nonlinear", 200, 1000, [](real T) { return 2 + 2e-3 * T; }, [](real T) { return 1 + 1e-3 * T; });
   Geometry g;
   g.layers.push_back({m, 1.0, 2, 14});
-  HeatStructure hs(RadialModel(g), 1, {.time_degree = Nt, .steady = false});
+  HeatStructure hs(RadialModel(g), testing::straight_stations(2), {.time_degree = Nt, .steady = false});
   hs.set_surface(Side::outer, std::make_shared<Robin>(10.0, 500.0));
   hs.set_temperature_projected([](std::size_t, real r) { return 756.25 - 156.25 * r * r; });
   hs.set_time(0.0);
@@ -269,7 +269,7 @@ real mms_error(std::size_t N, std::size_t Nt, int slabs) {
   const Material m("mms", 200, 1000, Mms::k, Mms::c);
   Geometry g;
   g.layers.push_back({m, 1.0, 2, N});
-  HeatStructure hs(RadialModel(g), 1, {.time_degree = Nt, .steady = false});
+  HeatStructure hs(RadialModel(g), testing::straight_stations(2), {.time_degree = Nt, .steady = false});
   hs.set_surface(Side::outer, std::make_shared<Robin>([](real) { return Mms::h; }, Mms::Tf));
   hs.set_volumetric_source([](std::size_t, std::size_t, real r, real t) { return Mms::source(r, t); });
   hs.set_temperature([](std::size_t, real r) { return Mms::T(r, 0.0); });
@@ -329,7 +329,7 @@ HeatStructure fuel_rod(std::size_t Nt, std::size_t stations) {
   gap.emissivity_inner = 0.8;
   gap.emissivity_outer = 0.75;
   g.gaps.push_back(gap);
-  HeatStructure hs(RadialModel(g), stations, {.time_degree = Nt, .steady = false});
+  HeatStructure hs(RadialModel(g), testing::straight_stations(stations), {.time_degree = Nt, .steady = false});
   hs.set_surface(Side::outer, std::make_shared<NonlinearRobin>());
   hs.set_power({{0, 0.97, [](real r) { return std::cosh(200 * r); }}, {1, 0.03}},
                [](std::size_t s, real t) { return 2e4 * (1 + 0.1 * static_cast<real>(s)) * (1 + 0.5 * std::sin(10 * t)); });
