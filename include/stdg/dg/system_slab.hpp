@@ -1168,7 +1168,7 @@ private:
     if (is_port(side)) {  // T6 Def 4.1(i): full flux difference to the node's f(q*)
       const auto& F = port_flux_[side < 0 ? 0 : 1];
       for (std::size_t k = 0; k < gt; ++k) {
-        if (!law_.admissible(q[k], a)) throw InadmissibleState("SystemSlab: inadmissible port trace");
+        if (law_.status(q[k], a) == eos_status::invalid) throw InadmissibleState("SystemSlab: inadmissible port trace");
         const state f = law_.flux(q[k], a);
         for (std::size_t c = 0; c < m; ++c) v[k][c] = side < 0 ? f[c] - F[c * gt + k] : F[c * gt + k] - f[c];
       }
@@ -1194,7 +1194,7 @@ private:
     fl.J.assign(gt, FluctuationJacobian<m>{});
     if (is_port(side)) {  // d D^+/d q_in = df/dq (start), d D^-/d q_in = -df/dq (end)
       for (std::size_t k = 0; k < gt; ++k) {
-        if (!law_.admissible(q[k], a)) throw InadmissibleState("SystemSlab: inadmissible port trace");
+        if (law_.status(q[k], a) == eos_status::invalid) throw InadmissibleState("SystemSlab: inadmissible port trace");
         const smat<m> Fq = law_.flux_jacobian(q[k], a);
         for (std::size_t r = 0; r < m; ++r)
           for (std::size_t c = 0; c < m; ++c) {
