@@ -1,0 +1,58 @@
+closed-form stand-in EOS (stiffened gas with a temperature, water.hpp): TOPOLOGY EVIDENCE, NOT GATE EVIDENCE
+unknowns 2351, operation count 120256  [0.0 s]
+stage 1: certified, 74 pseudo steps (0 rejected), Newton 147, residuals 450, krylov 155; certificate certified, max scaled residual 4.862e-01 [74.8 s]
+DIAG gamma_n unmod 1.335e-11 solved 1.335e-11; scaled residual unmod 3.476e+02 solved 4.862e-01
+DIAG mass T0 rows HL1     K 4: sum G 4.8108e-04, sum gamma_n T 1.0228e-03
+DIAG mass T0 rows HL2A    K 2: sum G 3.0867e-04, sum gamma_n T 6.6006e-04
+DIAG mass T0 rows HL2B    K 2: sum G 3.1214e-04, sum gamma_n T 6.6005e-04
+DIAG mass T0 rows TUBES1  K 38: sum G 2.8961e-02, sum gamma_n T 6.6199e-02
+DIAG mass T0 rows TUBES2  K 38: sum G 2.9011e-02, sum gamma_n T 6.6199e-02
+DIAG mass T0 rows SL1A    K 6: sum G 2.7429e-04, sum gamma_n T 6.7445e-04
+DIAG mass T0 rows CL1A    K 6: sum G 3.6767e-04, sum gamma_n T 8.8101e-04
+DIAG mass T0 rows SL1B    K 6: sum G 2.7429e-04, sum gamma_n T 6.7445e-04
+DIAG mass T0 rows CL1B    K 6: sum G 3.6767e-04, sum gamma_n T 8.8101e-04
+DIAG mass T0 rows SL2A    K 6: sum G 2.7490e-04, sum gamma_n T 6.7448e-04
+DIAG mass T0 rows CL2A    K 6: sum G 3.6844e-04, sum gamma_n T 8.8104e-04
+DIAG mass T0 rows SL2B    K 6: sum G 2.7490e-04, sum gamma_n T 6.7448e-04
+DIAG mass T0 rows CL2B    K 6: sum G 3.6844e-04, sum gamma_n T 8.8104e-04
+DIAG mass T0 rows SURGE   K 6: sum G -1.9210e-07, sum gamma_n T 2.4831e-05
+DIAG mass T0 rows DC      K 5: sum G 1.7380e-03, sum gamma_n T 4.0309e-03
+DIAG mass T0 rows CORE    K 5: sum G 5.3106e-03, sum gamma_n T 1.1722e-02
+DIAG mass T0 rows BYP     K 5: sum G 1.6278e-04, sum gamma_n T 3.6836e-04
+DIAG mass T0 rows UHP     K 2: sum G -1.1343e-07, sum gamma_n T 2.5674e-04
+DIAG node JSURGE   mass row G 6.3931e-05 gamma_n T 1.3550e-04
+DIAG node RV_IN    mass row G 9.1250e-06 gamma_n T 2.1526e-05
+DIAG node LP       mass row G 1.1747e-05 gamma_n T 2.6664e-05
+DIAG node UP       mass row G 1.0909e-05 gamma_n T 2.3391e-05
+DIAG node UH       mass row G -4.0652e-10 gamma_n T 9.2869e-07
+DIAG node SG1_IN   mass row G 9.8658e-06 gamma_n T 2.0755e-05
+DIAG node SG1_OUT  mass row G 8.5073e-06 gamma_n T 2.1168e-05
+DIAG node SG2_IN   mass row G 9.8777e-06 gamma_n T 2.0756e-05
+DIAG node SG2_OUT  mass row G 8.5255e-06 gamma_n T 2.1168e-05
+DIAG node P1A      mass row G 8.2284e-06 gamma_n T 1.9953e-05
+DIAG node P1B      mass row G 8.2283e-06 gamma_n T 1.9953e-05
+DIAG node P2A      mass row G 8.2456e-06 gamma_n T 1.9953e-05
+DIAG node P2B      mass row G 8.2454e-06 gamma_n T 1.9953e-05
+DIAG mass rows 168: pipes sum G 6.8855e-02 (allowed sum 1.5737e-01, max s 4.862e-01); nodes sum G 1.6544e-04 (allowed 3.7167e-04)
+DIAG at w: max scaled unmodified residual: other rows 4.862e-01 | SURGE energy 3.476e+02 | UHP energy 4.421e-04 | UH node energy 4.377e-04
+DIAG  SURGE e0 energy rows s:  3.367e+02 -2.849e+02  3.168e+02 -2.746e+02  3.476e+02 | T_row0 8.260e+11 | q1 coef:  4.209e-02 -1.707e-08 -2.243e-04 -4.123e-09 -3.925e-04 | q0c0 3.491993e+01 q2c0 9.531866e+07
+DIAG  SURGE e1 energy rows s:  9.309e-03 -1.020e-04  1.569e-04 -1.273e-04  1.542e-04 | T_row0 8.701e+11 | q1 coef:  4.219e-02 -2.728e-09  3.540e-10  2.045e-15  3.479e-10 | q0c0 3.491949e+01 q2c0 9.531779e+07
+DIAG  SURGE e2 energy rows s:  9.224e-03  4.055e-05  6.560e-07 -7.500e-07  6.451e-07 | T_row0 8.701e+11 | q1 coef:  4.219e-02 -2.074e-09  1.535e-10 -3.599e-16 -2.962e-12 | q0c0 3.491904e+01 q2c0 9.531692e+07
+DIAG  SURGE e3 energy rows s:  9.307e-03  4.212e-05  1.079e-06  6.447e-07  1.061e-06 | T_row0 8.701e+11 | q1 coef:  4.219e-02 -1.421e-09  1.565e-10 -3.936e-16  2.230e-12 | q0c0 3.491860e+01 q2c0 9.531605e+07
+DIAG  SURGE e4 energy rows s:  9.386e-03  4.046e-05 -2.919e-06 -8.334e-07 -2.870e-06 | T_row0 8.701e+11 | q1 coef:  4.219e-02 -7.671e-10  1.549e-10 -2.413e-16 -5.268e-13 | q0c0 3.491816e+01 q2c0 9.531518e+07
+DIAG  SURGE e5 energy rows s: -1.130e-03 -9.690e-03 -1.085e-02 -9.353e-03 -1.195e-02 | T_row0 7.892e+11 | q1 coef:  4.219e-02 -1.997e-10  9.311e-11 -1.326e-17 -3.388e-12 | q0c0 3.491772e+01 q2c0 9.531431e+07
+DIAG  UHP e0 energy rows s: -4.421e-04  1.340e-06 -2.174e-06  1.288e-06 -2.385e-06 | T_row0 2.557e+13 | q1 coef:  1.614e-07 -4.644e-08 -1.621e-11 -1.435e-15 -2.879e-11 | q0c0 5.004904e+02 q2c0 1.319801e+09
+DIAG  UHP e1 energy rows s: -4.411e-04 -1.755e-06 -1.268e-06 -1.695e-06 -1.391e-06 | T_row0 2.557e+13 | q1 coef:  6.849e-08 -4.643e-08  2.972e-12 -1.743e-15  4.783e-12 | q0c0 5.004796e+02 q2c0 1.319780e+09
+DIAG declared q1 scaled by 0.5: max scaled unmodified residual: other rows 1.657e+02 | SURGE energy 3.042e+02 | UHP energy 1.952e-03 | UH node energy 4.377e-04
+DIAG declared q1 scaled by 0: max scaled unmodified residual: other rows 3.319e+02 | SURGE energy 2.608e+02 | UHP energy 3.573e-03 | UH node energy 4.377e-04
+DIAG  SURGE e0 energy rows s:  2.526e+02 -7.131e+01  2.377e+02 -6.873e+01  2.608e+02 | T_row0 8.260e+11 | q1 coef:  0.000e+00 -0.000e+00 -0.000e+00 -0.000e+00 -0.000e+00 | q0c0 3.491993e+01 q2c0 9.531866e+07
+DIAG  SURGE e1 energy rows s: -7.990e+01  6.730e+01 -7.436e+01  5.975e+01 -7.311e+01 | T_row0 8.701e+11 | q1 coef:  0.000e+00 -0.000e+00  0.000e+00  0.000e+00  0.000e+00 | q0c0 3.491949e+01 q2c0 9.531779e+07
+DIAG  SURGE e2 energy rows s:  7.108e-05 -5.987e-05  6.615e-05 -5.316e-05  6.504e-05 | T_row0 8.701e+11 | q1 coef:  0.000e+00 -0.000e+00  0.000e+00 -0.000e+00 -0.000e+00 | q0c0 3.491904e+01 q2c0 9.531692e+07
+DIAG  SURGE e3 energy rows s:  6.643e-07  5.596e-07  6.182e-07  4.968e-07  6.078e-07 | T_row0 8.701e+11 | q1 coef:  0.000e+00 -0.000e+00  0.000e+00 -0.000e+00  0.000e+00 | q0c0 3.491860e+01 q2c0 9.531605e+07
+DIAG  SURGE e4 energy rows s: -2.657e-06 -1.119e-06 -2.473e-06 -9.936e-07 -2.431e-06 | T_row0 8.701e+11 | q1 coef:  0.000e+00 -0.000e+00  0.000e+00 -0.000e+00 -0.000e+00 | q0c0 3.491816e+01 q2c0 9.531518e+07
+DIAG  SURGE e5 energy rows s: -9.198e-03 -7.732e-03 -8.630e-03 -7.442e-03 -9.509e-03 | T_row0 7.892e+11 | q1 coef:  0.000e+00 -0.000e+00  0.000e+00 -0.000e+00 -0.000e+00 | q0c0 3.491772e+01 q2c0 9.531431e+07
+DIAG  UHP e0 energy rows s: -3.462e-03  2.929e-03 -3.257e-03  2.823e-03 -3.573e-03 | T_row0 2.557e+13 | q1 coef:  0.000e+00 -0.000e+00 -0.000e+00 -0.000e+00 -0.000e+00 | q0c0 5.004904e+02 q2c0 1.319801e+09
+DIAG  UHP e1 energy rows s:  3.656e-04  3.094e-04  3.440e-04  2.982e-04  3.774e-04 | T_row0 2.557e+13 | q1 coef:  0.000e+00 -0.000e+00  0.000e+00 -0.000e+00  0.000e+00 | q0c0 5.004796e+02 q2c0 1.319780e+09
+DIAG declared q1 scaled by -1: max scaled unmodified residual: other rows 6.545e+02 | SURGE energy 1.739e+02 | UHP energy 7.144e-03 | UH node energy 4.377e-04
+DIAG SURGE start u 1.188e-03 T 618.0091 mdot 4.147e-02 | end u 1.208e-03 T 618.0091 mdot 4.219e-02
+DIAG UHP start u 4.151e-10 T 597.0400 mdot 2.077e-07 | end u 4.409e-11 T 597.0400 mdot 2.207e-08
