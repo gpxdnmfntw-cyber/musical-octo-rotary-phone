@@ -31,6 +31,6 @@ Summary: **At M2 the single-phase Nusselt function of both phase channels on the
 
 ## Consequences
 
-- `steady-state.md` §5: the U31 row is edited as in item 3, in PR #120 or in the pull request of this record's batch, whichever the lead prefers; it is one row.
+- `steady-state.md` §5: the U31 row is edited as in item 3, in PR #120; it is one row.
 - T9 §3.2 and §9 cite this record instead of "proposal for the lead".
 - PR #161: the option is named in the M2 configuration and in the tests; the check of item 5.
