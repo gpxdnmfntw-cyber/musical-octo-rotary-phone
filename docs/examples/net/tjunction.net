@@ -34,5 +34,5 @@ valve THROTTLE open=ramp(0,5,1,0.25) k_open=0.2
 
 reservoir SRC HEADER:start p=1.5e5 T=300
 junction T1 HEADER:end RUN:start k=0.1 BRANCH:start k_in=0.5 k_out=0.8 valve=THROTTLE
-outflow OUT1 RUN:end p=1.0e5
-outflow OUT2 BRANCH:end p=cheb(0,10,1.0e5,2e3)
+outflow OUT1 RUN:end p=1.0e5 T=300
+outflow OUT2 BRANCH:end p=cheb(0,10,1.0e5,2e3) T=300

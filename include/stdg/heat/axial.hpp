@@ -47,14 +47,9 @@ public:
     for (std::size_t k = 0; k + 1 < breaks_.size(); ++k)
       expects(breaks_[k] < breaks_[k + 1], "heat::AxialMesh: element boundaries strictly ascending");
     const std::size_t n1 = N_ + 1;
-    std::vector<real> xi(n1), e(n1), c(n1), w(n1, 0.0);
+    std::vector<real> xi(n1), w(n1);
     cheb::cgl_nodes(N_, xi);
-    for (std::size_t j = 0; j < n1; ++j) {  // w_j = int l_j = sum_m (int T_m) (V^{-1})_{m j}
-      e.assign(n1, 0.0);
-      e[j] = 1;
-      cheb::values_to_coeffs(e, c);
-      for (std::size_t m = 0; m < n1; ++m) w[j] += detail::cheb_integral(m) * c[m];
-    }
+    cheb::cgl_integral_weights(N_, w);  // w_j = int l_j dxi (ADR 0051 §1.3: in stdg::cheb)
     const std::size_t K = breaks_.size() - 1;
     pos_.resize(K * n1);
     meas_.resize(K * n1);

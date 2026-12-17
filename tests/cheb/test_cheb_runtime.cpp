@@ -114,6 +114,35 @@ STDG_TEST(runtime_antiderivative_inverts_derivative) {
   });
 }
 
+STDG_TEST(runtime_cgl_integral_weights) {
+  for (std::size_t N = 1; N <= 40; ++N) {
+    std::vector<real> w(N + 1), xi(N + 1);
+    cgl_integral_weights(N, w);
+    cgl_nodes(N, xi);
+    real sum = 0;
+    for (real v : w) sum += v;
+    STDG_CHECK_CLOSE(sum, 2.0, 4.0 * static_cast<real>(N + 1) * eps);
+    for (std::size_t j = 0; j <= N; ++j) {
+      STDG_CHECK(w[j] > 0);
+      STDG_CHECK_CLOSE(w[j], w[N - j], 4.0 * static_cast<real>(N + 1) * eps);
+    }
+    // exact on T_k, k <= N: sum_j w_j T_k(xi_j) = int T_k = 2/(1-k^2) (k even), 0 (k odd)
+    for (std::size_t k = 0; k <= N; ++k) {
+      std::vector<real> e(k + 1, 0.0);
+      e[k] = 1;
+      real q = 0;
+      for (std::size_t j = 0; j <= N; ++j) q += w[j] * eval(e, xi[j]);
+      const real kr = static_cast<real>(k);
+      const real ex = (k % 2 == 1) ? 0.0 : 2.0 / (1.0 - kr * kr);
+      STDG_CHECK_CLOSE(q, ex, 8.0 * static_cast<real>(N + 1) * eps);
+    }
+  }
+  std::vector<real> bad(3);
+  bool thrown = false;
+  try { cgl_integral_weights(3, bad); } catch (const stdg::contract_violation&) { thrown = true; }
+  STDG_CHECK(thrown);
+}
+
 STDG_TEST(runtime_size_preconditions) {
   std::vector<real> a(4), b(3), n(5);
   bool t1 = false, t2 = false, t3 = false, t4 = false;
