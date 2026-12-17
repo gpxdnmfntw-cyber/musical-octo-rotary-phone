@@ -63,7 +63,7 @@ struct LoopLaw {
     return base.fluctuation_jacobian(ql, qr, geo(al), geo(ar));
   }
   real max_speed(const svec<3>& q, const svec<n_aux>& a) const { return base.max_speed(q, geo(a)); }
-  bool admissible(const svec<3>& q, const svec<n_aux>& a) const { return base.admissible(q, geo(a)); }
+  eos_status status(const svec<3>& q, const svec<n_aux>& a) const { return base.status(q, geo(a)); }
   svec<3> magnitude(const svec<3>& q, const svec<n_aux>& a) const { return base.magnitude(q, geo(a)); }
 
   svec<3> source(const svec<3>& q, const svec<n_aux>& a) const {
@@ -110,7 +110,9 @@ struct LoopLawDTheta {
     return {};
   }
   real max_speed(const svec<3>&, const svec<n_aux>&) const { return 0; }
-  bool admissible(const svec<3>& q, const svec<n_aux>&) const { return q[0] > 0 && std::isfinite(q[0]); }
+  eos_status status(const svec<3>& q, const svec<n_aux>&) const {
+    return q[0] > 0 && std::isfinite(q[0]) ? eos_status::in_table : eos_status::invalid;
+  }
   svec<3> magnitude(const svec<3>&, const svec<n_aux>&) const { return {1, 1, 1}; }
   svec<3> source(const svec<3>& q, const svec<n_aux>& a) const {
     return {0, -0.5 * a[KTH] * q[1] * std::abs(q[1]) / q[0], 0};
