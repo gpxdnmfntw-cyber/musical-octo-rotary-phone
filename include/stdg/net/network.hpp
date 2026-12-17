@@ -107,6 +107,7 @@ struct Node {
   std::map<std::string, TimeSeries> params;
   real volume = 0.0;
   real z = 0.0;  ///< elevation of a volume (declared, else the mean of its pipe ends)
+  std::string curves;  ///< pump: key of its homologous curves (empty: `dp=` placeholder)
 };
 
 struct Network {

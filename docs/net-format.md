@@ -78,7 +78,12 @@ belong to the node.
 | `massflow <name> mdot=<s> T=<s> c1` | 1 | mass flow into the pipe (positive: from the boundary into the pipe) and temperature |
 | `wall <name> c1` | 1 | none (closed end) |
 | `outflow <name> p=<s> [T=<s>] c1` | 1 | back pressure, backflow temperature |
-| `pump <name> [V=<m3>] c_suction c_discharge dp=<s>` | 2 | pressure rise (placeholder until L7); `V` (water volume of the pump; optional in the format, required by `stdg::jct`) |
+| `pump <name> [V=<m3>] curves=<key> H_R=<m> Q_R=<m3/s> omega_R=<rad/s> rho_R=<kg/m3> tau_R=<N m>\|eta_R=<1> speed=<s> c_suction c_discharge` | 2 | homologous pump (issue #68 item 3, ADR 0068 §3): `curves` names the key of its homologous curves, which the run maps to the user's table (D30, ADR 0031 §1); rated head, flow, speed, density and torque (or the rated efficiency, `tau_R = rho_R g H_R Q_R / (eta_R omega_R)`), positive constants; prescribed shaft speed `speed`; `V` as below |
+| `pump <name> [V=<m3>] c_suction c_discharge dp=<s>` | 2 | placeholder, a test device (ADR 0065 §2): prescribed pressure rise; `V` (water volume of the pump; optional in the format, required by `stdg::jct`) |
+
+A pump has exactly one of `curves=` and `dp=`; the rated keys and `speed` belong to `curves=`
+only. `net::Node::curves` carries the key; the rated data and the speed are in `params`.
+The model is `stdg::pump` ([pump.md](pump.md), "The pump in the network").
 
 Junction pipe ends should coincide; a gap is reported in `Network::warnings`, not rejected.
 Volumes and pumps may sit at an offset. No solver tolerances appear in the format (PLAN.md D16);

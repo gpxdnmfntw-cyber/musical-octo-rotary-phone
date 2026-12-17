@@ -291,7 +291,7 @@ private:
         {NodeKind::massflow, {"mdot", "T"}},
         {NodeKind::wall, {}},
         {NodeKind::outflow, {"p", "T"}},
-        {NodeKind::pump, {"V", "dp"}}};
+        {NodeKind::pump, {"V", "dp", "curves", "H_R", "Q_R", "omega_R", "rho_R", "tau_R", "eta_R", "speed"}}};
     bool ok = true;
     for (std::size_t i = 2; i < t.size(); ++i) {
       std::string k, val;
@@ -353,7 +353,10 @@ private:
         ok = false;
         continue;
       }
-      if (k == "V" || k == "z") {
+      if (k == "curves") {
+        if (!valid_name(val)) err("curves needs a key name, found '" + val + "'"), ok = false;
+        else n.curves = val;
+      } else if (k == "V" || k == "z") {
         real x = 0;
         if (!num(val, x, k.c_str())) ok = false;
         else if (k == "V") {

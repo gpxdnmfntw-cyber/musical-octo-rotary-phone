@@ -16,7 +16,10 @@
 //   (M)  p_0(w*) - p_Ji - dp + K (A/A_ref)^2 rho^ u*|u*|/2  stagnation pressure, form loss
 // with K = k_out, A_ref = area_ref_out for u* > 0 and k_in, area_ref_in otherwise (D33: each
 // loss coefficient with its reference area; A_ref = 0 means the port area). dp is the
-// pressure rise of the pump placeholder (discharge port only), else 0.
+// pressure rise of the pump on its discharge port, else 0: the prescribed dp(t) of the `dp=`
+// placeholder, or rho_J g H(mdot, rho_J, omega) of a pump model (jct::PumpWork, ADR 0068 §3)
+// with mdot = n A rho^ u* the port's own outward mass flow (ADR 0031 §5), so that the head
+// depends on the star state and is part of the local solve and of its derivatives.
 //
 // Elevation (T6 §3.4, ports at different elevations): with dphi = phi_i - phi_J (phi = |g| z),
 // the node is seen at the port as p_Ji = p_J - rho_J dphi and H_Ji = h_J - dphi, and the
@@ -42,6 +45,7 @@
 #include <array>
 
 #include "stdg/core.hpp"
+#include "stdg/jct/pump_work.hpp"
 #include "stdg/jct/scalar.hpp"
 #include "stdg/jct/thermo.hpp"
 
@@ -85,6 +89,7 @@ struct PortPoint {
   T mass_in, energy_in;       ///< into the node (multiplicity included)
   T dM_dk_in, dM_dk_out;      ///< exact d(M)/dK of the two loss coefficients (D33)
   T rho_hat, H;               ///< upwinded density and total enthalpy of the star state
+  T rise;                     ///< pressure rise of row (M): dp + rho_J g H of the pump model
   bool valid = true;          ///< D19 status: false if any state is inadmissible
 };
 
@@ -97,11 +102,12 @@ namespace detail {
 
 /// Rows, flux and node inflow of one port at one padded tau-node. `J`: the node (or reservoir)
 /// state; `us`, `ps`: star state; `q`: pipe trace (A rho, A rho u_s, A rho E); `dp`: pump
-/// placeholder pressure rise on this port; `open_end`: row (B) of D18 (i) instead of (M).
+/// placeholder pressure rise on this port; `open_end`: row (B) of D18 (i) instead of (M);
+/// `work`: the pump model of a discharge port (null elsewhere) at shaft speed `omega`.
 template <class T>
 [[nodiscard]] PortPoint<T> port_point(const Thermo& th, const PortData& pd, const NodeSide<T>& J, const T& us,
                                       const T& ps, const std::array<T, 3>& q, real dp = 0,
-                                      bool open_end = false) {
+                                      bool open_end = false, const PumpWork* work = nullptr, real omega = 0) {
   PortPoint<T> r{};
   const real A = pd.area;
   const real sigma = static_cast<real>(pd.outward_sign);
@@ -137,6 +143,11 @@ template <class T>
     return r;
   }
   const T head = 0.5 * r.rho_hat * signed_square(us);
+  r.rise = T(dp);
+  if (work != nullptr) {
+    const T mdot = (pd.multiplicity * A) * r.rho_hat * us;  // outward mass flow of the port
+    r.rise = r.rise + lift_work(work->pressure_rise(val(mdot), val(J.rho), omega), mdot, J.rho);
+  }
   const real fin = detail::ratio2(pd, pd.loss.area_ref_in), fout = detail::ratio2(pd, pd.loss.area_ref_out);
   r.dM_dk_in = T(0.0);
   r.dM_dk_out = T(0.0);
@@ -146,10 +157,10 @@ template <class T>
   } else {
     const T p0 = th.stagnation_pressure(ps, h, r.H);
     if (val(us) > 0) {
-      r.M = p0 - pJi - dp + pd.loss.k_out * fout * head;
+      r.M = p0 - pJi - r.rise + pd.loss.k_out * fout * head;
       r.dM_dk_out = fout * head;
     } else {
-      r.M = p0 - pJi - dp + pd.loss.k_in * fin * head;
+      r.M = p0 - pJi - r.rise + pd.loss.k_in * fin * head;
       r.dM_dk_in = fin * head;
     }
   }
