@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D7
+
 ## Context
 
 Pipes have arbitrary 3D shape, and the area-averaged model (ADR 0001) needs flow area, hydraulic diameter, gravity direction and curvature along the pipe (PLAN.md D7).
