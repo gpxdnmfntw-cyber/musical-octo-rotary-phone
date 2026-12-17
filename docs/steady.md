@@ -158,7 +158,7 @@ Flows in targets are numerical face fluxes (T8 Rem. 7.3, R8), computed with `ste
 - `steady_state.null_transient`, with `duration`, `reference_times`, `slab_size`, `time_degree`, `max_visible_growth_rate`, `slabs`, `initial_guess_returns` and `drift`;
 - `solver_report` (top level, not read by the checker): the driver outcome, the certificate's factorization report with λ and its bound, and the stage 2 factorization report with Krylov iterations per Newton iteration (D47).
 
-Certificate statuses (D48, D28 §5): the writer writes only `certified`, `not_certified` and `stalled`. A run that ended `failed` or `unsolvable` writes the certificate of the state it describes, or `not_certified` if it has none (`calls` = 0; then `max_scaled_residual` is `null`). `null` means "not available". The outcome itself (any `Status`) is `solver_report.outcome`.
+Certificate statuses (D48, D28 §5): the writer writes only `certified`, `not_certified` and `stalled`. A run that ended `failed` or `unsolvable` writes the certificate of the state it describes, or `not_certified` if it has none (`calls` = 0; then `max_scaled_residual` is `null`). `null` means "not available". A null transient that was not run is written as `"null_transient": null`. The outcome itself (any `Status`) is `solver_report.outcome`.
 
 The file written by `test_steady_loop`, with its IDs renamed to DCD IDs, was read by `acceptance.py` from PR #111. The checker printed the section 4.4 line with every figure, and judged the duration against 10 × `loop_transit`.
 

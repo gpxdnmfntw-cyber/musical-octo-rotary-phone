@@ -72,7 +72,6 @@ std::vector<CalibratedValue> calibrated_values(const std::vector<Parameter>& par
 
 std::string to_json(const Evidence& ev) {
   const auto& c = ev.certificate;
-  const auto& nt = ev.null_transient;
   std::string r = "{\n";
   if (!ev.gate.empty()) r += "  \"gate\": " + str(ev.gate) + ",\n";
   r += "  \"quantities\": " + object(ev.quantities, "  ") + ",\n";
@@ -87,16 +86,21 @@ std::string to_json(const Evidence& ev) {
   r += "    \"certificate\": {\"status\": " + str(evidence_status(c)) +
        ", \"repeated_solves\": " + std::to_string(c.calls) + ", \"max_scaled_residual\": " +
        (c.calls == 0 ? std::string("null") : num(c.max_scaled_residual)) + "},\n";
-  r += "    \"null_transient\": {\n";
-  r += "      \"duration\": " + num(nt.duration) + ",\n";
-  r += "      \"reference_times\": " + object(ev.reference_times, "      ") + ",\n";
-  r += "      \"slab_size\": " + num(nt.slab_size) + ",\n";
-  r += "      \"time_degree\": " + std::to_string(nt.time_degree) + ",\n";
-  r += "      \"max_visible_growth_rate\": " + num(nt.max_visible_growth_rate) + ",\n";
-  r += "      \"slabs\": " + std::to_string(nt.slabs) + ",\n";
-  r += "      \"initial_guess_returns\": " + std::to_string(nt.initial_guess_returns) + ",\n";
-  r += "      \"drift\": " + object(nt.drift, "      ") + "\n";
-  r += "    }\n  },\n";
+  if (ev.null_transient) {
+    const auto& nt = *ev.null_transient;
+    r += "    \"null_transient\": {\n";
+    r += "      \"duration\": " + num(nt.duration) + ",\n";
+    r += "      \"reference_times\": " + object(ev.reference_times, "      ") + ",\n";
+    r += "      \"slab_size\": " + num(nt.slab_size) + ",\n";
+    r += "      \"time_degree\": " + std::to_string(nt.time_degree) + ",\n";
+    r += "      \"max_visible_growth_rate\": " + num(nt.max_visible_growth_rate) + ",\n";
+    r += "      \"slabs\": " + std::to_string(nt.slabs) + ",\n";
+    r += "      \"initial_guess_returns\": " + std::to_string(nt.initial_guess_returns) + ",\n";
+    r += "      \"drift\": " + object(nt.drift, "      ") + "\n";
+    r += "    }\n  },\n";
+  } else {
+    r += "    \"null_transient\": null\n  },\n";  // D48: not available
+  }
   r += "  \"solver_report\": {\n";
   r += "    \"outcome\": " + (ev.outcome ? str(to_string(*ev.outcome)) : std::string("null")) + ",\n";
   r += "    \"certificate\": {\"pivots\": " + pivots(c.pivots) + ", \"lambda\": " + array(c.lambda) +

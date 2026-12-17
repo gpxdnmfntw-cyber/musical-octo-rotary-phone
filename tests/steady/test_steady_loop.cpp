@@ -469,6 +469,7 @@ STDG_TEST(evidence_every_outcome) {
     for (const char* bad : {"\"status\": \"failed\"", "\"status\": \"unsolvable\""})
       STDG_CHECK(js.find(bad) == std::string::npos);
     STDG_CHECK((c.cert.calls == 0) == (js.find("\"max_scaled_residual\": null") != std::string::npos));
+    STDG_CHECK(js.find("\"null_transient\": null") != std::string::npos);  // not run: not available
     steady::write_json(ev, "steady_outcome_" + c.name + ".json");
   }
 }

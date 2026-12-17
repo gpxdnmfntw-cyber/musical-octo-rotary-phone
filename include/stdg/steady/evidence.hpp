@@ -39,7 +39,8 @@ struct Evidence {
   std::vector<std::pair<std::string, real>> quantities;
   std::vector<CalibratedValue> calibrated;
   Certificate certificate;
-  NullTransientReport null_transient;
+  /// Absent: written as null ("not available", D48), e.g. for a run with no certified state.
+  std::optional<NullTransientReport> null_transient;
   /// loop_transit, fuel_rod (and sg_secondary_residence at M2), in s.
   std::vector<std::pair<std::string, real>> reference_times;
   /// Driver outcome of the run (any Status); written to solver_report.outcome only.
