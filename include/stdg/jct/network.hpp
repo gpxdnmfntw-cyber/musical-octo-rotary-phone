@@ -407,18 +407,32 @@ public:
 
   /// Slab start from U (D83, ADR 0083): writes exactly what accept(U) writes (pipe slab starts
   /// u(., tau = +1), node states, per-port star start values (u*, p*) at tau = +1) and nothing
-  /// else: time(), dt(), the per-pipe slab clocks and star_statistics() are unchanged. Throws
+  /// else: time(), dt(), the per-pipe slab clocks, star_statistics() and the counters of the
+  /// port thermodynamics (stats()/restore_stats(), e.g. GenericThermo) are unchanged. Throws
   /// dg::InadmissibleState for the same U as accept(U); then nothing is written.
   void set_slab_start(std::span<const real> U) {
     expects(U.size() == total_, "EulerNetwork::set_slab_start: size");
     const StarStatistics keep = stats_;
+    // The counters of the port thermodynamics, if it keeps any (GenericThermo::stats()).
+    constexpr bool counted = requires(const Th& t) { t.restore_stats(t.stats()); };
+    auto keep_th = [&] {
+      if constexpr (counted) {
+        return th_.stats();
+      } else {
+        return 0;
+      }
+    }();
+    auto restore = [&] {
+      stats_ = keep;
+      if constexpr (counted) th_.restore_stats(keep_th);
+    };
     try {
       write_start(U, false);
     } catch (...) {
-      stats_ = keep;
+      restore();
       throw;
     }
-    stats_ = keep;
+    restore();
   }
 
   /// Loss coefficients of the port of a connection (D33, D83): the K that loss_derivative()
@@ -574,7 +588,8 @@ public:
   /// Mass and energy that the pipe sources add over the slab at U, as discretized:
   /// sum_pipes n sum_e (dt/2)(ds_e/2) int int I_M S (= -(dt/2) int int V_src with V_src the volume
   /// term of the source alone; Pi_N keeps the integral). Zero for a law without sources. With a
-  /// heat source this is the energy that residual_totals() adds to the boundary fluxes.
+  /// heat source this is the energy that residual_totals() adds to the boundary fluxes. Not
+  /// thread-safe on one network (it sets the mutable source selection).
   [[nodiscard]] std::array<real, 2> source_totals(std::span<const real> U) const {
     std::array<real, 2> t{};
     if constexpr (Law::has_source) {
@@ -604,7 +619,7 @@ public:
   /// d R / d theta_k of a class C parameter of the pipe laws (dg::EulerSourceLaw::Parameters), at
   /// U: in the pipe rows (dt/ds_e) V_e of dS/dtheta_k alone (exact: the slab residual depends on
   /// theta only through its source), zero in the node rows. Port loss coefficients: see
-  /// loss_derivative().
+  /// loss_derivative(). Not thread-safe on one network (it sets the mutable source selection).
   void parameter_derivative(std::span<const real> U, int k, std::span<real> col) const {
     expects(U.size() == total_ && col.size() == total_, "EulerNetwork::parameter_derivative: sizes");
     expects(k >= 0, "EulerNetwork::parameter_derivative: parameter index >= 0");
@@ -1017,7 +1032,7 @@ private:
       if (nd.model == NodeModel::open_end) {
         const real pr = nd.p_res(times[k]), rr = nd.rho_res(times[k]);
         Rres = {pr, th_.enthalpy(rr, pr), rr};
-        if (!th_.admissible(rr, pr)) throw dg::InadmissibleState("EulerNetwork: inadmissible reservoir state");
+        if (!th_.admissible(rr, pr) || !std::isfinite(Rres.h)) throw dg::InadmissibleState("EulerNetwork: inadmissible reservoir state");
       }
       // Pump model (discharge port, slot 1) and its prescribed speed at tau-node k.
       const PumpWork* const pw = nd.model == NodeModel::pump ? nd.work.get() : nullptr;
@@ -1040,6 +1055,8 @@ private:
           Jr.p = th_.pressure(rho, Eint);
           if (!th_.admissible(rho, Jr.p)) throw dg::InadmissibleState("EulerNetwork: inadmissible node state at '" + nd.name + "'");
           Jr.h = th_.enthalpy(rho, Jr.p);
+          // A failed map (NaN) is inadmissible even where no port reads h_J (D19; #178 B2).
+          if (!std::isfinite(Jr.h)) throw dg::InadmissibleState("EulerNetwork: no node enthalpy at '" + nd.name + "'");
         }
         const auto st = solve_star(pt.data, Jr, qk, dp, open, nd.star_prev[i], wk, omega);
         ++stats_.solves;
@@ -1160,6 +1177,13 @@ private:
         scatter3(r.energy_in, dG, k * 2 + 1, 1.0);
       }
     }
+    // Every value of the node (balance integrands, port fluxes, rows) is finite, or the state is
+    // inadmissible: a NaN of a thermodynamic map never reaches the residual (D19; #178 B2).
+    for (const auto& gk : G)
+      if (!std::isfinite(gk[0]) || !std::isfinite(gk[1]))
+        throw dg::InadmissibleState("EulerNetwork: non-finite node balance at '" + nd.name + "'");
+    for (const real v : L.v)
+      if (!std::isfinite(v)) throw dg::InadmissibleState("EulerNetwork: non-finite node row at '" + nd.name + "'");
     if (!has_state) return;
     if (series) {
       // L_tau Y - l^- Y_prev - (dt / 2V) Pi_N W [G].
@@ -1430,7 +1454,10 @@ private:
   real gnorm_ = 0;
   std::vector<std::unique_ptr<Slab>> slabs_;
   std::vector<std::unique_ptr<SourceSlab>> src_;  ///< per pipe: the source term alone (Law::has_source)
-  mutable int select_ = -1;                       ///< selection of the SourceTermLaw slabs
+  /// Selection of the SourceTermLaw slabs, written by the const source_totals() and
+  /// parameter_derivative(): those two must not run concurrently on one network (one network per
+  /// thread for parallel parameter columns).
+  mutable int select_ = -1;
   std::vector<real> mult_;
   std::vector<std::unique_ptr<dg::BoundaryCondition<3, 2>>> bcs_;
   std::vector<std::unique_ptr<dg::BoundaryCondition<3, na>>> slices_;

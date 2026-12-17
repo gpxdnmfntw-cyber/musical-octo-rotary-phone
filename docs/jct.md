@@ -203,13 +203,17 @@ rounding), not chosen tolerances.
 | | dS/dtheta (dual) vs complex step; dR/dtheta_k vs differences in theta (K, q', wall H) | 1.2e-16; <= 1e-7 of the uncertainty |
 | | mass and energy totals with sources: change = residual totals = source integral | 1.1e-16, 2.1e-16; source vs q'L dt 9.7e-16 |
 | | steady friction (march to 0 Newton steps): Delta p vs Darcy-Weisbach, vs the Fanno integral | 3.9e-5 (bound 10 M^2 = 6.8e-5); 3.1e-3 Pa (balance bound 2.0e-2 Pa) |
-| | steady distributed form loss K: Delta p vs K rho u^2/2 | 2.7e-5 (M^2 3.0e-6 x 10) |
+| | steady distributed form loss K: Delta p vs the Fanno line with f/D = K/L (K rho u^2/2: 2.66e-5, leading term gamma M^2 (1 + K/4) = 2.60e-5); pipe B uniform | 1.0e-2 Pa (balance bound 2.0e-2 Pa); 5.0e-3 Pa |
 | | steady uniform q': port energy flux rise vs q'L | -4.7e-5 W (balance bound 1.9e-4 W) |
 | | `EulerSourceLaw` without parameters: zero columns | 0 |
 | `test_jct_generic_thermo` | `GenericThermo` maps and all partials vs the closed forms of `Thermo` (stiffened water, ideal gas) | values 5.7e-16; partials 4.7e-3 of gamma_n cond |
 | | port kernel with both models | 5.8e-16; 1.3e-15 |
-| | counted bound: limits 1/0 give NaN and a counted failure; invalid inputs NaN | |
-| | network march with `GenericThermo` vs `Thermo` | same Newton counts (20), states to 5.2e-14; 2.00 iterations per inverse (max 7), 0 failures |
+| | counted bound: limits 1/0 from an inexact internal_energy give NaN and a counted failure; invalid inputs NaN | |
+| | reference at 300 K and at 620 K (15.5 MPa) against states 300 to 620 K at 15.5 and 0.1 MPa, with the exact and a 10 % inexact internal_energy: every map accepted | 6.6e-5 of gamma_n cond; 0 failures, at most 17 iterations |
+| | a NaN of a map: critical-flow row (node h, reservoir h, orifice sound speed) and open-end row (B) inadmissible; min/max/mid propagate NaN | 6 of 6; (B) invalid |
+| | network with injected NaN (node enthalpy at a volume with inflow and a critical-flow junction; open-end sound speed; critical-flow sound speed) | `InadmissibleState` on each |
+| | `set_slab_start` keeps `GenericThermo::stats()` (ADR 0083 §1); `accept` advances them | unchanged |
+| | network march with `GenericThermo` vs `Thermo` | same Newton counts (20), states to 5.2e-14; 1.57 iterations per iterated inverse (max 5), 0 failures |
 | `test_jct_apr1400` (label `slow`) | `app/apr1400/primary.net` (18 pipes, 9 volumes, JSURGE and 4 pump placeholders as volume nodes; N = 4, stiffened water): residual finite, mass defect, exact Jacobian on all node columns and sampled pipe columns | defect 4e-19 relative; 4.9e-3 of the uncertainty |
 | | first two slabs from hydrostatic rest (pumps off, pressurizer +1 bar, dt = 0.05 s) | 3 Newton and 3 Krylov, then 2 and 2; star solves mean 2.29 / 2.65, largest 31 / 15 iterations |
 
@@ -300,9 +304,18 @@ Newton inversions in real arithmetic; derivatives follow from the identities
 T ds = de - p/rho^2 drho, dh = T ds + dp/rho, (dp/drho)_s = c^2, (dp/ds)_rho = p_e T,
 dp0 = rho0 dH - rho0 T0 ds, lifted to the scalar type (no differentiation through the loop).
 
-- Start values: a fixed reference state (rho_ref, e_ref) given at construction; rho(p, h)
-  falls back to rho = p/(h - e_ref) when the reference start is not admissible. No warm start,
-  so a restart is bit-reproducible (D53 §4.5).
+- Start values (review of #178, B1): each map starts from a point valid for its own arguments,
+  built from the EOS's `internal_energy(rho, p)`: e(rho, p) from it directly; rho(p, h) from a
+  counted Newton in v = 1/rho on internal_energy(rho, p) + p v = h; (rho, e)(p, s) from a
+  counted Newton in ln rho on s(rho, internal_energy(rho, p)) = s; the stagnation map from its
+  static state. The reference state (rho_ref, e_ref) given at construction is only where these
+  start stages begin and the fallback. The accepted value depends on the forward EOS alone (an
+  inexact internal_energy costs iterations, not accuracy). No warm start, so a restart is
+  bit-reproducible (D53 §4.5).
+- NaN (D19, review of #178 B2): `port_point` and `critical_flow_point` mark a port invalid if
+  any thermodynamic value or output is not finite; `min_t`/`max_t`/`mid_t` propagate NaN; the
+  network throws `InadmissibleState` for a non-finite node enthalpy (also where no port reads
+  it) or a non-finite node value.
 - Acceptance: residual at the round-off level gamma_n times the sum of the magnitudes of its
   terms (n = `eos_operation_count`), so the limits cannot change an accepted result.
 - Limits (`InverseLimits`, path parameters, docs/solver.md): at most `newton` = 50 steps, each

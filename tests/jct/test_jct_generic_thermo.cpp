@@ -6,16 +6,22 @@
 //    (dual numbers), and the port kernel with each model;
 //  * the counted loops: iteration counts reported, a map at its bound returns NaN and the port
 //    is inadmissible (no exception), invalid inputs likewise;
-//  * a KINSOL march of a network with the generic model reproduces the closed-form march.
+//  * a KINSOL march of a network with the generic model reproduces the closed-form march;
+//  * review of #178: a reference far from the states (B1, also with an inexact
+//    internal_energy), a NaN of any map is inadmissible in the kernels and the network (B2),
+//    set_slab_start keeps the counters of the model (B3).
 
 #include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstdio>
 #include <limits>
+#include <memory>
+#include <type_traits>
 #include <vector>
 
 #include "jct_cases.hpp"
+#include "stdg/jct/critical_flow.hpp"
 #include "stdg/jct/generic_thermo.hpp"
 #include "stdg/jct/port.hpp"
 #include "stdg/jct/solve.hpp"
@@ -46,6 +52,23 @@ static_assert(jct::PortThermo<Gen>);
 
 const ThermalStiffened water{{4.4, 6.0e8, -1.0e5}, 416.0};  // a nonzero reference energy q
 const ThermalStiffened gas{{1.4, 0.0, 0.0}, 717.5};
+
+/// The same EOS with an inexact inverse internal_energy(rho, p) (10 % high), as an EOS whose
+/// inverse is only approximate: the starts of GenericThermo come from it, the accepted values
+/// from the forward EOS alone.
+struct RoughStiffened : ThermalStiffened {
+  [[nodiscard]] real internal_energy(real rho, real p) const noexcept {
+    const real e = g.internal_energy(rho, p);
+    return e + 0.1 * std::abs(e);
+  }
+};
+static_assert(jct::ThermalEos<RoughStiffened>);
+using GenR = jct::GenericThermo<RoughStiffened>;
+
+/// Density of the stiffened gas at (p, T) with T = (e - q - p_inf/rho)/cv.
+real rho_pT(const ThermalStiffened& w, real p, real T) {
+  return (p + w.g.p_inf) / ((w.g.gamma - 1) * w.cv * T);
+}
 
 /// Relative difference with the scale of both values (and a floor: the round-off scale).
 real rel(real a, real b, real floor = 0) {
@@ -170,15 +193,15 @@ STDG_TEST(port_kernel_with_both_models) {
 }
 
 STDG_TEST(counted_bound_and_invalid_inputs_return_nan) {
-  // One Newton step without halving from a reference far from the state: the map cannot reach
-  // its round-off level, returns NaN and counts a failure; the port is inadmissible (no
+  // One Newton step without halving from the start of an inexact internal_energy: the map cannot
+  // reach its round-off level, returns NaN and counts a failure; the port is inadmissible (no
   // exception).
   jct::InverseLimits lim;
   lim.newton = 1;
   lim.halvings = 0;
-  const Gen gt(gas, 0.2, 1.0e4, lim);
+  const GenR gt(RoughStiffened{gas}, 0.2, 1.0e4, lim);
   const real rho = gt.density_pk(1.0e5, gt.isentrope(1.2, 1.0e5));
-  std::printf("  density on an isentrope with one Newton step from a far reference: %g (failures %llu)\n", rho,
+  std::printf("  density on an isentrope with one Newton step from an inexact start: %g (failures %llu)\n", rho,
               static_cast<unsigned long long>(gt.stats().failures));
   STDG_CHECK(std::isnan(rho));
   STDG_CHECK(gt.stats().failures >= 1);
@@ -189,7 +212,7 @@ STDG_TEST(counted_bound_and_invalid_inputs_return_nan) {
   const auto r = jct::port_point<real>(gt, pd, J, -10.0, 0.95e5, {q[0], q[1], q[2]});
   STDG_CHECK(!r.valid);
   // Default limits: the same evaluations succeed; invalid inputs give NaN.
-  const Gen ok(gas, 0.2, 1.0e4);
+  const GenR ok(RoughStiffened{gas}, 0.2, 1.0e4);
   STDG_CHECK(rel(ok.density_pk(1.0e5, ok.isentrope(1.2, 1.0e5)), 1.2) <= solver::rounding_bound(Gen::node_operation_count));
   STDG_CHECK(std::isnan(ok.pressure(-1.0, 1.0e5)));
   STDG_CHECK(std::isnan(ok.rho_e(1.2, std::numeric_limits<real>::infinity())));
@@ -280,6 +303,231 @@ STDG_TEST(network_march_with_generic_thermo) {
   // The flow accelerates from the reservoir towards the outflow.
   const auto q = ng.pipe(1).value(1, 0.0);
   STDG_CHECK(q[1] > 0);
+}
+
+// Review of #178, B1: the start of every map depends on its own arguments, not on the reference
+// state. References at 300 K and at 620 K (15.5 MPa); states from 300 to 620 K at 15.5 MPa and
+// at 0.1 MPa, both directions; the EOS with its exact inverse internal_energy and with an inexact
+// one. Every map is accepted and equals the closed form to the round-off level.
+STDG_TEST(far_reference_states_are_admissible) {
+  const jct::Thermo cf = jct::thermo_of(water.g);
+  const real tol = solver::rounding_bound(Gen::node_operation_count);
+  real worst = 0;
+  auto run = [&](const auto& gt, const char* what) {
+    for (const real p : {15.5e6, 1.0e5})
+      for (real T = 300; T <= 620; T += 40) {
+        const real rho = rho_pT(water, p, T), u = 3.0;
+        const real cond = (std::abs(p) + water.g.gamma * water.g.p_inf) / std::abs(p);
+        const real h = cf.enthalpy(rho, p), H = h + 0.5 * u * u, p2 = 0.97 * p;
+        const std::array<std::array<real, 3>, 5> v{{
+            {gt.enthalpy(rho, p), cf.enthalpy(rho, p), 0.0},
+            {gt.sound_speed2(rho, p), cf.sound_speed2(rho, p), 0.0},
+            {gt.density_ph(p, h), rho, 0.0},
+            {gt.density_pk(p2, gt.isentrope(rho, p)), cf.density_pk(p2, cf.isentrope(rho, p)), 0.0},
+            {gt.stagnation_pressure(p, h, H), cf.stagnation_pressure(p, h, H), water.g.p_inf},
+        }};
+        for (const auto& x : v) {
+          const real e = rel(x[0], x[1], x[2]) / (tol * cond);
+          if (!(e <= 1)) std::printf("    %s p %.3g T %.0f: %.17g vs %.17g\n", what, p, T, x[0], x[1]);
+          worst = std::max(worst, std::isfinite(e) ? e : std::numeric_limits<real>::infinity());
+        }
+      }
+    std::printf("  %s: %llu iterated calls, mean %.2f, max %d iterations, %llu failures\n", what,
+                static_cast<unsigned long long>(gt.stats().calls), gt.stats().mean(), gt.stats().max_iterations,
+                static_cast<unsigned long long>(gt.stats().failures));
+    STDG_CHECK(gt.stats().failures == 0);
+  };
+  for (const real Tref : {300.0, 620.0}) {
+    const real rr = rho_pT(water, 15.5e6, Tref);
+    run(Gen(water, rr, 15.5e6), Tref < 400 ? "reference 300 K, exact inverse" : "reference 620 K, exact inverse");
+    run(GenR(RoughStiffened{water}, rr, 15.5e6),
+        Tref < 400 ? "reference 300 K, inexact inverse" : "reference 620 K, inexact inverse");
+  }
+  std::printf("  300 to 620 K at 15.5 and 0.1 MPa: max difference to the closed forms %.2e of gamma_n cond\n", worst);
+  STDG_CHECK(worst <= 1);
+}
+
+namespace {
+
+/// jct::Thermo with injected failures (NaN) of chosen maps, for the D19 paths (review of #178,
+/// B2): `enthalpy_above` NaN enthalpy for rho above it; `sound_nan_call` NaN sound speed at that
+/// call (0-based) of the real or one scalar type; `sound_nan_dual7`/`_dual3` NaN sound speed for
+/// those scalar types.
+struct FaultyThermo {
+  jct::Thermo th{1.4, 0.0, 0.0};
+  real enthalpy_above = std::numeric_limits<real>::infinity();
+  int sound_nan_call = -1;
+  bool sound_nan_dual7 = false, sound_nan_dual3 = false;
+  mutable int sound_calls = 0;
+  template <class T>
+  static T nan() {
+    return T(std::numeric_limits<real>::quiet_NaN());
+  }
+  template <class T>
+  T pressure(const T& r, const T& re) const { return th.pressure(r, re); }
+  template <class T>
+  T rho_e(const T& r, const T& p) const { return th.rho_e(r, p); }
+  template <class T>
+  T enthalpy(const T& r, const T& p) const {
+    return jct::val(r) > enthalpy_above ? nan<T>() : th.enthalpy(r, p);
+  }
+  template <class T>
+  T density_ph(const T& p, const T& h) const { return th.density_ph(p, h); }
+  template <class T>
+  T isentrope(const T& r, const T& p) const { return th.isentrope(r, p); }
+  template <class T>
+  T density_pk(const T& p, const T& k) const { return th.density_pk(p, k); }
+  template <class T>
+  T sound_speed2(const T& r, const T& p) const {
+    if (sound_calls++ == sound_nan_call) return nan<T>();
+    if constexpr (std::is_same_v<T, dual<7>>)
+      if (sound_nan_dual7) return nan<T>();
+    if constexpr (std::is_same_v<T, dual<3>>)
+      if (sound_nan_dual3) return nan<T>();
+    return th.sound_speed2(r, p);
+  }
+  template <class T>
+  T stagnation_pressure(const T& p, const T& h, const T& H) const { return th.stagnation_pressure(p, h, H); }
+  template <class T>
+  bool admissible(const T& r, const T& p) const { return th.admissible(r, p); }
+  template <class T>
+  bool pressure_admissible(const T& p) const { return th.pressure_admissible(p); }
+  template <class T>
+  bool enthalpy_admissible(const T& h) const { return th.enthalpy_admissible(h); }
+};
+static_assert(jct::PortThermo<FaultyThermo>);
+
+}  // namespace
+
+// B2, kernels: a NaN of a map makes the critical-flow row (node enthalpy, reservoir enthalpy,
+// sound speed of the orifice term) and the open-end row (B) (sound speed at the star state, the
+// min of the row) inadmissible; min/max/mid propagate NaN.
+STDG_TEST(nan_from_a_map_is_inadmissible_in_the_kernels) {
+  const real qn = std::numeric_limits<real>::quiet_NaN();
+  STDG_CHECK(std::isnan(jct::min_t(1.0, qn)) && std::isnan(jct::min_t(qn, 1.0)));
+  STDG_CHECK(std::isnan(jct::max_t(1.0, qn)) && std::isnan(jct::max_t(qn, 1.0)));
+  STDG_CHECK(std::isnan(jct::mid_t(1.0, qn, 0.0)) && std::isnan(jct::mid_t(qn, 1.0, 0.0)));
+  const FaultyThermo ok{};
+  const auto gc = jct::ChebyshevSurface::interpolate([](real p0, real) { return 1e-3 * p0; }, 5e4, 2e5, 2e5, 5e5, 4, 4);
+  const jct::CriticalFlowData d{0.01, 0.8, &gc};
+  const real rhoJ = 1.2, pJ = 1.0e5, hJ = ok.enthalpy(rhoJ, pJ);
+  const jct::NodeSide<real> J{pJ, hJ, rhoJ}, R{0.5e5, ok.enthalpy(0.7, 0.5e5), 0.7};
+  STDG_CHECK(jct::critical_flow_point<real>(ok, d, J, R, 5.0).valid);
+  STDG_CHECK(jct::critical_flow_point<real>(ok, d, J, R, -5.0).valid);
+  int rejected = 0;
+  for (const real g : {5.0, -5.0}) {
+    rejected += !jct::critical_flow_point<real>(ok, d, {pJ, qn, rhoJ}, R, g).valid;                // node h
+    rejected += !jct::critical_flow_point<real>(ok, d, J, {R.p, qn, R.rho}, g).valid;             // reservoir h
+    FaultyThermo fs{};
+    fs.sound_nan_call = 0;
+    rejected += !jct::critical_flow_point<real>(fs, d, J, R, g).valid;  // orifice term (mid)
+  }
+  // Open end, flow out of the pipe (u* <= 0): row (B) = min(p* - p_R, rho c (c + u*)), with the
+  // sound speed at the star state failing (the second sound-speed call of port_point).
+  jct::PortData pd;
+  pd.area = 0.01;
+  const auto q = euler::to_conservative(gas.g, 1.1, -10.0, 0.95e5, pd.area);
+  const jct::NodeSide<real> Rs{0.9e5, ok.enthalpy(1.05, 0.9e5), 1.05};
+  const auto good = jct::port_point<real>(ok, pd, Rs, -10.0, 0.95e5, {q[0], q[1], q[2]}, 0.0, true);
+  FaultyThermo fs{};
+  fs.sound_nan_call = 1;
+  const auto bad = jct::port_point<real>(fs, pd, Rs, -10.0, 0.95e5, {q[0], q[1], q[2]}, 0.0, true);
+  STDG_CHECK(fs.sound_calls == 2);
+  std::printf("  critical-flow row: %d of 6 NaN paths inadmissible; open-end row (B): valid %d, with NaN c %d\n",
+              rejected, good.valid, bad.valid);
+  STDG_CHECK(rejected == 6);
+  STDG_CHECK(good.valid && !bad.valid);
+}
+
+namespace {
+
+const char* cf_net = R"(stdg-net 1
+pipe A
+  point 0 0 0
+  point 1 0 0
+  area const 0.1
+  degree 2
+  elements 2
+endpipe
+reservoir R A:start p=1.02e5 T=300
+volume V V=0.2 A:end
+)";
+
+}  // namespace
+
+// B2, network: a NaN of a map is an InadmissibleState of the residual on each path: the node
+// enthalpy of a volume whose only port flows in (no port reads h_J) with a critical-flow
+// junction, the open-end row with a failing sound speed, the critical-flow row with a failing
+// sound speed. The same state without the fault is admissible.
+STDG_TEST(nan_from_a_map_is_inadmissible_in_the_network) {
+  constexpr std::size_t N = 2;
+  using Law = dg::EulerLaw<euler::ideal_gas>;
+  using NetF = jct::EulerNetwork<euler::ideal_gas, N, Law, FaultyThermo>;
+  const auto nw = build(cf_net);
+  auto run = [&](FaultyThermo th, real u) {
+    jct::NetworkOptions opt;
+    opt.density_from_temperature = [](real p, real T) { return p / (287.0 * T); };
+    auto gc = std::make_shared<jct::ChebyshevSurface>(
+        jct::ChebyshevSurface::interpolate([](real p0, real) { return 1e-3 * p0; }, 5e4, 2e5, 2e5, 5e5, 4, 4));
+    opt.critical_flow.push_back({"V", 0.01, 0.7, gc, [](real) { return 0.5e5; }, [](real) { return 1.0; }});
+    NetF nt(nw, euler::ideal_gas{1.4}, th, {}, opt);
+    nt.set_initial([&](std::size_t, real, const dg::svec<2>& a) {
+      return euler::to_conservative(euler::ideal_gas{1.4}, 1.2, u, 1.0e5, a[0]);
+    }, [](std::size_t) { return std::array<real, 2>{1.5, 1.0e5}; });
+    nt.set_dt(1e-3);
+    std::vector<real> X(nt.size()), R(nt.size());
+    nt.initial_guess(X);
+    try {
+      nt.residual(X, R);
+    } catch (const dg::InadmissibleState&) {
+      return 1;
+    }
+    for (const real r : R)
+      if (!std::isfinite(r)) return 2;  // a NaN reached the residual
+    return 0;
+  };
+  FaultyThermo h{};
+  h.enthalpy_above = 1.4;  // the node (1.5) only
+  FaultyThermo c7{};
+  c7.sound_nan_dual7 = true;
+  FaultyThermo c3{};
+  c3.sound_nan_dual3 = true;
+  const int none_in = run(FaultyThermo{}, 5.0), none_out = run(FaultyThermo{}, -5.0);
+  const int node_h = run(h, 5.0), open_end = run(c7, -5.0), cfj = run(c3, 5.0);
+  std::printf("  no fault %d %d; node enthalpy %d, open-end sound speed %d, critical-flow sound speed %d "
+              "(1 = InadmissibleState)\n", none_in, none_out, node_h, open_end, cfj);
+  STDG_CHECK(none_in == 0 && none_out == 0);
+  STDG_CHECK(node_h == 1 && open_end == 1 && cfj == 1);
+}
+
+// B3 (ADR 0083 §1): set_slab_start leaves the counters of GenericThermo unchanged (accept, which
+// evaluates the same nodes, advances them).
+STDG_TEST(set_slab_start_keeps_generic_thermo_statistics) {
+  constexpr std::size_t N = 2;
+  using Law = dg::EulerLaw<ThermalStiffened>;
+  using NetG = jct::EulerNetwork<ThermalStiffened, N, Law, GenR>;
+  const auto nw = build(pipe_net);
+  jct::NetworkOptions opt;
+  opt.density_from_temperature = rho_of_T;
+  // The inexact inverse makes every map iterate, so the node evaluation moves the counters.
+  NetG ng(nw, RoughStiffened{water}, GenR(RoughStiffened{water}, 745.0, 15.55e6), {}, opt);
+  long newton = 0;
+  const auto U = march(ng, 2, 2e-3, newton);
+  STDG_CHECK(!U.empty());
+  if (U.empty()) return;
+  const auto s0 = ng.thermo().stats();
+  const auto star0 = ng.star_statistics();
+  const real t0 = ng.time();
+  ng.set_slab_start(U);
+  const auto s1 = ng.thermo().stats();
+  STDG_CHECK(s1.calls == s0.calls && s1.iterations == s0.iterations && s1.max_iterations == s0.max_iterations &&
+             s1.failures == s0.failures);
+  STDG_CHECK(ng.star_statistics().solves == star0.solves && ng.time() == t0);
+  ng.accept(U);
+  const auto s2 = ng.thermo().stats();
+  std::printf("  GenericThermo calls: %llu before and after set_slab_start, %llu after accept\n",
+              static_cast<unsigned long long>(s1.calls), static_cast<unsigned long long>(s2.calls));
+  STDG_CHECK(s2.calls > s0.calls);
 }
 
 int main() { return stdg::test::run_all(); }

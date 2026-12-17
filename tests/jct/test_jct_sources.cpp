@@ -561,13 +561,25 @@ STDG_TEST(steady_form_loss_pressure_drop) {
   const real p1 = p_of(qa), p2 = p_of(qb), rho1 = qa[0] / Apipe, u1 = qa[1] / qa[0];
   const real dp = p1 - p2, dk = su.loss_k * 0.5 * rho1 * u1 * u1;
   const real M2 = u1 * u1 * rho1 / (water.gamma * (p1 + water.p_inf));
-  std::printf("  K = %.1f over A: dp %.9e Pa, K rho u^2/2 %.9e Pa, rel. diff %.2e (M^2 %.1e)\n", su.loss_k, dp, dk,
-              std::abs(dp / dk - 1), M2);
-  STDG_CHECK(std::abs(dp / dk - 1) <= 10 * M2);
-  // Pipe B has no source: its pressure is uniform at the steady state.
+  // K rho u^2/2 is the incompressible limit; at constant H, d rho/rho = gamma dp/(rho c^2) gives the
+  // leading deviation gamma M^2 (1 + K/4) (review of #178), printed for comparison.
+  const real lead = water.gamma * M2 * (1 + su.loss_k / 4);
+  std::printf("  K = %.1f over A: dp %.9e Pa, K rho u^2/2 %.9e Pa, rel. diff %.2e (gamma M^2 (1 + K/4) %.2e)\n",
+              su.loss_k, dp, dk, std::abs(dp / dk - 1), lead);
+  // The distributed loss kappa = K/L on a constant-area adiabatic pipe is the Fanno line with
+  // f/D = kappa: the discrete steady state is on it up to the momentum residual that the
+  // acceptance leaves and the round-off of the pressure, as in steady_friction_pressure_drop.
+  const auto fl = fanno(rho1, u1, p1, su.loss_k * D / 5.0, 5.0);
+  const real dpf = p1 - fl[2];
+  const auto bm = balance_bound(nt, 0.5);
+  const real rnd = 100 * std::numeric_limits<real>::epsilon() * (p1 + water.p_inf);
+  std::printf("  Fanno line with f/D = K/L: |dp - dp_Fanno| %.2e Pa (bound %.2e Pa)\n", std::abs(dp - dpf),
+              bm[2] / Apipe + rnd);
+  STDG_CHECK(std::abs(dp - dpf) <= bm[2] / Apipe + rnd);
+  // Pipe B has no source: its pressure is uniform at the steady state, to the same bound.
   const real pb0 = p_of(B.value(0, -1.0));
-  std::printf("  pipe B (no source): |p_in - p_out| / dp %.1e\n", std::abs(pb0 - p2) / dp);
-  STDG_CHECK(std::abs(pb0 - p2) <= 10 * M2 * dp);
+  std::printf("  pipe B (no source): |p_in - p_out| %.1e Pa\n", std::abs(pb0 - p2));
+  STDG_CHECK(std::abs(pb0 - p2) <= bm[2] / Apipe + rnd);
 }
 
 STDG_TEST(steady_uniform_heat_enthalpy_rise) {

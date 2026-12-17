@@ -177,6 +177,9 @@ template <class T, class Th>
   const real sn = sigma * pd.multiplicity;
   r.mass_in = sn * r.flux[0];
   r.energy_in = sn * (r.flux[2] + pd.dphi * r.flux[0]);
+  if (!finite_t(r.rho_hat) || !finite_t(r.H) || !finite_t(r.flux[0]) || !finite_t(r.flux[1]) ||
+      !finite_t(r.flux[2]) || !finite_t(r.energy_in))
+    r.valid = false;  // a failed map of the port thermodynamics (D19)
   return r;
 }
 

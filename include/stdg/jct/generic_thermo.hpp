@@ -30,11 +30,20 @@
 // that uses it is `inadmissible` (port_point sets valid = false; a recoverable failure of the
 // residual, D19), never an exception out of the map. Iteration counts are reported (stats()).
 //
-// Start values: a fixed reference state (rho_ref, e_ref) of the model (a constructor input),
-// except the stagnation map, which starts at its own static state (and rho(p, h), which falls
-// back to the density p/(h - e_ref) when the reference density is outside the EOS there). No warm start: every map is
-// a function of its arguments only, so a residual does not depend on which trial states were
-// evaluated before, and a restart reproduces a run bit for bit (ADR 0053 §4.5, ADR 0063 §5).
+// Start values (review of #178, B1): every map starts from a point valid for its own
+// arguments, built from the EOS's internal_energy(rho, p) (euler::Eos):
+//   e(rho, p)       e0 = internal_energy(rho, p);
+//   rho(p, h)       rho0 from a counted Newton in v = 1/rho on internal_energy(rho, p) + p v = h,
+//                   started at the reference density;
+//   (rho, e)(p, s)  rho0 from a counted Newton in ln rho on s(rho, internal_energy(rho, p)) = s,
+//                   started at the reference density, e0 = internal_energy(rho0, p);
+//   stagnation      its own static state.
+// The fixed reference state (rho_ref, e_ref) is only the start of these start stages and the
+// fallback when internal_energy gives no admissible point. The start stages only choose where the
+// Newton iteration on the forward EOS begins; acceptance is the round-off test of the rows of
+// the forward EOS. No warm start: every map is a function of its arguments only, so a residual
+// does not depend on which trial states were evaluated before, and a restart reproduces a run
+// bit for bit (ADR 0053 §4.5, ADR 0063 §5).
 //
 // Admissibility (D19): rho > 0 and finite values; an EOS status `invalid` anywhere in a map
 // gives NaN, which the port and node kernels treat as inadmissible. No condition on the sign of p.
@@ -88,8 +97,9 @@ struct InverseStats {
 template <ThermalEos E>
 class GenericThermo {
 public:
-  /// `rho_ref`, `p_ref`: the reference state the inverse maps start from (inside the domain of
-  /// the EOS; a state typical of the network, e.g. the design point).
+  /// `rho_ref`, `p_ref`: the reference state the start stages begin at, and the fallback start
+  /// (inside the domain of the EOS; any state, e.g. the design point: the starts of the maps do
+  /// not depend on it being close).
   GenericThermo(E eos, real rho_ref, real p_ref, InverseLimits limits = {}) : eos_(std::move(eos)), lim_(limits) {
     expects(rho_ref > 0 && std::isfinite(p_ref), "GenericThermo: reference state rho > 0, finite p");
     expects(lim_.newton >= 1 && lim_.halvings >= 0, "GenericThermo: limits");
@@ -104,6 +114,8 @@ public:
   [[nodiscard]] const InverseLimits& limits() const noexcept { return lim_; }
   [[nodiscard]] const InverseStats& stats() const noexcept { return stats_; }
   void reset_stats() const noexcept { stats_ = {}; }
+  /// Put back counters saved from stats() (EulerNetwork::set_slab_start, ADR 0083 §1).
+  void restore_stats(const InverseStats& s) const noexcept { stats_ = s; }
   /// D17 operation count of one EOS evaluation (the round-off level of an accepted inverse).
   static constexpr long eos_operation_count = [] {
     if constexpr (requires { E::operation_count; }) {
@@ -233,12 +245,16 @@ public:
     return r;
   }
 
-  /// e(rho, p): Newton in e from e_ref.
+  /// e(rho, p): Newton in e from internal_energy(rho, p) (fallback e_ref).
   [[nodiscard]] EnergyState energy(real rho, real p) const {
     EnergyState S;
     if (!(rho > 0) || !std::isfinite(p)) return fail(S);
-    real e = e_ref_;
+    real e = eos_.internal_energy(rho, p);
     Point P = point(rho, e);
+    if (!P.ok) {
+      e = e_ref_;
+      P = point(rho, e);
+    }
     if (!P.ok) return fail(S);
     auto F = [&](const Point& q) { return q.p - p; };
     real best = std::abs(F(P));
@@ -268,14 +284,19 @@ public:
     return S;
   }
 
-  /// (rho, e) at (p, h): Newton in rho on p(rho, h - p/rho) = p from rho_ref.
+  /// (rho, e) at (p, h): Newton in rho on p(rho, h - p/rho) = p from the start stage.
   [[nodiscard]] DensityState state_ph(real p, real h) const {
     DensityState S;
     if (!std::isfinite(p) || !std::isfinite(h)) return fail(S);
-    // Start at rho_ref; if (rho_ref, h - p/rho_ref) is outside the EOS, at the density that
-    // has the reference energy, p/(h - e_ref) (a gas far from the reference density).
-    real rho = rho_ref_;
+    // Start: the density of the start stage (internal_energy(rho, p) + p/rho = h); else
+    // rho_ref, else the density with the reference energy, p/(h - e_ref).
+    int it0 = 0;
+    real rho = start_ph(p, h, it0);
     Point P = point(rho, h - p / rho);
+    if (!P.ok) {
+      rho = rho_ref_;
+      P = point(rho, h - p / rho);
+    }
     if (!P.ok && (h - e_ref_) != 0 && p / (h - e_ref_) > 0) {
       rho = p / (h - e_ref_);
       P = point(rho, h - p / rho);
@@ -307,7 +328,7 @@ public:
     const real e = h - p / rho;
     const real level = gam() * (std::abs(P.p) + std::abs(p) + std::abs(rho * P.p_rho) +
                                 std::abs(P.p_e) * (std::abs(h) + std::abs(p / rho)));
-    count(it);
+    count(it0 + it);
     const real c2 = sound2(rho, P);
     if (!(best <= level) || !(c2 > 0) || !std::isfinite(c2)) return fail(S);
     S.rho = rho;
@@ -333,11 +354,20 @@ public:
     auto merit = [](const std::array<real, 2>& f, const std::array<real, 2>& lev) {
       return std::abs(f[0]) / lev[0] + std::abs(f[1]) / lev[1];
     };
-    real rho = rho_ref_, e = e_ref_;
+    // Start: the density of the start stage (s(rho, internal_energy(rho, p)) = s) with
+    // e = internal_energy(rho, p); else the reference state.
+    int it0 = 0;
+    real rho = start_ps(p, s, it0), e = eos_.internal_energy(rho, p);
     Point P = point(rho, e);
     real Tk = eos_.temperature(rho, e);
     std::array<real, 2> f{}, lev{};
-    if (!P.ok || !(Tk > 0) || !rows(rho, e, P, Tk, f, lev)) return fail(S);
+    if (!P.ok || !(Tk > 0) || !rows(rho, e, P, Tk, f, lev)) {
+      rho = rho_ref_;
+      e = e_ref_;
+      P = point(rho, e);
+      Tk = eos_.temperature(rho, e);
+      if (!P.ok || !(Tk > 0) || !rows(rho, e, P, Tk, f, lev)) return fail(S);
+    }
     real best = merit(f, lev);
     int it = 0;
     for (; it < lim_.newton && best > 0; ++it) {
@@ -372,7 +402,7 @@ public:
       }
       if (!improved) break;
     }
-    count(it);
+    count(it0 + it);
     const real g = gam();
     const real c2 = sound2(rho, P);
     if (!(std::abs(f[0]) <= g * lev[0]) || !(std::abs(f[1]) <= g * lev[1]) || !(c2 > 0) || !std::isfinite(c2))
@@ -450,6 +480,68 @@ public:
   }
 
 private:
+  /// A counted Newton iteration with step halving on a scalar x for g(x) = 0, g returning
+  /// {value, derivative, ok}; a step is taken only if it lowers |g| at an ok point. Returns the
+  /// best x (the start if no step was taken); `it` counts the steps.
+  template <class G>
+  [[nodiscard]] real newton1(real x, G&& g, int& it) const {
+    auto v = g(x);
+    if (!v[2]) return x;
+    real best = std::abs(v[0]);
+    for (it = 0; it < lim_.newton && best > 0; ++it) {
+      if (!(std::abs(v[1]) > 0) || !std::isfinite(v[1])) break;
+      const real dx = v[0] / v[1];
+      bool improved = false;
+      real lam = 1;
+      for (int k = 0; k <= lim_.halvings; ++k, lam *= 0.5) {
+        const real xn = x - lam * dx;
+        if (xn == x) break;
+        const auto vn = g(xn);
+        if (vn[2] && std::abs(vn[0]) < best) {
+          x = xn;
+          v = vn;
+          best = std::abs(vn[0]);
+          improved = true;
+          break;
+        }
+      }
+      if (!improved) break;
+    }
+    return x;
+  }
+  /// Start density of rho(p, h): Newton in v = 1/rho on internal_energy(rho, p) + p v - h
+  /// (exact in one step for the stiffened gas), from 1/rho_ref.
+  [[nodiscard]] real start_ph(real p, real h, int& it) const {
+    const real v = newton1(
+        1 / rho_ref_,
+        [&](real x) {
+          if (!(x > 0)) return std::array<real, 3>{0, 0, 0};
+          const real r = 1 / x, e = eos_.internal_energy(r, p);
+          const Point P = point(r, e);
+          if (!P.ok) return std::array<real, 3>{0, 0, 0};
+          // dh/dv at fixed p = rho^2 p_rho/p_e + p.
+          return std::array<real, 3>{e + p * x - h, r * r * P.p_rho / P.p_e + p, 1};
+        },
+        it);
+    return 1 / v;
+  }
+  /// Start density of (rho, e)(p, s): Newton in x = ln rho on s(rho, internal_energy(rho, p)) - s
+  /// (exact in one step for the stiffened gas), from ln rho_ref.
+  [[nodiscard]] real start_ps(real p, real s, int& it) const {
+    const real x = newton1(
+        std::log(rho_ref_),
+        [&](real y) {
+          const real r = std::exp(y), e = eos_.internal_energy(r, p);
+          const Point P = point(r, e);
+          if (!P.ok) return std::array<real, 3>{0, 0, 0};
+          const real Tk = eos_.temperature(r, e), sv = eos_.entropy(r, e), c2 = sound2(r, P);
+          if (!(Tk > 0) || !std::isfinite(sv) || !(c2 > 0)) return std::array<real, 3>{0, 0, 0};
+          // ds/d(ln rho) at fixed p = -rho c^2/(T p_e).
+          return std::array<real, 3>{sv - s, -r * c2 / (Tk * P.p_e), 1};
+        },
+        it);
+    return std::exp(x);
+  }
   [[nodiscard]] static real gam() noexcept { return solver::rounding_bound(eos_operation_count); }
   [[nodiscard]] static real sound2(real rho, const Point& P) noexcept { return P.p_rho + P.p * P.p_e / (rho * rho); }
   template <class T>
