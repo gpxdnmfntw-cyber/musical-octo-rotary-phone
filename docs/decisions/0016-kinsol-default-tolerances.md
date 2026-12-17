@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D16
+
 ## Context
 
 Every implicit slab is solved by KINSOL (ADR 0002). Hand-picked stopping tolerances and rejection thresholds in library code and tests depend on the problem and hide what "converged" means (PLAN.md D16).

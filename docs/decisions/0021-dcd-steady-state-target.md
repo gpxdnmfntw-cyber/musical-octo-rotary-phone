@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D21
+
 ## Context
 
 The user set the goal: the project works autonomously until stdg matches the APR1400 DCD steady state to better than 1 %. D10 (ADR 0010) names the DCD as the target but defines no steady state and no measure. "1 %" is not defined until the quantities, their reference values, their scales and the status of tuned parameters are fixed.
