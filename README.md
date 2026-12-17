@@ -16,7 +16,8 @@ Per layer (layer definitions and gates: PLAN.md §3). "Merged" means merged into
 | L2b Kinetics and decay heat | Partly merged | Merged: decay-heat data from ENDF/B-VIII.0 summation (`data/decay_heat/`, `tools/decay_heat/`). In progress: point kinetics, decay heat and poisoning in space-time DG |
 | L3 Two-phase BN | Not started | No code |
 | L4 n-phase BN | Kernels merged | n-phase Baer–Nunziato kernels (`stdg::bn`, `docs/bn.md`): per-phase EOS concept, closure C1, Dalton forces, path-conservative fluctuations with closed-form path integrals, relaxation sources with trace-liquid lock, exact Jacobians; written as a `SystemLaw` for the L1-B slab. No slab driver, boundary conditions or closure correlations yet |
-| L5–L6 | Not started | No code |
+| L5a Heat structures | In progress (WP-HS, issue #96) | Radial conduction in space-time Chebyshev DG as a slab component (`stdg::heat`): rod, pipe wall and multi-layer fuel/gap/clad with exact Jacobian blocks; padded time collocation (order 2N_t + 1 with time-dependent data); material series (UO₂, Zircaloy, SS304/316, alloy 690); single-phase liquid wall heat transfer on the EOS surrogate A with the shared water transport properties (`stdg::eos::transport`) and a named Nusselt correlation (exported `nusselt(Re, Pr, options)`); fluid coupling interface at the padded time nodes (`docs/heat.md`). Depends on WP-FRIC (#119). Not yet: coupling to the Baer–Nunziato slab, kinetics power and Doppler feedback |
+| L5b–L6 | Not started | No code |
 | L7 Components | Started early | Merged: the reactor coolant pump (`stdg::pump`): homologous head and torque curves as Chebyshev series in Suter form, shaft dynamics in the time-DG slab, the pump volume node of T6 §8.4 for single-phase stiffened-gas fluid; the generic PWR pump set (INAC 2015, not APR1400 data) is read from a user-supplied file (D30, D31; instructions in `data/pump/`). Not yet coupled to the DG pipes (needs the port-flux face of L1-B). Pressurizer, steam generators, safety injection tanks, valves, trips: not started |
 | L8 and later | Not started | No code |
 
@@ -47,6 +48,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `include/stdg/eos/transport/` | Transport properties of water (`stdg::eos::transport`): IAPWS 2008 viscosity and IAPWS 2011 thermal conductivity, their Chebyshev surrogates, viscosity in the EOS variables `(rho,e)`; shared by friction and heat transfer |
 | `include/stdg/kinetics/` | Chebyshev-native point kinetics: decay-heat data loader, Xe/Sm poisons, DG slab residual and exact Jacobian, bordered coupling, KINSOL march, step guard |
 | `include/stdg/verify/` | Exact and manufactured reference solutions and gate helpers for L1 |
+| `include/stdg/heat/` | Heat structures: radial conduction slab component on an axial mesh of a `geom` centerline that the structure owns (stations and measures, D51), materials, wall heat-transfer closures and the Nusselt function, fluid coupling interface |
 | `src/dg/` | Compiled part of `stdg::dg` (slab system, block-tridiagonal) |
 | `src/eos/` | IF97 reference implementation, coefficient tables, inverse solves |
 | `src/geom/` | Centerline curves and mesh |
@@ -168,6 +170,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md#ci-of-record-and-the-merge-rule).
 - [docs/jct.md](docs/jct.md): junctions, volume nodes, open ends and critical-flow junctions of single-phase pipe networks (WP-JCT).
 - [docs/pump.md](docs/pump.md): pump component (WP-PUMP): homologous curves, shaft, pump volume node, adapter requirements.
 - [docs/steady.md](docs/steady.md): steady-state driver: continuation to the steady root, certificate, staged calibration, null transient, results file (WP-SS).
+- [docs/heat.md](docs/heat.md): heat structures, materials and wall heat transfer (L5a, WP-HS).
 - [docs/kinetics.md](docs/kinetics.md): point kinetics, decay heat and poisoning (L2b-PK).
 - [docs/verification/L1.md](docs/verification/L1.md): L1 verification cases, norms and orders.
 - [docs/eos/benchmark-protocol.md](docs/eos/benchmark-protocol.md): EOS benchmark protocol.

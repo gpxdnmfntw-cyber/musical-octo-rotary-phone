@@ -112,6 +112,27 @@ inline void values_to_coeffs(std::span<const real> f, std::span<real> c) {
   }
 }
 
+/// Clenshaw-Curtis weights of the CGL nodes (out, size N+1, N >= 1):
+///   int_{-1}^{1} p dxi = sum_j w_j p(xi_j)  for every polynomial p of degree <= N,
+/// computed as w_j = sum_m (int T_m) (V^{-1})_{m j} with int T_m = 2/(1-m^2) (m even), using
+/// the DCT-I of values_to_coeffs (Mason & Handscomb Sect. 6.3). Symmetric up to rounding,
+/// sum 2. O(N^2), no allocation.
+inline void cgl_integral_weights(std::size_t N, std::span<real> out) {
+  expects(N >= 1 && out.size() == N + 1,
+          "cheb::cgl_integral_weights: need N >= 1 and out.size() == N+1");
+  const real Nr = static_cast<real>(N);
+  for (std::size_t k = 0; k <= N; ++k) {
+    const real wk = (k == 0 || k == N) ? 0.5 : 1.0;
+    real s = 0;
+    for (std::size_t n = 0; n <= N; n += 2) {
+      const real gn = (n == 0 || n == N) ? 2.0 : 1.0;
+      const real nr = static_cast<real>(n);
+      s += (2.0 / (1.0 - nr * nr)) * (2.0 * wk / (Nr * gn)) * detail::cos_pi_frac_rt(N, n * k);
+    }
+    out[k] = s;
+  }
+}
+
 /// Coefficients of d/dxi of the series `in`; out has the same length (top entry 0).
 /// in and out must not overlap.
 inline void derivative(std::span<const real> in, std::span<real> out) {
