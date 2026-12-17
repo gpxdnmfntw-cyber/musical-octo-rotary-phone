@@ -260,7 +260,7 @@
     "reason": "Between the bottom and the top elevation of the downcomer of the model (D28). Both elevations are supplied by WP-DATA and are not yet in this file; until then the parameter is inadmissible and the target-file test records the gap."
    },
    "magnitude": 11.54,
-   "magnitude_basis": "Order of the height of the tube bundle: apex of the equivalent U-tube, 11.54 m (steady-state.md section 5, U10)."
+   "magnitude_basis": "An order, not a tolerance: 11.54 m is sg.tube_top_elevation of the equivalent U-tube (DCD Table 4.4-8; steady-state.md section 5, U10), an elevation above the reactor vessel nozzle centreline. It is not the height of the tube bundle: the tubesheet is at 2.05 m and 7.98 m + 1.507 m = 9.49 m. A magnitude must not depend on the datum: when WP-DATA (issue #79) supplies the bounds, the magnitude becomes upper - lower, in the change that removes the expected-failure marker of test_level_interval_supplied_by_wp_data, and the registry test then checks that relation (D40, ADR 0040 section 2)."
   }
  ],
  "same_as_note": "same_as names the quantity of section 2 that carries the same printed value (a B row repeating a loop flow, the pressurizer temperature, the vessel flow). Such a quantity takes the class that section 4.3 gives to the quantity it repeats; every other quantity has its class from a row of section 4.3 (D28: no default class).",

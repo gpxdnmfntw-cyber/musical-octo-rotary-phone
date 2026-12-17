@@ -283,10 +283,15 @@ class ParameterRegistry(unittest.TestCase):
 
     @unittest.expectedFailure
     def test_level_interval_supplied_by_wp_data(self):
-        """Known gap (D28): the bottom and top elevation of the model downcomer come from WP-DATA.
+        """Known gap (D28, D40): the bottom and top elevation of the model downcomer come from WP-DATA (#79).
 
-        This test fails, and is marked as an expected failure, until they are in targets.json.
-        Once they are, it passes, unittest reports an unexpected success, and the marker must go."""
+        Strict expected failure under ADR 0040 section 2 (decision D40): it records a missing input
+        of a named open work package, never a numerical result, and it asserts the final condition.
+        It fails, and is marked as an expected failure, until the bounds are in targets.json.
+        Once they are, it passes, unittest reports an unexpected success (a failed run), and the
+        marker must go, in the change that also makes the magnitude of LEVEL_DOWNCOMER upper - lower.
+        The ordinary tests test_m2_cannot_pass_with_the_level_interval_not_supplied and test_targets_file_m2_fails_on_the_level_interval
+        show that gate M2 fails without the input. The gate M2 does not close while this marker exists."""
         adm = next(p for p in JSON_TEXT["calibrated_parameters"] if p["id"] == "LEVEL_DOWNCOMER")["admissible"]
         for k in ("lower", "upper"):
             self.assertIsInstance(adm[k], float, k)

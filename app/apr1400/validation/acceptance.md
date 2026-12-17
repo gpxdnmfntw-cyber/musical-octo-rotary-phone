@@ -60,7 +60,9 @@ The checker cannot verify that the numbers come from a run; that is the task of 
 - `admissible`: `lower`, `upper` (a number; `null` for unbounded; a string names who supplies a bound that is not there yet, here `WP-DATA`), `lower_closed`, `upper_closed`, and the `reason`;
 - `magnitude` (the declared non-zero D17 magnitude, T8 R7) with `magnitude_basis`, and `expected_sign` of d(target)/d(parameter) (T8 section 8.4; verified by WP-SS after stage 1, not by this checker).
 
-The level bounds are placeholders until WP-DATA supplies them. The test `test_level_interval_supplied_by_wp_data` records this gap as an expected failure; once the bounds are in the file it reports an unexpected success, and its marker must be removed.
+The level bounds are placeholders until WP-DATA (#79) supplies them. The test `test_level_interval_supplied_by_wp_data` records this gap as a **strict expected failure** (`unittest.expectedFailure`), under decision D40 (ADR 0040, recorded in PR #136): once the bounds are in the file it reports an unexpected success, which fails a `unittest` run, and the marker must be removed. ADR 0040 §2 allows such a marker only if it records a missing input of a named open work package (never a numerical result), is strict, asserts the final condition, has an ordinary test showing that the dependent gate fails without the input (`test_m2_cannot_pass_with_the_level_interval_not_supplied` and `test_targets_file_m2_fails_on_the_level_interval`), is named in a recorded decision (D40), and is listed by name in the D37 evidence of the pull request. A gate does not close while such a marker is on its path; this one is on the path of M2.
+
+The magnitude of `LEVEL_DOWNCOMER` (11.54 m) is `sg.tube_top_elevation`, an elevation above the reactor vessel nozzle centreline, accepted as an order only. It does not depend on the datum once WP-DATA supplies the bounds: the magnitude then becomes `upper - lower`, in the change that removes the marker, and the registry test checks that relation (ADR 0040 §2).
 
 ## Results file
 
