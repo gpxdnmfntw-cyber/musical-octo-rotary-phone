@@ -103,8 +103,10 @@ Some scripts import further packages (for example `iapws` in the T3 checks); ins
 GitHub Actions is not used (the check runs on GitHub fail with a billing annotation; ignore
 them). `tools/ci/local_ci.sh` is the CI of record: it reproduces every job of
 `.github/workflows/ci.yml` locally (Chebyshev-only and README-sync checks, GCC 13 and
-Clang 18 builds with `-DSTDG_WERROR=ON`, `ctest`), prints a summary table with the commit SHA
-and tool versions, and exits non-zero on any failure. The script must pass on the exact merge
+Clang 18 builds with `-DSTDG_WERROR=ON`, `ctest`, and an ASan+UBSan `ctest` leg), prints the
+evidence of D37 (verified commit, PR head and integration tip, tool versions, one row per leg,
+every expected-failure, skipped or disabled test and every leg not run), and exits non-zero on
+any failure. The script must pass on the exact merge
 result of a PR, and its summary must be posted on the PR before merging. See
 [CONTRIBUTING.md](CONTRIBUTING.md#local-ci-ci-of-record).
 

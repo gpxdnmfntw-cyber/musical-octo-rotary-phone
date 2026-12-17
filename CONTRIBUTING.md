@@ -43,26 +43,29 @@ an issue and wait for the recorded decision. The user may override any decision.
 There are no GitHub Actions runs for this repository: the user has decided not to pay for
 them, and every check run on GitHub fails with a billing annotation. Ignore those failures.
 Local verification with `tools/ci/local_ci.sh` is the CI of record. It reproduces every job
-of `.github/workflows/ci.yml` (Chebyshev-only conformance, README sync, and the GCC 13 and
-Clang 18 builds with `-DSTDG_WERROR=ON` followed by `ctest`), builds with `-j2` and
-`OMP_NUM_THREADS=1`, and prints a summary table with the commit SHA and tool versions. It
-exits non-zero if any leg fails.
+of `.github/workflows/ci.yml`: Chebyshev-only conformance, README sync, the GCC 13 and
+Clang 18 builds with `-DSTDG_WERROR=ON` followed by the full `ctest`, and the sanitizer leg
+(GCC 13, `Debug`, `-fsanitize=address,undefined -fno-sanitize-recover=all`, full `ctest`).
+It builds with `-j2` and `OMP_NUM_THREADS=1` and exits non-zero if any leg fails, the
+working tree is dirty, or the integration tip is not contained in the verified commit.
 
 ```sh
-tools/ci/local_ci.sh                  # all legs: checks, gcc, clang
-tools/ci/local_ci.sh --legs checks    # source checks only
+tools/ci/local_ci.sh --pr-head <sha> --ran-by lead       # all legs: checks, gcc, clang, asan
+tools/ci/local_ci.sh --legs checks --skip-reason "documentation-only PR" --pr-head <sha>
 ```
+
+The summary it prints is the evidence of D37 (ADR 0037 §4): the verified commit, the PR
+head and the integration tip (full hashes), host and tool versions, one row per leg with the
+`ctest` count, every expected-failure (`WILL_FAIL`), skipped or disabled test by name, every
+leg not run with the reason, the options (jobs, timeouts, `OMP_NUM_THREADS`) and who ran it.
 
 Merge rule: before a PR is merged, the script must pass on the exact merge result (the
 PR head with the current integration branch merged in), and its summary must be posted
-as a comment on the PR. The `gcc` and `clang` legs may be skipped for documentation-only PRs
-(no C++ or CMake changes); the posted summary lists the legs that were not run.
-
-The rule is decision D37 (ADR 0037, `docs/decisions/0037-local-verification-ci-of-record.md`),
-which defines the legs, the verified commit and the posted evidence. Beyond the legs of the
-script it requires, for a PR that changes C++, a `ctest` run under ASan and UBSan, and it
-requires the summary to name every expected-failure, skipped or disabled test. Until the
-script does both, run the sanitizer leg by hand and add both items to the posted comment.
+unedited as a comment on the PR. A documentation-only PR (Markdown only) runs the `checks`
+leg; the other legs are listed as not run. A PR that changes C++ runs all legs; one that
+changes CMake, a test, bundled data or a Python file a test runs (but no C++) runs `checks`,
+`gcc` and `clang` (ADR 0037 §2). The rule is
+decision D37 (ADR 0037, `docs/decisions/0037-local-verification-ci-of-record.md`).
 An expected-failure marker is allowed only under the rule of D40 (ADR 0040 §2).
 
 ## README sync check
