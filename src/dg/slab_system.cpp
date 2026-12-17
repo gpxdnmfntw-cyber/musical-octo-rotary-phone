@@ -2,6 +2,7 @@
 
 #include "stdg/dg/slab_system.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <numeric>
@@ -82,6 +83,13 @@ void terms_blocks(const solver::BlockJacobi& P, std::span<const real> U, std::sp
 bool SlabSystem::at_lin_point(std::span<const real> u) const {
   return !lin_u_.empty() && lin_u_.size() == u.size() &&
          std::memcmp(lin_u_.data(), u.data(), u.size() * sizeof(real)) == 0;
+}
+
+void SlabSystem::invalidate_linearization() const noexcept {
+  std::fill(lines_ok_.begin(), lines_ok_.end(), char{0});
+  for (Linearization& L : lin_) L.line_at_u = L.blocks_at_u = L.blocks_held = false;
+  lin_u_.clear();
+  ++lstats_.invalidations;
 }
 
 void SlabSystem::d17_terms(const SlabState& u0, index_t c, std::span<const real> U,
