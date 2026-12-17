@@ -126,8 +126,8 @@ struct CriticalFlowPoint {
 };
 
 /// Row and node inflow at one padded tau-node: node J (T-valued), reservoir R, unknown g.
-template <class T>
-[[nodiscard]] CriticalFlowPoint<T> critical_flow_point(const Thermo& th, const CriticalFlowData& d,
+template <class T, class Th>
+[[nodiscard]] CriticalFlowPoint<T> critical_flow_point(const Th& th, const CriticalFlowData& d,
                                                        const NodeSide<T>& J, const NodeSide<real>& R, const T& g) {
   CriticalFlowPoint<T> r{};
   r.valid = th.admissible(J.rho, J.p) && th.admissible(R.rho, R.p) && finite_t(g) && d.gc != nullptr &&

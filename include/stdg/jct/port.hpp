@@ -98,8 +98,8 @@ namespace detail {
 /// Rows, flux and node inflow of one port at one padded tau-node. `J`: the node (or reservoir)
 /// state; `us`, `ps`: star state; `q`: pipe trace (A rho, A rho u_s, A rho E); `dp`: pump
 /// placeholder pressure rise on this port; `open_end`: row (B) of D18 (i) instead of (M).
-template <class T>
-[[nodiscard]] PortPoint<T> port_point(const Thermo& th, const PortData& pd, const NodeSide<T>& J, const T& us,
+template <class T, class Th>
+[[nodiscard]] PortPoint<T> port_point(const Th& th, const PortData& pd, const NodeSide<T>& J, const T& us,
                                       const T& ps, const std::array<T, 3>& q, real dp = 0,
                                       bool open_end = false) {
   PortPoint<T> r{};
@@ -110,7 +110,7 @@ template <class T>
   const T u_pipe = q[1] / q[0];
   const T p = th.pressure(rho, q[2] / A - 0.5 * rho * u_pipe * u_pipe);
   r.valid = val(q[0]) > 0 && finite_t(q[1]) && finite_t(q[2]) && th.admissible(rho, p) &&
-            th.admissible(J.rho, J.p) && finite_t(us) && finite_t(ps) && val(ps) + th.p_inf > 0;
+            th.admissible(J.rho, J.p) && finite_t(us) && finite_t(ps) && th.pressure_admissible(ps);
   if (!r.valid) return r;
   const T u = -sigma * u_pipe;
   const T rc = sqrt_t(th.sound_speed2(rho, p)) * rho;
@@ -121,7 +121,7 @@ template <class T>
   T h;  // static enthalpy of the star state
   if (val(us) > 0) {
     h = HJi - 0.5 * us * us;
-    if (!(val(h) - th.q > 0)) {
+    if (!th.enthalpy_admissible(h)) {
       r.valid = false;
       return r;
     }
@@ -152,6 +152,10 @@ template <class T>
       r.M = p0 - pJi - dp + pd.loss.k_in * fin * head;
       r.dM_dk_in = fin * head;
     }
+  }
+  if (!finite_t(r.C) || !finite_t(r.M)) {  // an inverse map of the port thermodynamics failed (D19)
+    r.valid = false;
+    return r;
   }
   const T u_s = -sigma * us;
   const T m_s = A * r.rho_hat * u_s;
