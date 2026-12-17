@@ -48,11 +48,13 @@ Long natural-circulation transients should monitor it.
 - `SystemLaw` concept (`include/stdg/dg/system_law.hpp`): compile-time `m`, `n_aux`, `ncp_uses_dq` and
   `has_source`, plus pointwise `flux`, `nonconservative(q, dq, a, da)`, `fluctuations(qL, qR, aL, aR)`,
   optional `source`, `max_speed`, their exact Jacobians, and:
-  - `admissible(q, a)` and a `valid` flag on `FluctuationPair` / `FluctuationJacobian`: the **status
-    channel**. An inadmissible volume node or face state makes the residual, the Jacobians and $Jv$
-    throw `InadmissibleState` (`slab_system.hpp`). `SlabSystem::problem()` returns
+  - `status(q, a) -> stdg::eos_status` (the shared D19 type of `core.hpp`, ADR 0027 §7, ADR 0062; WP-L3
+    replaced `admissible(q, a)`, which a law may keep only as `status != invalid`) and a `valid` flag on `FluctuationPair` / `FluctuationJacobian`: the
+    **status channel**. An `invalid` volume node, subcell value or face state makes the residual, the
+    Jacobians and $Jv$ throw `InadmissibleState` (`slab_system.hpp`). `SlabSystem::problem()` returns
     `CallbackStatus::inadmissible` for it, so KINSOL backtracks (#40). A state is never mapped to
-    $D=0$ silently.
+    $D=0$ silently. `SystemSlab::status_report(U)` counts `in_table` / `extended` / `invalid` over every
+    evaluated state (`for_each_state`).
   - `magnitude(q, a)`: the D17 magnitude $U$ of each unknown (Euler: $A\rho(1,c,c^2)$).
 - `EulerLaw<Eos>` (`include/stdg/dg/euler_law.hpp`): forwards to the L1-A kernels (flux, NCP, DLM
   fluctuations, dual-number Jacobians, `eos_status`). It adds no physics. The dissipation is the L1-A
@@ -185,6 +187,29 @@ Notes:
 - `march()` reports $|\Delta m-$`residual_mass`$|$ as its mass defect. With open ends this includes the
   end mass flux; the open-end tests check the full balance with `end_flux_integrals`.
 
+## 3a. Subcell rows and the PAD loop for systems (WP-L3)
+
+`SystemSlab::set_flags(flags)` (requires at least 3 elements if any element is flagged) replaces the DG rows of a
+flagged element by the space-time subcell finite-volume rows of the L1-D note (§5) for systems:
+$R=W_b-W_{b-1}+\nu\tfrac{h_b}{h_a}(D^-_{a+1/2}+D^+_{a-1/2})-\nu\tfrac{\Delta s}{2}h_bS$ per
+subcell $(a,b)$, with the law's fluctuations between subcell values, at mixed DG|FV faces per time
+subcell with the DG side's series, and at an FV open end with the boundary ghost at
+`BoundaryPoint{side, b, tau = upper edge of time subcell b, t}`. The tangent, element and coupling
+blocks and the linearization cover these rows; `residual_totals` uses $\sum h_aR$ for FV elements
+(Prop. 5.3). `accept` records the encoding; the next slab starts from subcell averages
+(`start_subcells`). `include/stdg/dg/system_subcell.hpp` has the PAD loop `march_system_subcell`
+for laws with linear positive functionals (`n_positive`, `positive_functional(i)`; D25): certificates
+by `RangeCertifier`, `invalid` status at grid nodes and subcell values, sticky flags with release,
+the D24 retry (all-FV solve after a Newton failure, PTC retry, opt-in subdivision) and the D29
+`roundoff` solve level (at most the T8 Prop. 5.2 number of KINSOL calls; a slab that misses it is
+not converged at the level, ADR 0061), and reports the DMP of ADR 0025 per field of the law (BN:
+each $\alpha_k$ and each $\rho_k$; count, undecided, excess relative to the data range; an indicator,
+ADR 0057). The option `all_fv` keeps every element on the subcell rows (verification). The subcell
+rows are first order, conservative and admissible by check; they are not positivity preserving and
+have no Newton-path extension (ADR 0060). A boundary condition sees an FV row's point through `side`
+and `t` only; `node` is an ordinal (ADR 0058).
+Measurements and open points: `docs/gates/L3.md`.
+
 ## 4. Limitations and open points
 
 - Junctions, volumes and two-port nodes attach through port ends and `stdg::jct` (#87,
@@ -195,3 +220,5 @@ Notes:
   $A$ with gravity, or smooth $A$ without gravity.
 - The reservoir and massflow conditions take densities instead of temperatures, until the EOS gives $T$.
 - Roe at low Mach: see ADR 0017 / #76. The low-Mach cutoff is not part of this PR.
+- FV rows with gravity are not well-balanced; with projected jump data the first slab at CFL about 1
+  does not converge (Euler and BN); see `docs/gates/L3.md` §4.

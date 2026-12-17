@@ -36,13 +36,9 @@
 
 namespace stdg::euler {
 
-/// Evaluation status, ordered by severity.
-enum class eos_status : int { in_table = 0, extended = 1, invalid = 2 };
-
-/// The more severe of two statuses.
-[[nodiscard]] constexpr eos_status worst(eos_status a, eos_status b) noexcept {
-  return static_cast<int>(a) >= static_cast<int>(b) ? a : b;
-}
+/// Evaluation status: the shared type of PLAN.md D19 (stdg::eos_status, core.hpp).
+using stdg::eos_status;
+using stdg::worst;
 
 /// p(rho, e) and its partial derivatives up to second order, with the evaluation status.
 struct eos_point {
