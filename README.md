@@ -45,7 +45,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `tests/` | Test harness (`tests/test_util.hpp`) and per-module tests: `cheb`, `core`, `dg`, `eos`, `euler`, `geom`, `net`, `precond`, `solver`, `verify` |
 | `benchmarks/eos/` | EOS benchmark harness (`bench_eos`) and report script |
 | `cmake/Sundials.cmake` | Fetches and builds the pinned SUNDIALS; defines `stdg::sundials` |
-| `tools/ci/` | CI checks: `check_chebyshev_only.py` (D15) and `check_readme_sync.py` (README entries) |
+| `tools/ci/` | CI checks: `check_chebyshev_only.py` (D15) and `check_readme_sync.py` (README entries); `local_ci.sh`, the local CI of record |
 | `tools/decay_heat/` | Generator for the decay-heat data files (see its README) |
 | `tools/if97/` | IF97 coefficient check, cross-check against independent implementations, reference evaluator |
 | `tools/verification/` | Symbolic manufactured-solution generator and checker, with pinned `requirements.txt` |
@@ -58,13 +58,13 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `docs/eos/` | EOS benchmark protocol |
 | `docs/examples/` | Example input files (`docs/examples/net/`: networks) |
 | `app/apr1400/` | APR1400 application: plant inputs and data, steady-state driver, validation targets. So far only `app/apr1400/validation/steady-state.md` (DCD steady-state target values and the 1 % acceptance metric) |
-| `.github/` | CI workflow and pull request template |
+| `.github/` | CI workflow (not run; kept as the job definition that `tools/ci/local_ci.sh` reproduces) and pull request template |
 
 ## Build and test
 
 Requirements:
 
-- A C++23 compiler. GCC 13 and Clang 18 are the tested compilers (CI builds both).
+- A C++23 compiler. GCC 13 and Clang 18 are the tested compilers (`tools/ci/local_ci.sh` builds both).
 - CMake 3.25 or newer.
 - Ninja (used by the commands below).
 - Network access at configure time: SUNDIALS v7.9.0 is fetched with `FetchContent` from `https://github.com/LLNL/sundials.git` (shallow clone of the tag). The checked-out commit is verified against the pinned SHA (`312fc0f3684f27209ca9dc9249d194436eb41a7a`) and configure fails on a mismatch. Only KINSOL is built (serial, double precision, 64-bit indices, static). See `cmake/Sundials.cmake`.
@@ -97,6 +97,16 @@ python3 -m venv .venv && .venv/bin/pip install sympy numpy mpmath scipy
 ```
 
 Some scripts import further packages (for example `iapws` in the T3 checks); install what a script reports as missing. See [docs/theory/README.md](docs/theory/README.md).
+
+## Local CI (CI of record)
+
+GitHub Actions is not used (the check runs on GitHub fail with a billing annotation; ignore
+them). `tools/ci/local_ci.sh` is the CI of record: it reproduces every job of
+`.github/workflows/ci.yml` locally (Chebyshev-only and README-sync checks, GCC 13 and
+Clang 18 builds with `-DSTDG_WERROR=ON`, `ctest`), prints a summary table with the commit SHA
+and tool versions, and exits non-zero on any failure. The script must pass on the exact merge
+result of a PR, and its summary must be posted on the PR before merging. See
+[CONTRIBUTING.md](CONTRIBUTING.md#local-ci-ci-of-record).
 
 ## Documentation
 
