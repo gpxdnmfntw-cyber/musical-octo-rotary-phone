@@ -801,6 +801,9 @@ struct SubcellMarchStats {
   long ptc_retries = 0;
   long subdivisions = 0;             ///< slabs split in two
   long start_undecided = 0;          ///< undecided certificates of the initial data (reported)
+  /// System changes between solves (flags, start encoding, dt) that invalidated the held
+  /// preconditioner and linearizations (KinsolOptions::reuse; SlabSystem::invalidate_linearization)
+  long invalidations = 0;
   bool converged = true;  ///< every slab was accepted
   std::string first_failure;
   real max_mass_defect = 0;    ///< max |Delta mass - residual_mass(R)| over slabs (round-off)
@@ -809,6 +812,32 @@ struct SubcellMarchStats {
 };
 
 namespace detail {
+
+/// The system of the solver changes between solves: drop the held preconditioner and the
+/// held linearizations (KinsolOptions::reuse, SlabSystem::invalidate_linearization).
+inline void system_changed(solver::KinsolSolver& kin, const SlabSystem& sys) {
+  kin.invalidate_preconditioner();
+  sys.invalidate_linearization();
+}
+
+/// slab.set_flags(f), invalidating held linearizations if the flags change (FV rows).
+template <ScalarLaw Law, std::size_t N>
+void set_flags(solver::KinsolSolver& kin, const SlabSystem& sys, SubcellScalarSlab<Law, N>& slab,
+               std::span<const char> f) {
+  const auto old = slab.flags();
+  const bool changed = !std::equal(f.begin(), f.end(), old.begin(), old.end());
+  slab.set_flags(f);
+  if (changed) system_changed(kin, sys);
+}
+
+/// slab.set_dt(h), invalidating held linearizations if dt changes.
+template <ScalarLaw Law, std::size_t N>
+void set_dt(solver::KinsolSolver& kin, const SlabSystem& sys, SubcellScalarSlab<Law, N>& slab,
+            real h) {
+  const bool changed = slab.dt() != h;
+  slab.set_dt(h);
+  if (changed) system_changed(kin, sys);
+}
 
 /// One slab of size slab.dt() with the a-posteriori loop; flags in/out. Returns true and
 /// leaves the accepted candidate in U, or false (flags undefined, message in `why`).
@@ -839,7 +868,7 @@ bool subcell_slab_attempt(solver::KinsolSolver& kin, SlabSystem& sys,
     return false;
   };
   for (;;) {
-    slab.set_flags(flags);
+    set_flags(kin, sys, slab, flags);
     slab.initial_guess(U);
     if (ptc_only) {
       solver::PtcOptions p = mo.kinsol.ptc;
@@ -919,13 +948,13 @@ bool subcell_advance(solver::KinsolSolver& kin, SlabSystem& sys, SubcellScalarSl
                      std::vector<real>& R, SubcellMarchStats& st, real h, int level,
                      const std::function<void(std::span<const real>)>& on_slab) {
   const std::size_t K = flags.size();
-  slab.set_dt(h);
+  set_dt(kin, sys, slab, h);
   if (!mo.sticky) std::fill(flags.begin(), flags.end(), char{0});
   const std::vector<char> start = flags;
   std::string why;
   if (!subcell_slab_attempt(kin, sys, slab, mo, flags, U, R, st, why)) {
     flags = start;
-    slab.set_flags(flags);
+    set_flags(kin, sys, slab, flags);
     if (mo.halve_dt && level < mo.max_subdivisions) {
       ++st.subdivisions;
       return subcell_advance(kin, sys, slab, mo, flags, U, R, st, h / 2, level + 1, on_slab) &&
@@ -954,7 +983,9 @@ bool subcell_advance(solver::KinsolSolver& kin, SlabSystem& sys, SubcellScalarSl
         ++st.released;
       }
     // released elements are DG data from now on
-    slab.set_flags(flags);
+    set_flags(kin, sys, slab, flags);
+    const auto enc = slab.start_encoding();
+    if (!std::equal(enc.begin(), enc.end(), flags.begin(), flags.end())) system_changed(kin, sys);
     slab.mark_start_encoding(flags);
   }
   return true;
@@ -995,6 +1026,7 @@ SubcellMarchStats march_subcell(
   for (index_t s = 0; s < nsteps; ++s)
     if (!detail::subcell_advance(kin, sys, slab, mo, flags, U, R, st, dt, 0, on_slab)) break;
   slab.set_dt(dt);
+  st.invalidations = sys.linearization_stats().invalidations;
   return st;
 }
 

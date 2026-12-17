@@ -79,6 +79,16 @@ std::span<real> BlockTridiagonal::upper(index_t i) {
   return std::span<real>(C_).subspan(blk(i), static_cast<std::size_t>(b_ * b_));
 }
 
+std::span<const real> BlockTridiagonal::lower(index_t i) const {
+  return std::span<const real>(A_).subspan(blk(i), static_cast<std::size_t>(b_ * b_));
+}
+std::span<const real> BlockTridiagonal::diag(index_t i) const {
+  return std::span<const real>(B_).subspan(blk(i), static_cast<std::size_t>(b_ * b_));
+}
+std::span<const real> BlockTridiagonal::upper(index_t i) const {
+  return std::span<const real>(C_).subspan(blk(i), static_cast<std::size_t>(b_ * b_));
+}
+
 void BlockTridiagonal::set_zero() noexcept {
   std::fill(A_.begin(), A_.end(), 0.0);
   std::fill(B_.begin(), B_.end(), 0.0);

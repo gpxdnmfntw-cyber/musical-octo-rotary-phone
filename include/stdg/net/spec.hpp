@@ -40,6 +40,10 @@ struct PipeSpec {
   std::size_t elements = 0;             ///< total elements (0: unspecified)
   real h_max = 0.0;                     ///< maximum element length (0: unspecified)
   real roughness = 0.0;                 ///< absolute wall roughness [m]
+  /// Number of identical parallel flow paths the pipe stands for (steam generator tubes, core
+  /// subchannels): the area law is that of ONE path and the fluxes at its ends are multiplied
+  /// by this count in the node balances (WP-JCT, issue #87). Default 1.
+  std::size_t multiplicity = 1;
   std::optional<real> hydraulic_diameter;  ///< constant D_h [m]; default sqrt(4 A/pi) (circular)
   std::vector<AreaPiece> area;          ///< pieces tiling [0, length]; one piece may use s1 < 0
 };
@@ -65,13 +69,13 @@ struct ConnectionSpec {
 };
 
 enum class NodeKind {
-  junction,   ///< zero-volume junction of >= 2 pipe ends (pipe-to-pipe, T, manifold)
+  junction,   ///< junction of >= 2 pipe ends (pipe-to-pipe, T, manifold); optional volume V
   volume,     ///< 0D volume with >= 1 pipe ends
   reservoir,  ///< prescribed total pressure and temperature (params p, T)
   massflow,   ///< prescribed mass flow into the pipe and temperature (params mdot, T)
   wall,       ///< closed end
   outflow,    ///< prescribed back pressure (param p), optional backflow temperature (T)
-  pump        ///< two ends (suction, discharge) with prescribed pressure rise dp (placeholder)
+  pump        ///< two ends (suction, discharge) with prescribed pressure rise dp (placeholder); optional volume V
 };
 
 [[nodiscard]] const char* to_string(NodeKind k);
@@ -82,7 +86,7 @@ struct NodeSpec {
   int line = 0;
   std::vector<ConnectionSpec> connections;  ///< order = slot order (pump: suction, discharge)
   std::map<std::string, TimeSeries> params;  ///< "p", "T", "mdot", "dp"
-  real volume = 0.0;                         ///< volume nodes [m^3]
+  real volume = 0.0;                         ///< volume nodes (required), junctions and pumps (V=, optional) [m^3]
   std::optional<real> z;                     ///< volume nodes: elevation of the centre [m]
 };
 
