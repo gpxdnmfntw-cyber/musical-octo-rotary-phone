@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D10
+
 ## Context
 
 The code's target application is the set of APR1400 Design Control Document (DCD) analyses. The DCD inputs are partly redacted (PLAN.md D10).

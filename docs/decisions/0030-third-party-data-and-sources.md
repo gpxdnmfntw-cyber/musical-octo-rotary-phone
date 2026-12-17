@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D30, PRs #114, #118, #119
+
 Decision authority ruling under D20 (ADR 0020), batch B (physics and data). Numbering starts at 0030 so that it cannot collide with a parallel batch that numbers from 0025.
 
 ## Context

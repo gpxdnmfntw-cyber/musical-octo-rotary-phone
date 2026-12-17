@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D8
+
 ## Context
 
 Heat structures (rods and pipe walls) exchange heat with the fluid. The solver uses the same space-time slabs as the fluid (ADR 0002). Axial conduction in walls is not part of version 1 (PLAN.md D8).
