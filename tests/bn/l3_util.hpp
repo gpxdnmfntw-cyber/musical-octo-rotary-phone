@@ -63,36 +63,12 @@ public:
   }
 };
 
-/// Term magnitudes of every residual entry, T = |J| U with J the line Jacobian (element and
-/// coupling blocks) and U the D17 magnitudes of the slab (ADR 0017): the first-order size of
-/// the terms summed in R_i, whose rounding bound is gamma_n T_i.
-template <class Slab>
-std::vector<real> term_magnitudes(const Slab& s, std::span<const real> U) {
-  constexpr std::size_t nb = Slab::nb;
-  const auto K = static_cast<std::size_t>(s.elements());
-  std::vector<real> mag(U.size());
-  const std::array<index_t, 2> off{0, static_cast<index_t>(U.size())};
-  (void)s.magnitude(dg::SlabState(U, off), 0, mag);
-  std::vector<real> T(U.size(), 0.0), B(nb * nb);
-  for (std::size_t e = 0; e < K; ++e)
-    for (int side : {0, -1, +1}) {
-      if (side == 0)
-        s.element_jacobian(U, static_cast<index_t>(e), B);
-      else
-        s.element_coupling(U, static_cast<index_t>(e), side, B);
-      const std::size_t col = (e + K + static_cast<std::size_t>(side + 1) - 1) % K;
-      if (side != 0 && !s.periodic() && ((side < 0 && e == 0) || (side > 0 && e + 1 == K))) continue;
-      for (std::size_t r = 0; r < nb; ++r)
-        for (std::size_t c = 0; c < nb; ++c) T[e * nb + r] += std::abs(B[r * nb + c]) * mag[col * nb + c];
-    }
-  return T;
-}
 
 /// max_i |R_i| / (gamma_n T_i) over the entries with T_i > 0: the residual against its
 /// rounding bound.
 template <class Slab>
 real rounding_ratio(const Slab& s, std::span<const real> U, std::span<const real> R) {
-  const auto T = term_magnitudes(s, U);
+  const auto T = dg::term_magnitudes(s, U);  // T = |J| U (D17)
   const real g = gamma_n(Slab::slab_operation_count);
   real worst = 0;
   for (std::size_t i = 0; i < U.size(); ++i)

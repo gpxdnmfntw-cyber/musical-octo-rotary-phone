@@ -38,6 +38,7 @@ template <class Law>
 struct uniform_run {
   bool ok = true;
   long slabs = 0, fv = 0, newton = 0, solves = 0;
+  long undecided = 0;  ///< undecided PAD certificates (D25 section 3), reported
   real cons = 0;      ///< max identity defect / rounding bound
   real drift = 0;     ///< max |Delta totals| / |totals| over mass and energy groups (KINSOL tolerance)
   real dS_min = std::numeric_limits<real>::infinity();  ///< min (S_{n+1} - S_n) / rounding bound
@@ -107,7 +108,7 @@ uniform_run<Law> run_uniform(const Law& law, const primitive_data<Law::n>& w0, r
       std::vector<real> R(U.size());
       s.residual(U, R);
       rt = s.residual_totals(R);
-      rabs = s.residual_totals(l3::term_magnitudes(s, U));  // sizes of the summed terms
+      rabs = s.residual_totals(dg::term_magnitudes(s, U));  // sizes of the summed terms
       const auto ind = relaxation_indicators(s, U);
       r.kappa = std::max(r.kappa, ind.kappa);
       r.kappa_star = ind.kappa_star;
@@ -123,6 +124,7 @@ uniform_run<Law> run_uniform(const Law& law, const primitive_data<Law::n>& w0, r
     }
     ++r.slabs;
     r.fv += st.troubled_element_slabs;
+    r.undecided += st.undecided;
     r.newton += st.newton;
     r.solves += st.solves;
     t += dt;
@@ -163,11 +165,11 @@ void print_history(const Run& r, std::size_t every) {
 
 template <class Run>
 void print_run(const char* name, const Run& r) {
-  std::printf("  %s: %s, %ld slabs, %ld solves, %.1f Newton/slab, %ld FV element-slabs; conservation identity %.2e of the "
+  std::printf("  %s: %s, %ld slabs, %ld solves, %.1f Newton/slab, %ld FV element-slabs, %ld undecided certificates; conservation identity %.2e of the "
               "rounding bound, drift %.1e; entropy gain %.4e J/K/m, min step %.3g of its rounding bound; kappa %.3g "
               "(omega %.3g), kappa* %.3g; gas slip/c_g,min %.2e; smallest alpha %.3e, states below alpha_min %ld\n",
               name, r.ok ? "accepted" : ("FAILED: " + r.why).c_str(), r.slabs, r.solves,
-              r.slabs > 0 ? static_cast<real>(r.newton) / static_cast<real>(r.slabs) : 0.0, r.fv, r.cons, r.drift,
+              r.slabs > 0 ? static_cast<real>(r.newton) / static_cast<real>(r.slabs) : 0.0, r.fv, r.undecided, r.cons, r.drift,
               r.S_gain, r.dS_min, r.kappa, r.omega, r.kappa_star, r.slip, r.alpha_small, r.below);
 }
 

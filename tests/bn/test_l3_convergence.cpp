@@ -74,7 +74,9 @@ struct level_result {
   real err = 0;  ///< L2 error of alpha_1 (component 0)
   real err_m = 0;  ///< L2 error of the liquid mass (component index_u(n, 0, 0))
   index_t slabs = 0;
-  long newton = 0, fv = 0, repeats = 0, unreached = 0;
+  long newton = 0, fv = 0, repeats = 0, unreached = 0, bound = 0;
+  index_t undecided = 0, dmp = 0;
+  real ratio = 0;
   bool ok = true;
 };
 
@@ -105,6 +107,10 @@ level_result run(index_t K, bool roundoff) {
   r.fv = st.troubled_element_slabs;
   r.repeats = st.roundoff_repeats;
   r.unreached = st.roundoff_unreached;
+  r.bound = st.roundoff_bound_max;
+  r.ratio = st.roundoff_ratio;
+  r.undecided = st.undecided;
+  r.dmp = st.dmp_violations;
   const auto e = s.l2_error([&](real x) { return exact(x, T_end); });
   r.err = e[0];
   r.err_m = e[index_u(Law::n, 0, 0)];
@@ -117,16 +123,20 @@ void order_case(bool roundoff) {
   std::vector<real> h, ea, em;
   bool ok = true;
   long fv = 0, unreached = 0;
+  index_t undecided = 0;
   for (const index_t K : Ks) {
     const auto r = run<Law, N>(K, roundoff);
-    std::printf("      K = %2td: %td slabs, %.2f Newton/slab, %ld FV element-slabs, %ld roundoff repeats (%ld "
-                "unreached); L2 alpha_1 %.3e, L2 liquid mass %.3e kg/m\n",
+    std::printf("      K = %2td: %td slabs, %.2f Newton/slab, %ld FV element-slabs, %td undecided certificates, "
+                "%td DMP element-slabs (reported); %ld roundoff repeats, T8 Prop. 5.2 bound <= %ld calls/slab, %ld "
+                "unreached (max |F|/(gamma_n T) %.3g); L2 alpha_1 %.3e, L2 liquid mass %.3e kg/m\n",
                 static_cast<std::ptrdiff_t>(K), static_cast<std::ptrdiff_t>(r.slabs),
-                r.slabs > 0 ? static_cast<real>(r.newton) / static_cast<real>(r.slabs) : 0.0, r.fv, r.repeats,
-                r.unreached, r.err, r.err_m);
+                r.slabs > 0 ? static_cast<real>(r.newton) / static_cast<real>(r.slabs) : 0.0, r.fv,
+                static_cast<std::ptrdiff_t>(r.undecided), static_cast<std::ptrdiff_t>(r.dmp), r.repeats, r.bound,
+                r.unreached, r.ratio, r.err, r.err_m);
     ok = ok && r.ok;
     fv += r.fv;
     unreached += r.unreached;
+    undecided += r.undecided;
     h.push_back(1.0 / static_cast<real>(K));
     ea.push_back(r.err);
     em.push_back(r.err_m);
@@ -138,7 +148,12 @@ void order_case(bool roundoff) {
               Law::n, N, roundoff ? "roundoff" : "default", va.p_prev, va.p_last, va.p_limit, va.uncertainty,
               va.pass ? "pass" : "FAIL", vm.p_prev, vm.p_last, vm.p_limit, vm.uncertainty, vm.pass ? "pass" : "FAIL", p);
   STDG_CHECK(ok);
+  // D25 section 3: order evidence only with zero undecided certificates and DG elements only;
+  // D29: every slab converged at the roundoff level
+  STDG_CHECK(undecided == 0);
+  STDG_CHECK(fv == 0);
   if (roundoff) {
+    STDG_CHECK(unreached == 0);
     STDG_CHECK(va.pass);
     STDG_CHECK(vm.pass);
   }

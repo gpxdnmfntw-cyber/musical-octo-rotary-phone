@@ -18,8 +18,12 @@
 //     the same candidate is troubled).
 //   The energy certificate of D19 for EOS with an affine phi (ideal, stiffened gas) is not
 //   used: the energy side is checked pointwise at every node the residual evaluates.
-//   No maximum-principle or oscillation indicator (D25; for systems the DMP on conserved
-//   variables is not a valid principle, L1-D note section 4.3).
+//   No maximum-principle or oscillation trigger (D25 decision 1). The discrete maximum
+//   principle is reported (ADR 0025 decision 1, Consequences): per conserved component, on
+//   accepted DG elements, against the range of the slab-start data over the domain of
+//   dependence (count, undecided count, largest excess relative to the larger of the
+//   component's data range over the slab and its D17 magnitude). For systems it is not a principle the scheme satisfies (L1-D note
+//   section 4.3); it is the indicator ADR 0025 asks every discontinuity case to report.
 //
 // Loop (note section 6; D24 recovery): solve with frozen flags; on convergence detect;
 // flag the troubled DG elements and re-solve; an inadmissible FV candidate or a failure with
@@ -28,9 +32,15 @@
 // a flagged element is released when its slab-end polynomial passes the DG test (certified
 // functionals and valid status at the padded xi-nodes the next residual evaluates first).
 //
-// Solve level (D29): `roundoff` repeats every accepted solve from its iterate, with the D17
-// scaling recomputed there, until KINSOL returns at the initial guess (KIN_INITIAL_GUESS_OK);
-// `max_roundoff_repeats` is a path parameter (listed and reported, never asserted).
+// Solve level (D29, ADR 0029 §3): `roundoff` repeats every accepted solve from its iterate,
+// with the D17 scaling recomputed there, until KINSOL returns at the initial guess
+// (KIN_INITIAL_GUESS_OK). The number of KINSOL calls is bounded by T8 Prop. 5.2: r + 2 with
+// r = max over residual fields f of ceil(3 ln(B_f / (100 gamma_n T_f)) / ln(1/u)) (0 if
+// B_f <= 100 gamma_n T_f), B_f the largest predictor residual of field f, T_f the largest
+// term magnitude (|J| U)_i of field f at the predictor, u = eps (KINSOL's uround). A slab
+// that does not return at the initial guess within the bound, or whose repeat fails, is not
+// converged at this level: the D24 recovery applies as for any failed slab, and the status
+// and max_i |F_i| / (gamma_n T_i) are reported (`roundoff_unreached`, `roundoff_ratio`).
 
 #include <algorithm>
 #include <array>
@@ -51,6 +61,7 @@
 #include "stdg/dg/system_law.hpp"
 #include "stdg/dg/system_slab.hpp"
 #include "stdg/solver/kinsol_solver.hpp"
+#include "stdg/solver/scaling.hpp"
 
 namespace stdg::dg {
 
@@ -62,6 +73,30 @@ concept PositiveFunctionalLaw = SystemLaw<L> && requires(std::size_t i) {
   { L::n_positive } -> std::convertible_to<std::size_t>;
   { L::positive_functional(i) } -> std::same_as<std::pair<svec<L::m>, real>>;
 };
+
+/// Term magnitudes T = |J| U of every residual row (D17, ADR 0017): J the line Jacobian of the
+/// slab at U (element and coupling blocks), U the D17 magnitudes of the slab.
+template <class Slab>
+std::vector<real> term_magnitudes(const Slab& s, std::span<const real> U) {
+  constexpr std::size_t nb = Slab::nb;
+  const auto K = static_cast<std::size_t>(s.elements());
+  std::vector<real> mag(U.size());
+  const std::array<index_t, 2> off{0, static_cast<index_t>(U.size())};
+  (void)s.magnitude(SlabState(U, off), 0, mag);
+  std::vector<real> T(U.size(), 0.0), B(nb * nb);
+  for (std::size_t e = 0; e < K; ++e)
+    for (int side : {0, -1, +1}) {
+      if (side != 0 && !s.periodic() && ((side < 0 && e == 0) || (side > 0 && e + 1 == K))) continue;
+      if (side == 0)
+        s.element_jacobian(U, static_cast<index_t>(e), B);
+      else
+        s.element_coupling(U, static_cast<index_t>(e), side, B);
+      const std::size_t col = (e + K + static_cast<std::size_t>(side + 1) - 1) % K;
+      for (std::size_t r = 0; r < nb; ++r)
+        for (std::size_t c = 0; c < nb; ++c) T[e * nb + r] += std::abs(B[r * nb + c]) * mag[col * nb + c];
+    }
+  return T;
+}
 
 struct SystemSubcellOptions {
   SlabSystem::Preconditioner preconditioner = SlabSystem::Preconditioner::line;
@@ -76,9 +111,8 @@ struct SystemSubcellOptions {
   bool halve_dt = false;   ///< D24 opt-in subdivision (path parameter)
   int max_subdivisions = 5;
   /// D29 solve level: false = one solve (default), true = `roundoff` (repeat to
-  /// KIN_INITIAL_GUESS_OK). max_roundoff_repeats is a path parameter.
+  /// KIN_INITIAL_GUESS_OK within the bound of T8 Prop. 5.2; no count of its own).
   bool roundoff = false;
-  int max_roundoff_repeats = 20;
 };
 
 struct SystemSubcellStats {
@@ -93,7 +127,13 @@ struct SystemSubcellStats {
   index_t released = 0;
   long inadmissible_candidates = 0, ptc_retries = 0, subdivisions = 0;
   long roundoff_repeats = 0;        ///< extra solves of the roundoff level
-  long roundoff_unreached = 0;      ///< slabs where max_roundoff_repeats was exhausted
+  long roundoff_bound_max = 0;      ///< largest T8 Prop. 5.2 call bound r + 2 of a slab
+  long roundoff_unreached = 0;      ///< slab candidates not converged at the roundoff level
+  real roundoff_ratio = 0;          ///< max over those of max_i |F_i| / (gamma_n T_i)
+  // D25 reporting (ADR 0025 decision 1): discrete maximum principle on accepted candidates
+  index_t dmp_violations = 0;       ///< DG element-slabs with a component outside the range
+  index_t dmp_undecided = 0;        ///< DG element-slabs with an undecided DMP certificate
+  real dmp_max_excess = 0;          ///< largest excess / data range of the component
   long extended_states = 0;         ///< reported (D19): evaluated states with status extended
   bool converged = true;
   std::string first_failure;
@@ -184,6 +224,97 @@ public:
     return d;
   }
 
+  struct Dmp {
+    index_t violations = 0, undecided = 0;
+    real excess = 0;  ///< largest excess / data range of the component over the slab
+  };
+  /// Reported discrete maximum principle (ADR 0025 decision 1) of an accepted candidate: for
+  /// every DG element and conserved component, the candidate's range on the space-time
+  /// element against the range of the slab-start data over the elements within `radius`
+  /// (DG-encoded: certified enclosure of the trace; FV-encoded: subcell averages), widened by
+  /// the round-off estimate of the scalar loop (subcell_slab.hpp, round_off).
+  [[nodiscard]] Dmp dmp(const Slab& slab, std::span<const real> U, index_t radius) {
+    const auto K = static_cast<std::size_t>(slab.elements());
+    const auto enc = slab.start_encoding();
+    const auto flags = slab.flags();
+    std::vector<real> lo(K * m), hi(K * m);
+    std::array<real, m> glo{}, ghi{};
+    glo.fill(std::numeric_limits<real>::infinity());
+    ghi.fill(-std::numeric_limits<real>::infinity());
+    for (std::size_t e = 0; e < K; ++e) {
+      if (enc[e] != 0) {
+        const auto w = slab.start_subcells(static_cast<index_t>(e));
+        for (std::size_t c = 0; c < m; ++c) {
+          lo[e * m + c] = std::numeric_limits<real>::infinity();
+          hi[e * m + c] = -std::numeric_limits<real>::infinity();
+          for (std::size_t a = 0; a < n1; ++a) {
+            lo[e * m + c] = std::min(lo[e * m + c], w[a][c]);
+            hi[e * m + c] = std::max(hi[e * m + c], w[a][c]);
+          }
+        }
+      } else {
+        const auto tr = slab.trace(static_cast<index_t>(e));
+        for (std::size_t c = 0; c < m; ++c) {
+          const auto sc = tr.subspan(c * n1, n1);
+          lo[e * m + c] = cert1_.min(sc).lo;
+          hi[e * m + c] = cert1_.max(sc).hi;
+        }
+      }
+      for (std::size_t c = 0; c < m; ++c) {
+        glo[c] = std::min(glo[c], lo[e * m + c]);
+        ghi[c] = std::max(ghi[c], hi[e * m + c]);
+      }
+    }
+    // normalization of the excess: the larger of the component's data range over the slab and
+    // its D17 magnitude (ADR 0017; the range is zero for a component at rest, e.g. momentum)
+    {
+      std::vector<real> mag(U.size());
+      const std::array<index_t, 2> off{0, static_cast<index_t>(U.size())};
+      (void)slab.magnitude(SlabState(U, off), 0, mag);
+      for (std::size_t e = 0; e < K; ++e)
+        for (std::size_t c = 0; c < m; ++c) scale_[c] = std::max(e == 0 ? 0.0 : scale_[c], mag[e * nb + c * nc]);
+    }
+    Dmp d;
+    const auto r = static_cast<std::ptrdiff_t>(radius);
+    for (std::size_t e = 0; e < K; ++e) {
+      if (flags[e] != 0) continue;
+      bool viol = false, und = false;
+      for (std::size_t c = 0; c < m; ++c) {
+        real mn = std::numeric_limits<real>::infinity(), mx = -mn;
+        for (std::ptrdiff_t j = -r; j <= r; ++j) {
+          auto q = static_cast<std::ptrdiff_t>(e) + j;
+          if (slab.periodic()) {
+            q = ((q % static_cast<std::ptrdiff_t>(K)) + static_cast<std::ptrdiff_t>(K)) % static_cast<std::ptrdiff_t>(K);
+          } else if (q < 0 || q >= static_cast<std::ptrdiff_t>(K)) {
+            continue;
+          }
+          mn = std::min(mn, lo[static_cast<std::size_t>(q) * m + c]);
+          mx = std::max(mx, hi[static_cast<std::size_t>(q) * m + c]);
+        }
+        const auto Uc = U.subspan(e * nb + c * nc, nc);
+        real sabs = 0;
+        for (const real v : Uc) sabs += std::abs(v);
+        const real rnd = 8 * std::numeric_limits<real>::epsilon() * static_cast<real>(nc) * sabs;
+        const auto bl = cert2_.certify_above(Uc, mn - rnd);
+        const auto bu = cert2_.certify_below(Uc, mx + rnd);
+        real range = std::max(ghi[c] - glo[c], scale_[c]);
+        if (!(range > 0)) range = 1;  // both zero: the excess is reported absolute
+        if (bl == cheb::Certificate::refuted || bu == cheb::Certificate::refuted) {
+          viol = true;
+          if (bl == cheb::Certificate::refuted) d.excess = std::max(d.excess, (mn - cert2_.min(Uc).hi) / range);
+          if (bu == cheb::Certificate::refuted) d.excess = std::max(d.excess, (cert2_.max(Uc).lo - mx) / range);
+        } else if (bl == cheb::Certificate::undecided || bu == cheb::Certificate::undecided) {
+          und = true;
+        }
+      }
+      if (viol)
+        ++d.violations;
+      else if (und)
+        ++d.undecided;
+    }
+    return d;
+  }
+
   /// DG test of a slab-start trace polynomial: functionals certified on the element and a
   /// valid status at the padded xi-nodes (where the next residual evaluates it first).
   [[nodiscard]] bool trace_admissible(const Slab& slab, index_t e) {
@@ -238,6 +369,7 @@ public:
 
 private:
   cheb::RangeCertifier cert2_, cert1_;
+  std::array<real, m> scale_{};
 };
 
 namespace detail {
@@ -317,20 +449,67 @@ bool system_slab_attempt(solver::KinsolSolver& kin, SlabSystem& sys, SystemSlab<
       }
       if (!d.any()) {
         if (mo.roundoff) {  // D29: repeat from the returned iterate to KIN_INITIAL_GUESS_OK
-          int rep = 0;
-          while (r.stats.initial_guess_returns == 0 && rep < mo.max_roundoff_repeats) {
-            const std::vector<real> keep = U;
+          // bound of T8 Prop. 5.2 from the predictor of the accepted flag pattern
+          std::vector<real> P(U.size()), RP(U.size()), Tp;
+          slab.initial_guess(P);
+          sys.residual(P, RP);  // the solve evaluated it: admissible
+          Tp = term_magnitudes(slab, std::span<const real>(P));
+          std::vector<index_t> field(U.size(), 0);
+          slab.residual_fields(field);
+          const real g = solver::rounding_bound(slab.operation_count());
+          index_t nf = 0;
+          for (const index_t f : field) nf = std::max(nf, f + 1);
+          std::vector<real> Bf(static_cast<std::size_t>(nf), 0.0), Tf(static_cast<std::size_t>(nf), 0.0);
+          for (std::size_t i = 0; i < U.size(); ++i) {
+            const auto f = static_cast<std::size_t>(field[i]);
+            Bf[f] = std::max(Bf[f], std::abs(RP[i]));
+            Tf[f] = std::max(Tf[f], Tp[i]);
+          }
+          const real lu = std::log(1 / std::numeric_limits<real>::epsilon());
+          long rb = 0;
+          for (std::size_t f = 0; f < Bf.size(); ++f)
+            if (Tf[f] > 0 && Bf[f] > 100 * g * Tf[f])
+              rb = std::max(rb, static_cast<long>(std::ceil(3 * std::log(Bf[f] / (100 * g * Tf[f])) / lu)));
+          const long calls = rb + 2;  // the first (default) solve included
+          st.roundoff_bound_max = std::max(st.roundoff_bound_max, calls);
+          long done = 1;
+          bool failed = false;
+          while (r.stats.initial_guess_returns == 0 && done < calls) {
             r = kin.solve(U);
-            ++rep;
+            ++done;
             ++st.roundoff_repeats;
             st.newton += r.stats.nonlinear_iterations;
             st.krylov += r.stats.linear_iterations;
-            if (!r.converged() || pad.detect(slab, U).any()) {  // keep the accepted candidate
-              U = keep;
+            if (!r.converged() || pad.detect(slab, U).any()) {
+              failed = true;
               break;
             }
           }
-          if (r.stats.initial_guess_returns == 0) ++st.roundoff_unreached;
+          if (failed || r.stats.initial_guess_returns == 0) {
+            ++st.roundoff_unreached;
+            real ratio = std::numeric_limits<real>::infinity();
+            if (finite(U)) {
+              try {
+                sys.residual(U, R);
+                ratio = 0;
+                for (std::size_t i = 0; i < U.size(); ++i)
+                  if (Tp[i] > 0) ratio = std::max(ratio, std::abs(R[i]) / (g * Tp[i]));
+              } catch (const InadmissibleState&) {
+              }
+            }
+            st.roundoff_ratio = std::max(st.roundoff_ratio, ratio);
+            if (retry("not converged at the roundoff level (D29): " + std::to_string(done) + " of " +
+                      std::to_string(calls) + " KINSOL calls (T8 Prop. 5.2), max |F_i| / (gamma_n T_i) = " +
+                      std::to_string(ratio)))
+              continue;
+            return false;
+          }
+        }
+        {
+          const auto dm = pad.dmp(slab, U, pad.radius(slab));
+          st.dmp_violations += dm.violations;
+          st.dmp_undecided += dm.undecided;
+          st.dmp_max_excess = std::max(st.dmp_max_excess, dm.excess);
         }
         sys.residual(U, R);
         real fn = 0;

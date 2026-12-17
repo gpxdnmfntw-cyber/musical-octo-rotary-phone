@@ -47,7 +47,8 @@ struct march_result {
   std::string why;
   index_t slabs = 0;
   long newton = 0, fv = 0, subdivisions = 0, ptc = 0, failed = 0;
-  index_t refuted = 0, undecided = 0, node_invalid = 0;
+  index_t refuted = 0, undecided = 0, node_invalid = 0, dmp = 0, dmp_undecided = 0;
+  real dmp_excess = 0;
 };
 
 /// dt of slab k of the start-up ramp: dt / 8 doubling to dt (a path parameter, D24: the first
@@ -76,6 +77,9 @@ march_result march(Slab& s, real t_end, real dt, const std::function<void(std::s
     r.refuted += st.refuted;
     r.undecided += st.undecided;
     r.node_invalid += st.node_invalid;
+    r.dmp += st.dmp_violations;
+    r.dmp_undecided += st.dmp_undecided;
+    r.dmp_excess = std::max(r.dmp_excess, st.dmp_max_excess);
     if (!r.ok) break;
     t += d;
   }
@@ -84,11 +88,13 @@ march_result march(Slab& s, real t_end, real dt, const std::function<void(std::s
 
 void print_march(const march_result& r) {
   std::printf("%s, %td slabs, %.2f Newton/slab, %ld FV element-slabs (flags: %td refuted, %td undecided, %td "
-              "invalid node), %ld failed solves, %ld PTC retries, %ld subdivisions",
+              "invalid node), %ld failed solves, %ld PTC retries, %ld subdivisions; DMP (reported, D25): %td element-slabs, %td "
+              "undecided, largest excess %.3g of the data range",
               r.ok ? "accepted" : ("FAILED: " + r.why).c_str(), static_cast<std::ptrdiff_t>(r.slabs),
               r.slabs > 0 ? static_cast<real>(r.newton) / static_cast<real>(r.slabs) : 0.0, r.fv,
               static_cast<std::ptrdiff_t>(r.refuted), static_cast<std::ptrdiff_t>(r.undecided),
-              static_cast<std::ptrdiff_t>(r.node_invalid), r.failed, r.ptc, r.subdivisions);
+              static_cast<std::ptrdiff_t>(r.node_invalid), r.failed, r.ptc, r.subdivisions, static_cast<std::ptrdiff_t>(r.dmp),
+              static_cast<std::ptrdiff_t>(r.dmp_undecided), r.dmp_excess);
 }
 
 // ------------------------------------------------------------------------------ RP1
@@ -354,7 +360,7 @@ wsn_result water_steam_nitrogen(real alpha_min, std::size_t K, real t_end) {
       std::vector<real> R(U.size());
       s.residual(U, R);
       rt = s.residual_totals(R);
-      rabs = s.residual_totals(l3::term_magnitudes(s, U));
+      rabs = s.residual_totals(dg::term_magnitudes(s, U));
       const auto ind = relaxation_indicators(s, U);
       out.kappa = std::max(out.kappa, ind.kappa);
       out.kappa_star = ind.kappa_star;
@@ -374,6 +380,9 @@ wsn_result water_steam_nitrogen(real alpha_min, std::size_t K, real t_end) {
     out.r.refuted += st1.refuted;
     out.r.undecided += st1.undecided;
     out.r.node_invalid += st1.node_invalid;
+    out.r.dmp += st1.dmp_violations;
+    out.r.dmp_undecided += st1.dmp_undecided;
+    out.r.dmp_excess = std::max(out.r.dmp_excess, st1.dmp_max_excess);
     if (!out.r.ok) return out;
     const auto t1 = s.totals();
     for (const auto& g : groups) {

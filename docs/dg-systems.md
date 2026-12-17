@@ -192,7 +192,9 @@ blocks and the linearization cover these rows; `residual_totals` uses $\sum h_aR
 for laws with linear positive functionals (`n_positive`, `positive_functional(i)`; D25): certificates
 by `RangeCertifier`, `invalid` status at grid nodes and subcell values, sticky flags with release,
 the D24 retry (all-FV solve after a Newton failure, PTC retry, opt-in subdivision) and the D29
-`roundoff` solve level. Measurements and open points: `docs/gates/L3.md`.
+`roundoff` solve level (at most the T8 Prop. 5.2 number of KINSOL calls; a slab that misses it is
+not converged at the level), and reports the DMP of ADR 0025 (count, undecided, excess).
+Measurements and open points: `docs/gates/L3.md`.
 
 ## 4. Limitations and open points
 
