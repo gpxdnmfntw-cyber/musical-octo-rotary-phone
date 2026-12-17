@@ -23,8 +23,8 @@
 //      through NetworkSteady, against the closed form of the junction relations within the
 //      first-order bound, rank regular, null transient.
 //  Cost per residual and per Jacobian is reported (ADR 0068 §1). The comparison of a network
-//  loop with SlabSteady (the loop of test_steady_loop) is open: it needs the pipe sources of P1
-//  (ADR 0085 §4, #179).
+//  loop with SlabSteady (the loop of test_steady_loop) and the closed shape with the heat terms
+//  of P1 are in test_network_loop.cpp (ADR 0084 §2, ADR 0085 §4, #179).
 
 #include <algorithm>
 #include <array>
@@ -40,6 +40,7 @@
 #include <string>
 #include <vector>
 
+#include "common/tee_closed_form.hpp"
 #include "stdg/jct/jct.hpp"
 #include "stdg/net/parse.hpp"
 #include "stdg/solver/scaling.hpp"
@@ -575,8 +576,8 @@ STDG_TEST(stagnant_branches_regular_after_replacement) {
   }
 
   // Null transient (ADR 0070 §4: the unmodified transient model): every slab returns at the
-  // initial guess (T8 Prop. 5.3). The evaluations above left the network at the last evaluated
-  // state (accept(), docs/steady.md §10): load(w) first.
+  // initial guess (T8 Prop. 5.3). The evaluations above left the slab start at the last
+  // evaluated state (docs/steady.md §10): load(w) first.
   m.sys.load(w);
   jct::NetworkStepper<Net> st(ctx(), m.nt);
   std::vector<real> U;
@@ -811,53 +812,55 @@ STDG_TEST(null_path) {
 }
 
 // Parameter column of a port loss coefficient (EulerNetwork::loss_derivative, T_0 rows) against
-// the difference of two networks whose files differ only in that coefficient.
+// the difference of residuals at neighbouring K, all on one network: K is set by
+// EulerNetwork::set_port_loss through network_loss_setter (D83, ADR 0083 §4). The evaluations
+// change neither the network clock nor its star statistics (set_slab_start, ADR 0083 §1).
 STDG_TEST(loss_parameter_column) {
-  auto text_k = [](real k) {
-    std::string s(ring_net);
-    const auto at = s.find("k=0.6");
-    s.replace(at, 5, "k=" + std::to_string(k));
-    return s;
-  };
-  const real k0 = 0.6, h = 1e-4;
-  std::vector<std::unique_ptr<net::Network>> nws;
-  std::vector<std::unique_ptr<Net>> nets;
-  std::vector<std::unique_ptr<Sys>> syss;
-  for (const real k : {k0 - 2 * h, k0 - h, k0 + h, k0 + 2 * h, k0}) {
-    nws.push_back(std::make_unique<net::Network>(build(text_k(k))));
-    nets.push_back(std::make_unique<Net>(*nws.back(), euler::ideal_gas{gam_gas}));
-    start_state(*nets.back(), {25.0, 25.0});
-  }
+  Ring r;
   // Connection of P1:end at J.
   std::size_t conn = 0;
-  const auto& J = nets.back()->node(nets.back()->node_index("J"));
-  for (const auto& pt : J.ports)
+  for (const auto& pt : r.nt.node(r.nt.node_index("J")).ports)
     if (pt.pipe == 0) conn = pt.connection;
+  const auto k_file = r.nt.port_loss(conn);
+  STDG_CHECK(k_file[0] == 0.6 && k_file[1] == 0.6);
   steady::NetworkSteadyOptions opt;
+  opt.set_parameters = steady::network_loss_setter(r.nt, {conn});
   // Both K of "k=": column of k_in (P1 flows into J) plus k_out (zero here).
-  opt.columns = {steady::network_loss_column(*nets.back(), conn, false),
-                 steady::network_loss_column(*nets.back(), conn, true)};
-  for (std::size_t i = 0; i < 4; ++i) syss.push_back(std::make_unique<Sys>(*nets[i]));
-  syss.push_back(std::make_unique<Sys>(*nets.back(), opt));
-  const std::vector<real> w = start_w(*nets.back(), *syss.back());
+  opt.columns = {steady::network_loss_column(r.nt, conn)};
+  const Sys sys(r.nt, opt);
+  const std::vector<real> w = r.w;
   const auto n = w.size();
-  std::vector<real> c_in(n), c_out(n);
-  syss.back()->parameter_jacobian(w, {}, 0, c_in);
-  syss.back()->parameter_jacobian(w, {}, 1, c_out);
+  const real k0 = 0.6, h = 1e-4;
+  const real t0 = r.nt.time();
+  const auto st0 = r.nt.star_statistics();
+  std::vector<real> c(n);
+  const std::vector<real> th0{k0};
+  sys.parameter_jacobian(w, th0, 0, c);
   std::vector<std::vector<real>> G(4, std::vector<real>(n));
-  for (std::size_t i = 0; i < 4; ++i) syss[i]->residual(w, {}, G[i]);
+  const std::array<real, 4> ks{k0 - 2 * h, k0 - h, k0 + h, k0 + 2 * h};
+  for (std::size_t i = 0; i < 4; ++i) {
+    const std::vector<real> th{ks[i]};
+    sys.residual(w, th, G[i]);
+    STDG_CHECK(r.nt.port_loss(conn)[0] == ks[i] && r.nt.port_loss(conn)[1] == ks[i]);
+  }
+  std::printf("  clock %.3g -> %.3g; star sign changes %ld -> %ld\n", t0, r.nt.time(), st0.sign_changes,
+              r.nt.star_statistics().sign_changes);
+  STDG_CHECK(r.nt.time() == t0);
+  STDG_CHECK(r.nt.star_statistics().sign_changes == st0.sign_changes);
+  r.nt.set_port_loss(conn, k0, k0);
+  const Sys plain(r.nt);
   // Uncertainty of the fourth-order difference D4: its difference from the second-order one
   // (truncation) plus the rounding of the stencil, (1 + 8 + 8 + 1) / 12 gamma_n T_i / h.
-  const auto Tg = term_sizes(*syss.back(), w);
-  const real g = solver::rounding_bound(syss.back()->operation_count());
+  const auto Tg = term_sizes(plain, w);
+  const real g = solver::rounding_bound(plain.operation_count());
   real worst = 0, mag = 0;
   for (std::size_t i = 0; i < n; ++i) {
     const real d4 = (G[0][i] - 8 * G[1][i] + 8 * G[2][i] - G[3][i]) / (12 * h);
     const real d2 = (G[2][i] - G[1][i]) / (2 * h);
     const real bound = std::abs(d4 - d2) + 1.5 * g * Tg[i] / h;
-    const real err = std::abs(d4 - (c_in[i] + c_out[i]));
+    const real err = std::abs(d4 - c[i]);
     if (err > 0) worst = std::max(worst, bound > 0 ? err / bound : std::numeric_limits<real>::infinity());
-    mag = std::max(mag, std::abs(c_in[i]));
+    mag = std::max(mag, std::abs(c[i]));
   }
   std::printf("  loss column: max |dG/dk| %.3e, max |column - difference| / uncertainty %.3e\n", mag, worst);
   STDG_CHECK(mag > 0);
@@ -882,82 +885,23 @@ STDG_TEST(rejected_inputs) {
 
 // (d) ADR 0085 §1: the T-junction of test_jct_split (PR #150) with a volume node J (V = 0.01),
 // solved by the continuation of NetworkSteady and certified, against the closed form of the
-// junction relations. The relations are written here (ADR 0085 §3: a copy of those of
-// tests/jct/test_jct_split.cpp until the follow-up of WP-NSS moves them into one header):
-// frictionless uniform pipes; isentropic inflow from the reservoir stagnation state; stagnation
-// pressure minus the form loss on each port equals p_J (a node at rest); H uniform (adiabatic
-// mixing); mass balance; subsonic outlets at their static pressure. Closed-form ideal-gas
-// thermodynamics, nested bisection, independent of the junction code. test_jct_split states
-// these for direct junctions (V = 0); with a volume node at rest the same relations hold at
-// the root (h_J = H, p_J the node pressure).
+// junction relations in tests/common/tee_closed_form.hpp (ADR 0085 §3: one header with
+// tests/jct/test_jct_split.cpp, #179), solved independently of the junction code.
+// test_jct_split states them for direct junctions (V = 0); with a volume node at rest the same
+// relations hold at the root (h_J = H, p_J the node pressure).
 namespace tee {
 
-constexpr real ex = gam_gas / (gam_gas - 1);
-
-real bisect(const std::function<real(real)>& f, real a, real b) {
-  real fa = f(a);
-  for (int it = 0; it < 400; ++it) {
-    const real mid = 0.5 * (a + b);
-    if (mid <= a || mid >= b) break;
-    const real fm = f(mid);
-    if ((fm > 0) == (fa > 0)) {
-      a = mid;
-      fa = fm;
-    } else {
-      b = mid;
-    }
-  }
-  return 0.5 * (a + b);
-}
-
-struct Uniform {
-  real rho, u, p;
-};
-
-/// Outflow from a node (p_J, H) through a port with loss k into a pipe that discharges at
-/// static pressure p_out: p_out (H/h)^ex = p_J - k rho u^2/2, h = H - u^2/2.
-Uniform branch_to_outlet(real pJ, real H, real k, real p_out) {
-  auto f = [&](real u) {
-    const real h = H - 0.5 * u * u, rho = ex * p_out / h;
-    return p_out * std::pow(H / h, ex) - pJ + 0.5 * k * rho * u * u;
-  };
-  const real us = std::sqrt(2 * (gam_gas - 1) * H / (gam_gas + 1));
-  const real u = bisect(f, 0.0, us);
-  const real h = H - 0.5 * u * u;
-  return {ex * p_out / h, u, p_out};
-}
-
-/// Isentropic inflow from the reservoir stagnation state (p_R, H) at velocity u.
-Uniform from_reservoir(real pR, real H, real u) {
-  const real h = H - 0.5 * u * u, p = pR * std::pow(h / H, ex);
-  return {ex * p / h, u, p};
-}
-
-real p0_of(const Uniform& s, real H) {
-  const real h = H - 0.5 * s.u * s.u;
-  return s.p * std::pow(H / h, ex);
-}
+using tee_closed_form::ex;
+using tee_closed_form::Uniform;
 
 struct ClosedForm {
   std::map<std::string, Uniform> pipe;
   real pJ = 0, H = 0;
 };
 
-/// R (1.05 bar, 300 K) -> A (0.1 m^2) -> J (k_in 0.5) -> B (0.06 m^2, k_out 1.0, 1.0 bar),
-/// C (0.05 m^2, k_out 2.0, 1.01 bar).
 ClosedForm closed_form() {
-  const real pR = 1.05e5, H = cp * 300;
-  ClosedForm cf;
-  auto solve_for = [&](real ua, bool fill) {
-    const auto a = from_reservoir(pR, H, ua);
-    const real pJ = p0_of(a, H) - 0.5 * a.rho * ua * ua * 0.5;
-    const auto b = branch_to_outlet(pJ, H, 1.0, 1.0e5);
-    const auto c = branch_to_outlet(pJ, H, 2.0, 1.01e5);
-    if (fill) cf = {{{"A", a}, {"B", b}, {"C", c}}, pJ, H};
-    return 0.1 * a.rho * a.u - 0.06 * b.rho * b.u - 0.05 * c.rho * c.u;
-  };
-  solve_for(bisect([&](real u) { return solve_for(u, false); }, 1.0, 150.0), true);
-  return cf;
+  const auto c = tee_closed_form::tee();
+  return {c.pipe, c.pJ.at("J"), c.H};
 }
 
 // The network of test_jct_split with J a volume node (V=0.01).
