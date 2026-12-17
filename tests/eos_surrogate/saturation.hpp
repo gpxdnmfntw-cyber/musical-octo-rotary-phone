@@ -8,9 +8,13 @@
 //   Dg = g_l - g_v  (35c),   p* = p_s - Dg/(v_l - v_v),   T* = T - Dg/(s_v - s_l)
 // are the pressure / temperature of the Maxwell line of the surrogate pair (first-order, exact to
 // O(Dg^2)). For IF97 itself the same Dg is the quantity of Table 44.
-// Limits: |Dg_surr - Dg_IF97| <= g_abs(l) + g_abs(v) (the claims are defined at fixed (p,T));
-// the pressure / temperature shifts relative to Eq. (30) / (31) are bounded by the IF97 Maxwell-line
-// shift at the same T plus the claim propagated through the same formulas.
+// Limits, single-equation zones: |Dg_surr - Dg_IF97| <= 2 x the g row of T3 §7 (ADR 0035 §1: the
+// row is defined at fixed (p,T), one per phase); the pressure / temperature shifts relative to
+// Eq. (30) / (31) are bounded by the IF97 Maxwell-line shift at the same T plus that bound propagated
+// through the same formulas (for T* exactly 0.35 mK, the meaning of the row).
+// Transition bands (ADR 0035 §2): the g row is not claimed there. Rows where either state of the
+// pair is a band state are reported separately (Dg and T*) and held only to the band-revision
+// condition of ADR 0035 §3, |T* - T| <= 0.165 K (half the 0.33 K pressurizer tolerance).
 
 #include <algorithm>
 #include <cmath>
@@ -115,8 +119,7 @@ inline void check_table44_if97(const std::map<std::string, double>& sc, Report& 
 }
 
 template <EosSurrogate S>
-void check_saturation(const S& liq, const S& vap, Report& rep) {
-  const ClaimedErrors cl = liq.claimed(), cv = vap.claimed();
+void check_saturation(const S& liq, const S& vap, Report& rep, const BandTargets& btg = {}) {
   const If97Reference L("liquid"), V("vapour");
   std::vector<double> Ts;
   const double lo = std::max(liq.domain().T_lo, vap.domain().T_lo), hi = std::min(liq.domain().T_hi, 646.0);
@@ -124,28 +127,51 @@ void check_saturation(const S& liq, const S& vap, Report& rep) {
   int fail = 0, failr = 0;
   const auto rs = saturation_rows(liq, vap, Ts, &fail);
   const auto rr = saturation_rows(L, V, Ts, &failr);
-  double r_dg = 0, r_p = 0, r_T = 0;
-  const double gl = cl.g_abs + cv.g_abs;
+  double r_dg = 0, r_p = 0, r_T = 0, band_dg = 0, band_T = 0;
+  std::size_t n_single = 0, n_band = 0;
+  Table tb;
+  tb.name = "saturation_rows";
+  tb.columns = {"T", "in_band", "Dg_surr", "Dg_IF97", "Tstar_minus_T", "Tstar_IF97_minus_T"};
+  const Domain dl = liq.domain(), dv = vap.domain();
   for (std::size_t i = 0; i < rs.size() && i < rr.size(); ++i) {
-    r_dg = std::max(r_dg, std::abs(rs[i].Dg - rr[i].Dg) / gl);
-    // claim propagated through p* and T*: |d p*|/p <= gl / (|v_v - v_l| p_s) etc. -- use the IF97 volumes
     const auto tl = truth_pT("liquid", rs[i].ps * (1 + 1e-9), rs[i].T), tv = truth_pT("vapour", rs[i].ps * (1 - 1e-9), rs[i].T);
     if (!tl || !tv) continue;
-    const double dv = 1.0 / tv->pt.rho - 1.0 / tl->pt.rho, dsg = tv->pt.s - tl->pt.s;
-    const double lim_p = std::abs(rr[i].dp_rel) + gl / (dv * rs[i].ps);
+    const bool band = is_band_state(liq, dl, tl->pt) || is_band_state(vap, dv, tv->pt);
+    tb.rows.push_back({rs[i].T, band ? 1.0 : 0.0, rs[i].Dg, rr[i].Dg, rs[i].dT_rel * rs[i].T, rr[i].dT_rel * rr[i].T});
+    if (band) {
+      ++n_band;
+      band_dg = std::max(band_dg, std::abs(rs[i].Dg - rr[i].Dg));
+      band_T = std::max(band_T, std::abs(rs[i].dT_rel) * rs[i].T);
+      continue;
+    }
+    ++n_single;
+    const double gl = 2.0 * g_target(rs[i].T);  // the g row per phase, at fixed (p,T)
+    r_dg = std::max(r_dg, std::abs(rs[i].Dg - rr[i].Dg) / gl);
+    const double dvol = 1.0 / tv->pt.rho - 1.0 / tl->pt.rho, dsg = tv->pt.s - tl->pt.s;
+    const double lim_p = std::abs(rr[i].dp_rel) + gl / (dvol * rs[i].ps);
     const double lim_T = std::abs(rr[i].dT_rel) + gl / (dsg * rs[i].T);
     r_p = std::max(r_p, std::abs(rs[i].dp_rel) / lim_p);
     r_T = std::max(r_T, std::abs(rs[i].dT_rel) / lim_T);
   }
-  const std::string note = std::to_string(rs.size()) + " temperatures, " + std::to_string(fail) + " solve failures";
+  rep.tables.push_back(tb);
+  const std::string note = std::to_string(n_single) + " temperatures outside the bands, " + std::to_string(n_band) +
+                           " in a band, " + std::to_string(fail) + " solve failures";
   rep.add_flag("saturation.solvable", "consistency", "surrogate (rho,e) found for (T, p_s(T)) at every temperature of the grid", fail == 0, fail, note);
   rep.add("saturation.dg", "consistency",
-          "|(g_l-g_v)_surrogate - (g_l-g_v)_IF97| at (T, p_s) over (g_abs of liquid + vapour): Gibbs equality at saturation within the documented IF97 inconsistency; limit 1",
+          "outside the transition bands: |(g_l-g_v)_surrogate - (g_l-g_v)_IF97| at (T, p_s) over 2 x the g row of T3 §7 (ADR 0035 §1); limit 1",
           r_dg, 1.0, note);
   rep.add("saturation.ps", "consistency",
-          "|p*-p_s|/p_s of the surrogate pair over (IF97 Maxwell shift at the same T + claim propagated); limit 1", r_p, 1.0, note);
+          "outside the bands: |p*-p_s|/p_s of the surrogate pair over (IF97 Maxwell shift at the same T + the g row propagated); limit 1", r_p, 1.0, note);
   rep.add("saturation.Ts", "consistency",
-          "|T*-T|/T of the surrogate pair over (IF97 Maxwell shift + claim propagated), P7.3; limit 1", r_T, 1.0, note);
+          "outside the bands: |T*-T|/T of the surrogate pair over (IF97 Maxwell shift + the g row propagated, 0.35 mK), P7.3; limit 1", r_T, 1.0, note);
+  if (n_band > 0) {
+    rep.report("saturation.band_dg", "consistency",
+               "in a transition band: max |(g_l-g_v)_surrogate - (g_l-g_v)_IF97| [J/kg] (reported; the g row is not claimed in a band, ADR 0035 §2)",
+               band_dg, std::to_string(n_band) + " temperatures");
+    rep.add("saturation.band_Ts", "consistency",
+            "in a transition band: max |T*-T| [K] of the surrogate pair against region 4; limit = band-revision condition of ADR 0035 §3 (half the 0.33 K pressurizer tolerance)",
+            band_T, btg.Tsat_abs, std::to_string(n_band) + " temperatures");
+  }
 }
 
 }  // namespace stdg::eos::verify

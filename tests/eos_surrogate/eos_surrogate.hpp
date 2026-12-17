@@ -15,8 +15,9 @@
 // the candidate stores its data.
 //
 // Units: SI (kg/m^3, J/kg, K, Pa, J/(kg K), m/s).
-// Reference: T3 chapter (docs/theory/T3-if97-surrogates.md on branch claude/t3-if97-surrogates),
-// D3.1, P3.2, P3.3, P3.4, P7.1-P7.3, P9.2, P9.3, D10.1.
+// Reference: T3 chapter (docs/theory/T3-if97-surrogates.md), D3.1, P3.2, P3.3, P3.4, P7.1-P7.3,
+// P9.2, P9.3, D10.1, the tolerance table of section 7 (decision D-1, with the g row of ADR 0035 §1);
+// ADR 0034 (one status enum), ADR 0035 (transition bands). Doc: docs/eos/surrogate-verification.md.
 
 #include <array>
 #include <concepts>
@@ -24,11 +25,15 @@
 #include <string>
 #include <vector>
 
+#include "stdg/euler/eos.hpp"
+
 namespace stdg::eos::verify {
 
-/// Evaluation status (lead rulings on #20, B1): the solver may reject a step that is not in_table
-/// at convergence; `extended` states are a smooth continuation, `invalid` states carry no values.
-enum class Status : unsigned char { in_table, extended, invalid };
+/// Evaluation status (D19; lead rulings on #20, B1): the solver may reject a step that is not
+/// in_table at convergence; `extended` states are a smooth continuation, `invalid` states carry no
+/// values. D34 item 5: one status enum everywhere, `stdg::euler::eos_status`, aliased here, so that
+/// the states of this suite are usable by the WP-EOS1 conformance test without translation.
+using Status = stdg::euler::eos_status;
 
 [[nodiscard]] constexpr const char* to_string(Status s) {
   switch (s) {
@@ -60,8 +65,11 @@ struct EosPoint {
 };
 
 /// Errors a surrogate claims for itself on its table domain (the "table header", L2-A). The suite
-/// reports measured errors against these; a claim of 0 is not accepted (use the round-off floor).
-/// Names follow the T3 tolerance table (section 7).
+/// REPORTS measured errors next to these (ratio measured/claimed, "claim.*" notes); they are never
+/// the limit of an accuracy check, so that an honest header with large errors still fails the
+/// T3 §7 targets (`Targets`). Exceptions, where the claim is a round-off level, not an accuracy:
+/// `consistency_rel` (slack of algebraic identities and finite differences), `jet_order` and
+/// `extension_order`; and the smoothness limits use min(claim, target) per side.
 struct ClaimedErrors {
   std::string source;          ///< where the claim comes from (table header / model name)
   double s_abs = 0.0;          ///< |delta s| [J/(kg K)]
@@ -76,6 +84,32 @@ struct ClaimedErrors {
   int extension_order = 2;     ///< continuity order of the extension at the table edge (D10.1)
 };
 
+/// Accuracy targets of T3 §7 (decision D-1; the g row as amended by ADR 0035 §1). Declared offline
+/// fit targets of every surrogate table (ADR 0035 §1: allowed under D16 because they are declared
+/// and recorded with the table); they are the limits of the accuracy checks on single-equation
+/// zones. Not claimed inside a transition band (ADR 0035 §2), see BandTargets.
+struct Targets {
+  double T_abs = 1e-3;         ///< |delta T| [K]
+  double p_rel_rhoc2 = 1e-6;   ///< |delta p| / (rho c^2)
+  double c2_rel = 1e-4;        ///< |delta c^2| / c^2
+  double cv_rel = 1e-4;        ///< |delta c_v| / c_v
+  double grad_c2_rel = 5e-2;   ///< max(|delta(rho d_rho c^2)|, |delta(c_v T d_e c^2)|) / c^2
+  double g_dTsat = 0.35e-3;    ///< g row: |delta g|_(p,T) <= 1/2 Delta s_12(min(T, T_clamp)) g_dTsat
+  double g_T_clamp = 623.15;   ///< [K], ADR 0035 §1 (upper end of the range of the 3.5 mK reference)
+};
+
+/// What ADR 0035 §2 states for the transition bands (whole band, both tables, measured on PR #72):
+/// up to 1.0 K, 9.4 % in c^2, 8.5 % in c_v, every state stable. These are the limits of the band
+/// statistics; the bulk targets are not applied in a band. The saturation pair in a band is held to
+/// the band-revision condition of ADR 0035 §3: |T_sat - T_s| <= half the 0.33 K tolerance of the
+/// pressurizer temperature (ADR 0023 §11).
+struct BandTargets {
+  double T_abs = 1.0;
+  double c2_rel = 9.4e-2;
+  double cv_rel = 8.5e-2;
+  double Tsat_abs = 0.5 * 0.33;
+};
+
 /// Domain contract in the (p,T) plane for one phase, used by the suite to generate independent
 /// samples. The surrogate declares what it intends to cover; the suite reports any state inside it
 /// that is not in_table as a coverage failure.
@@ -87,7 +121,10 @@ struct Domain {
   double p_hi = 25.0e6;   ///< [Pa]
   /// Temperature bands in which the surrogate transitions between IF97 equations (e.g. liquid
   /// region 1 -> 3 around 623.15 K). The suite draws extra samples there ("band" category) and
-  /// reports the error profile along isobars through the band.
+  /// reports the error profile along isobars through the band. Which state counts as a band state
+  /// is decided by the surrogate's `in_transition_band(rho, e)` (ADR 0035 §3, HasBandIndicator)
+  /// when it provides one; this temperature box is only the fallback for surrogates without an
+  /// indicator (the IF97 reference and the test fixture).
   std::vector<std::array<double, 2>> bands;
   /// True when the set of in-table states is convex in (ln rho, e), as it is for a single Chebyshev
   /// patch. Then a ray leaving the table must run in_table*, extended*, invalid* and never return;
@@ -124,6 +161,13 @@ concept EosSurrogate = requires(const S& s, double rho, double e) {
   { s.evaluate(rho, e) } -> std::same_as<EosPoint>;
   { s.claimed() } -> std::same_as<ClaimedErrors>;
   { s.domain() } -> std::same_as<Domain>;
+};
+
+/// Optional: the per-phase transition-band indicator of ADR 0035 §3 (WP-EOS1). Never changes the
+/// status; the suite uses it to keep band states out of the T3 §7 statistics (ADR 0035 §2).
+template <class S>
+concept HasBandIndicator = requires(const S& s, double rho, double e) {
+  { s.in_transition_band(rho, e) } -> std::convertible_to<bool>;
 };
 
 /// Result of the inverse e(rho,p) (L1-A EOS concept): status != in_table means "no root on the

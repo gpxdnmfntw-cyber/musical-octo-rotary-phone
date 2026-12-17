@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -18,6 +19,7 @@ struct Check {
   std::string what;    ///< one-line description incl. where the limit comes from
   bool pass = false;
   bool flag = false;  ///< a yes/no check: `pass` is not derived from measured <= limit
+  bool reported = false;  ///< a reported figure, not a gate (limit +inf, always passes)
   double measured = 0.0;
   double limit = 0.0;
   std::string note;
@@ -60,6 +62,14 @@ struct Report {
     c.limit = 0.0;
     c.note = std::move(note);
     checks.push_back(std::move(c));
+  }
+  /// A measured figure that is reported, not gated (D16: e.g. the header claims, the quantities
+  /// T3 §7 has no row for). Stored as a check with limit +inf so that it appears in every report.
+  void report(std::string id, std::string group, std::string what, double measured, std::string note = {}) {
+    add(std::move(id), std::move(group), std::move(what), measured, std::numeric_limits<double>::infinity(),
+        std::move(note));
+    checks.back().reported = true;
+    checks.back().pass = true;
   }
   [[nodiscard]] const Check* find(const std::string& id) const {
     for (const auto& c : checks)
@@ -117,7 +127,8 @@ inline void write_json(const Report& r, const std::string& path) {
   for (std::size_t i = 0; i < r.checks.size(); ++i) {
     const auto& k = r.checks[i];
     o << " {\"id\": \"" << esc(k.id) << "\", \"group\": \"" << esc(k.group) << "\", \"what\": \""
-      << esc(k.what) << "\", \"flag\": " << (k.flag ? "true" : "false") << ", \"pass\": " << (k.pass ? "true" : "false")
+      << esc(k.what) << "\", \"flag\": " << (k.flag ? "true" : "false")
+      << ", \"reported\": " << (k.reported ? "true" : "false") << ", \"pass\": " << (k.pass ? "true" : "false")
       << ", \"measured\": " << num(k.measured) << ", \"limit\": " << num(k.limit)
       << ", \"note\": \"" << esc(k.note) << "\"}" << (i + 1 < r.checks.size() ? "," : "") << "\n";
   }

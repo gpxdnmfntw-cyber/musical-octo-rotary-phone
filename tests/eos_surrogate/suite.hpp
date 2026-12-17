@@ -84,19 +84,30 @@ template <EosSurrogate S>
   check_status(sur, samples, opt, rep);
   if (cert_cfg) check_stability(sur, samples, *cert_cfg, rep);
   if (!data_dir.empty()) {
-    const auto rows = load_release_states(data_dir + "/iapws_r7_97_states.csv");
-    const auto sc = load_release_scalars(data_dir + "/iapws_r7_97_scalars.csv");
-    if (with_release_if97) check_release_if97(rows, sc, rep);
-    check_release_surrogate(sur, rows, rep);
+    if (release_data_available(data_dir)) {
+      const auto rows = load_release_states(data_dir + "/iapws_r7_97_states.csv");
+      const auto sc = load_release_scalars(data_dir + "/iapws_r7_97_scalars.csv");
+      if (with_release_if97) check_release_if97(rows, sc, rep);
+      check_release_surrogate(sur, rows, rep);
+    } else {
+      rep.notes.emplace_back("release_skipped", release_skip_reason(data_dir));
+    }
   }
   return rep;
 }
 
 inline void print_report(const Report& r) {
   std::printf("== %s (%d failing checks)\n", r.surrogate.c_str(), r.failures());
-  for (const auto& c : r.checks)
-    std::printf("  [%s] %-34s measured %-12.4g limit %-12.4g %s\n", c.pass ? " OK " : "FAIL", c.id.c_str(), c.measured,
-                c.limit, c.note.c_str());
+  for (const auto& c : r.checks) {
+    if (c.reported)
+      std::printf("  [INFO] %-34s measured %-12.4g (reported) %s\n", c.id.c_str(), c.measured, c.note.c_str());
+    else
+      std::printf("  [%s] %-34s measured %-12.4g limit %-12.4g %s\n", c.pass ? " OK " : "FAIL", c.id.c_str(), c.measured,
+                  c.limit, c.note.c_str());
+  }
+  for (const auto& kv : r.notes)
+    if (kv.first.rfind("band.", 0) == 0 || kv.first == "release_skipped")
+      std::printf("  note %s: %s\n", kv.first.c_str(), kv.second.c_str());
 }
 
 inline void maybe_write_json(const Report& r, const std::string& file_name) {

@@ -1,10 +1,11 @@
 // The suite must be able to fail. A Chebyshev patch fixture (cheb_fixture.hpp) is verified clean
-// (all checks pass, certificate exact) and with five known defects, each of which must be caught
-// by the check that is responsible for it (negative controls).
+// (all checks pass, certificate exact) and with known defects, each of which must be caught by the
+// check that is responsible for it (negative controls).
 //
 // Header claims of the fixture are measured on an independent sample set (Halton index offset
-// 1e6), inflated by 1.5, the way a fitting pipeline would write them into the table header; the
-// suite then verifies them on its own samples.
+// 1e6), inflated by 1.5, the way a fitting pipeline would write them into the table header. The
+// suite reports them next to its own measurement; the accuracy limits are the T3 §7 targets, so an
+// honest header does not make a bad table pass (negative_control_honest_header_too_coarse_fails).
 
 #include <cstdio>
 
@@ -154,22 +155,60 @@ STDG_TEST(fixture_clean_passes_everything_and_certificate_is_exact) {
   STDG_CHECK(exact_note);  // at least one cell enclosure is exact (polynomial)
 }
 
-STDG_TEST(negative_control_degree_too_small_fails_accuracy) {
-  const ChebPatch good = make_patch(14);
-  const ClaimedErrors claims = good.claimed();
-  const ChebPatch bad = make_patch(5, &claims);
+STDG_TEST(negative_control_honest_header_too_coarse_fails) {
+  // degree 3 with an HONEST header (its own errors measured and inflated by 1.5): the header is
+  // accurate, the table misses the T3 §7 targets, and the suite must say so (review of #122, B2)
+  const ChebPatch bad = make_patch(3);  // degree 5 still meets the targets on this 30 K patch
   Report r = run_suite(bad, small_options());
   print_report(r);
   maybe_write_json(r, "fixture_coarse.json");
-  STDG_CHECK(!r.passed("accuracy.s"));
-  STDG_CHECK(!r.passed("accuracy.c2"));
-  STDG_CHECK(!r.passed("accuracy.third"));
-  STDG_CHECK(!r.passed("accuracy.band"));
-  STDG_CHECK(!r.passed("accuracy.band_profile"));
+  STDG_CHECK(r.find("claim.T")->measured <= 1.0);  // the header is honest ...
+  STDG_CHECK(r.find("claim.c2")->measured <= 1.0);
+  STDG_CHECK(!r.passed("accuracy.c2"));            // ... and the table still fails the targets
+  STDG_CHECK(!r.passed("accuracy.cv"));
+  STDG_CHECK(!r.passed("accuracy.grad_c2"));
   // the identities hold for ANY fit (P3.4): consistency stays green, which is the point of the split
   STDG_CHECK(r.passed("consistency.maxwell"));
   STDG_CHECK(r.passed("consistency.c2_routes"));
   STDG_CHECK(r.passed("consistency.fd_jet"));
+}
+
+/// A surrogate whose c^2 is off by a relative `defect` inside the declared band (310-320 K) and
+/// exact elsewhere: only check_accuracy is run on it (the other checks would see the inconsistency).
+template <class M>
+class BandDefect {
+public:
+  BandDefect(const M& m, double defect) : m_(m), d_(defect) {}
+  [[nodiscard]] std::string name() const { return m_.name() + "-band-defect"; }
+  [[nodiscard]] ClaimedErrors claimed() const { return m_.claimed(); }
+  [[nodiscard]] Domain domain() const { return m_.domain(); }
+  [[nodiscard]] EosPoint evaluate(double rho, double e) const {
+    EosPoint o = m_.evaluate(rho, e);
+    for (const auto& b : m_.domain().bands)
+      if (o.T >= b[0] && o.T <= b[1]) o.c2 *= 1.0 + d_;
+    return o;
+  }
+
+private:
+  M m_;
+  double d_;
+};
+
+STDG_TEST(band_states_are_kept_out_of_the_bulk_rows) {
+  // ADR 0035 §2: inside a band the deviation is the inter-equation mismatch and the T3 §7 rows are
+  // not claimed. A 5 % c^2 deviation confined to the band (below the 9.4 % of the band statement)
+  // must leave accuracy.c2 green and pass accuracy.band; 20 % must fail accuracy.band only.
+  const ChebPatch good = make_patch(14);
+  const auto smp = make_samples(good.domain(), 400, 100, 100, 0, 200);
+  for (double d : {0.05, 0.20}) {
+    const BandDefect<ChebPatch> b(good, d);
+    Report r;
+    check_accuracy(b, smp, r);
+    print_report(r);
+    STDG_CHECK(r.passed("accuracy.c2"));
+    STDG_CHECK(r.find("accuracy.band") != nullptr);
+    STDG_CHECK(r.passed("accuracy.band") == (d < 0.094));
+  }
 }
 
 STDG_TEST(negative_control_concavity_defect_is_certified_nonconcave) {

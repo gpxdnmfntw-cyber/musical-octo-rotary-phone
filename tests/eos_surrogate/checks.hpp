@@ -1,11 +1,16 @@
 #pragma once
 // Checks (1) accuracy, (2a) consistency identities, (4) smoothness, (5) status flags of the
-// EOS-surrogate verification suite. Every limit is derived (D16): from the surrogate's own claim
-// (ClaimedErrors), from the IF97 reference measured with the identical protocol, from a
-// round-off bound, or from a finite-difference error estimate; none is hand-picked per test.
+// EOS-surrogate verification suite. Accuracy limits are the declared T3 §7 targets (Targets) on
+// single-equation zones and the ADR 0035 §2 band statement (BandTargets) in transition bands; the
+// header claims are reported, not used as accuracy limits. Other limits come from the IF97
+// reference measured with the identical protocol, from round-off, or from a finite-difference error
+// estimate. The constants that are chosen rather than derived are listed, with their reasons, in
+// docs/eos/surrogate-verification.md ("Declared constants").
 
 #include <algorithm>
 #include <array>
+#include <concepts>
+#include <limits>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -48,21 +53,84 @@ struct SuiteOptions {
 
 // ------------------------------------------------------------------------------------------
 // (1) accuracy against IF97 on independent samples
+
+/// g row of T3 §7 with the clamp of ADR 0035 §1: 1/2 Delta s_12(min(T, 623.15 K)) x 0.35 mK, with
+/// Delta s_12 the entropy difference of IF97 regions 2 and 1 on the region-4 line.
+[[nodiscard]] inline double g_target(double T, const Targets& tg = {}) {
+  const double Tc = std::min(std::max(T, 273.16), tg.g_T_clamp);
+  const double ps = if97ns::psat(Tc);
+  const auto l = if97ns::evaluate_pT(if97ns::Equation::region1, ps, Tc);
+  const auto v = if97ns::evaluate_pT(if97ns::Equation::region2, ps, Tc);
+  if (!l || !v) return std::numeric_limits<double>::quiet_NaN();
+  return 0.5 * (v.value().props.s - l.value().props.s) * tg.g_dTsat;
+}
+
+namespace detail {
+/// value and first partials in (rho, e)
+struct D2 {
+  double v = 0, r = 0, e = 0;
+};
+inline D2 operator+(D2 a, D2 b) { return {a.v + b.v, a.r + b.r, a.e + b.e}; }
+inline D2 operator-(D2 a, D2 b) { return {a.v - b.v, a.r - b.r, a.e - b.e}; }
+inline D2 operator*(D2 a, D2 b) { return {a.v * b.v, a.r * b.v + a.v * b.r, a.e * b.v + a.v * b.e}; }
+inline D2 operator*(double c, D2 a) { return {c * a.v, c * a.r, c * a.e}; }
+inline D2 operator/(D2 a, D2 b) {
+  const double q = a.v / b.v;
+  return {q, (a.r - q * b.r) / b.v, (a.e - q * b.e) / b.v};
+}
+/// (d_rho c^2, d_e c^2) from the third-order jet of s(rho,e), with c^2 = 2p/rho - rho^2/s_e^3
+/// (s_e^2 s_rr - 2 s_e s_r s_re + s_r^2 s_ee) and p = -rho^2 s_r/s_e (T3 P3.2).
+inline std::array<double, 2> grad_c2(double rho, const SJet& j) {
+  const D2 R{rho, 1, 0};
+  const D2 sr{j(1, 0), j(2, 0), j(1, 1)}, se{j(0, 1), j(1, 1), j(0, 2)};
+  const D2 srr{j(2, 0), j(3, 0), j(2, 1)}, sre{j(1, 1), j(2, 1), j(1, 2)}, see{j(0, 2), j(1, 2), j(0, 3)};
+  const D2 p = -1.0 * (R * R * sr / se);
+  const D2 c2 = 2.0 * (p / R) - (R * R / (se * se * se)) * (se * se * srr - 2.0 * (se * sr * sre) + sr * sr * see);
+  return {c2.r, c2.e};
+}
+}  // namespace detail
+
+/// Is a sample a transition-band state? The surrogate's indicator (ADR 0035 §3) when it has one,
+/// otherwise the declared temperature box of Domain::bands (fallback for the IF97 reference and the
+/// fixture, which have no blend).
 template <EosSurrogate S>
-void check_accuracy(const S& sur, const std::vector<Sample>& samples, Report& rep) {
+[[nodiscard]] bool is_band_state(const S& sur, const Domain& dom, const EosPoint& truth) {
+  if constexpr (HasBandIndicator<S>) {
+    return static_cast<bool>(sur.in_transition_band(truth.rho, truth.e));
+  } else {
+    for (const auto& b : dom.bands)
+      if (truth.T >= b[0] && truth.T <= b[1]) return true;
+    return false;
+  }
+}
+
+/// Temperature ranges in which ADR 0035 §2 splits the band figures (T3 R9.6 erratum).
+inline constexpr std::array<double, 4> band_T_edges = {0.0, 623.15, 650.0, 1e300};
+inline constexpr const char* band_T_names[3] = {"T<623.15K", "623.15K<=T<650K", "T>=650K"};
+
+template <EosSurrogate S>
+void check_accuracy(const S& sur, const std::vector<Sample>& samples, Report& rep, const Targets& tg = {},
+                    const BandTargets& btg = {}) {
   const ClaimedErrors cl = sur.claimed();
-  const char* names[] = {"s", "T", "p", "c2", "cv", "g", "cp", "second", "third"};
-  const std::size_t nq = 9;
-  std::vector<std::vector<Stat>> st(4, std::vector<Stat>(nq));  // by category (bulk, sat, edge, band)
+  const Domain dom = sur.domain();
+  // quantities: 0 s, 1 T, 2 p, 3 c2, 4 cv, 5 g (at fixed (p,T), ratio to the g row), 6 cp, 7 second, 8 third,
+  // 9 grad_c2
+  const char* names[] = {"s", "T", "p", "c2", "cv", "g_ratio", "cp", "second", "third", "grad_c2"};
+  constexpr std::size_t nq = 10;
+  // categories 0 bulk, 1 sat, 2 edge (single-equation zones, T3 §7 targets); 3 band (ADR 0035 §2)
+  std::vector<std::vector<Stat>> st(4, std::vector<Stat>(nq));
+  std::array<std::array<Stat, 3>, 3> band_by_T{};  // [T range][T, c2, cv]
+  std::size_t band_unstable = 0;
   std::size_t not_in_table = 0, total = 0;
-  double worst_g_ratio = 0.0;
   std::size_t n_layer = 0;
   double layer_s = 0.0;
   for (const auto& s : samples) {
     const EosPoint& t = s.truth.pt;
     const EosPoint o = sur.evaluate(t.rho, t.e);
     ++total;
-    if constexpr (requires { sur.routing_ambiguous(t.T, o); }) {
+    // Region-routing layer of IF97 itself (two IF97 equations solve the same (rho,e)); available to
+    // the IF97 reference only, never to a table surrogate (review of #122, N5).
+    if constexpr (std::same_as<S, If97Reference>) {
       if (o.status == Status::in_table && sur.routing_ambiguous(t.T, o)) {
         ++n_layer;
         layer_s = std::max(layer_s, std::abs(o.s - t.s));
@@ -73,43 +141,53 @@ void check_accuracy(const S& sur, const std::vector<Sample>& samples, Report& re
       ++not_in_table;
       continue;
     }
-    const std::size_t c = s.cat == "bulk" ? 0 : (s.cat == "sat" ? 1 : (s.cat == "edge" ? 2 : 3));
+    const bool band = is_band_state(sur, dom, t);
+    const std::size_t c = band ? 3 : (s.cat == "sat" ? 1 : (s.cat == "edge" ? 2 : 0));
     const Scales sc = scales_of(t);
     const double cv_t = 1.0 / t.T_e;
-    std::array<double, 9> e{};
+    std::array<double, nq> e{};
     e[0] = std::abs(o.s - t.s);
     e[1] = std::abs(o.T - t.T);
     e[2] = std::abs(o.p - t.p) / (t.rho * t.c2);
     e[3] = std::abs(o.c2 - t.c2) / t.c2;
     e[4] = std::abs(1.0 / o.T_e - cv_t) / cv_t;
-    // g at fixed (rho,e): delta g = delta p / rho - s delta T - T delta s (+ second order); the
-    // limit is built from the claims for s, T, p (see below), so only the ratio is reported here.
-    e[5] = std::abs(o.g - t.g);
-    const double g_allow = cl.p_rel_rhoc2 * t.rho * t.c2 / t.rho + std::abs(t.s) * cl.T_abs +
-                           t.T * cl.s_abs;
-    worst_g_ratio = std::max(worst_g_ratio, e[5] / std::max(g_allow, 1e-300));
-    e[6] = std::abs(cp_of(o) - s.truth.pt.rho * 0.0 - cp_of(t)) / cp_of(t);
+    // g at fixed (p,T) to first order: moving the surrogate state from its (p+dp, T+dT) back to (p,T)
+    // changes g by -v dp + s dT, so dg|_(p,T) = dg|_(rho,e) - dp/rho + s dT (= -T ds for (A), P7.3)
+    const double dg_pT = (o.g - t.g) - (o.p - t.p) / t.rho + t.s * (o.T - t.T);
+    e[5] = std::abs(dg_pT) / g_target(t.T, tg);
+    e[6] = std::abs(cp_of(o) - cp_of(t)) / cp_of(t);
     e[7] = jet_diff_norm(o.sj, t.sj, 2, sc) / jet_norm(t.sj, 2, sc);
     e[8] = cl.jet_order >= 3 ? jet_diff_norm(o.sj, t.sj, 3, sc) / jet_norm(t.sj, 3, sc) : 0.0;
+    if (cl.jet_order >= 3) {
+      const auto go = detail::grad_c2(o.rho, o.sj), gt = detail::grad_c2(t.rho, t.sj);
+      e[9] = std::max(std::abs(t.rho * (go[0] - gt[0])), std::abs(cv_t * t.T * (go[1] - gt[1]))) / t.c2;
+    }
     for (std::size_t q = 0; q < nq; ++q) st[c][q].add(e[q]);
+    if (band) {
+      std::size_t k = 0;
+      while (k + 1 < 3 && t.T >= band_T_edges[k + 1]) ++k;
+      band_by_T[k][0].add(e[1]);
+      band_by_T[k][1].add(e[3]);
+      band_by_T[k][2].add(e[4]);
+      if (!(o.c2 > 0.0) || !(o.T_e > 0.0)) ++band_unstable;
+    }
   }
-  if constexpr (requires { sur.routing_layer_s_limit; }) {
+  if constexpr (std::same_as<S, If97Reference>) {
     if (n_layer > 0)
       rep.add("accuracy.routing_layer", "accuracy",
-              "samples whose (rho,e) is solved by a neighbouring equation (region-routing layer) differ from the (p,T) truth by at most the documented IF97 inconsistency (release Table 43, s)",
-              layer_s, sur.routing_layer_s_limit, std::to_string(n_layer) + " samples excluded from the statistics above");
+              "IF97 reference only: samples whose (rho,e) is solved by a neighbouring equation (region-routing layer) differ from the (p,T) truth by at most the documented IF97 inconsistency (release Table 43, s)",
+              layer_s, If97Reference::routing_layer_s_limit, std::to_string(n_layer) + " samples excluded from the statistics above");
   }
   Table tb;
   tb.name = "accuracy_by_category";
   tb.columns = {"category", "quantity_index", "n", "max", "rms", "p99"};
-  Table names_t;
   const char* cats[] = {"bulk", "sat", "edge", "band"};
-  double overall[9] = {};
+  std::array<double, nq> overall{};  // single-equation zones only (categories 0-2): ADR 0035 §2
   for (std::size_t c = 0; c < 4; ++c)
     for (std::size_t q = 0; q < nq; ++q) {
       tb.rows.push_back({static_cast<double>(c), static_cast<double>(q), static_cast<double>(st[c][q].n),
                          st[c][q].max, st[c][q].rms(), st[c][q].quantile(0.99)});
-      overall[q] = std::max(overall[q], st[c][q].max);
+      if (c < 3) overall[q] = std::max(overall[q], st[c][q].max);
     }
   rep.tables.push_back(tb);
   std::string qn, cn;
@@ -117,34 +195,60 @@ void check_accuracy(const S& sur, const std::vector<Sample>& samples, Report& re
   for (auto* n : cats) cn += std::string(n) + ",";
   rep.notes.emplace_back("accuracy_quantities", qn);
   rep.notes.emplace_back("accuracy_categories", cn);
-  if (st[3][0].n > 0) {
-    const double claims[] = {cl.s_abs, cl.T_abs, cl.p_rel_rhoc2, cl.c2_rel, cl.cv_rel};
-    double ratio = 0.0;
-    for (std::size_t q = 0; q < 5; ++q) ratio = std::max(ratio, st[3][q].max / claims[q]);
-    if (cl.jet_order >= 3) ratio = std::max(ratio, st[3][8].max / cl.third_rel);
-    rep.add("accuracy.band", "accuracy",
-            "worst ratio (measured max / claimed) of s, T, p, c2, cv, third over samples in the declared transition bands (Domain::bands, e.g. liquid region 1 -> 3); limit 1",
-            ratio, 1.0, std::to_string(st[3][0].n) + " in-band states");
-  }
+  const std::size_t n_single = st[0][0].n + st[1][0].n + st[2][0].n;
+  const std::string sz = std::to_string(n_single) + " in_table states in single-equation zones (band states excluded, ADR 0035 §2)";
   const double frac = total ? static_cast<double>(not_in_table) / static_cast<double>(total) : 1.0;
   rep.add("status.coverage", "status",
           "fraction of independent domain samples (stable states of the declared Domain) not returned in_table; limit 0",
           frac, 0.0, std::to_string(not_in_table) + " of " + std::to_string(total));
-  rep.add("accuracy.s", "accuracy", "max |ds| [J/(kg K)] vs IF97 over in_table samples; limit = claimed s_abs",
-          overall[0], cl.s_abs);
-  rep.add("accuracy.T", "accuracy", "max |dT| [K]; limit = claimed T_abs", overall[1], cl.T_abs);
-  rep.add("accuracy.p", "accuracy", "max |dp|/(rho c^2); limit = claimed p_rel_rhoc2", overall[2], cl.p_rel_rhoc2);
-  rep.add("accuracy.c2", "accuracy", "max |dc^2|/c^2; limit = claimed c2_rel", overall[3], cl.c2_rel);
-  rep.add("accuracy.cv", "accuracy", "max |dc_v|/c_v (c_v = 1/T_e); limit = claimed cv_rel", overall[4], cl.cv_rel);
+  // ---- gated: the T3 §7 targets on single-equation zones
+  rep.add("accuracy.T", "accuracy", "max |dT| [K] vs IF97; limit = T3 §7 target 1 mK", overall[1], tg.T_abs, sz);
+  rep.add("accuracy.p", "accuracy", "max |dp|/(rho c^2); limit = T3 §7 target 1e-6", overall[2], tg.p_rel_rhoc2, sz);
+  rep.add("accuracy.c2", "accuracy", "max |dc^2|/c^2; limit = T3 §7 target 1e-4", overall[3], tg.c2_rel, sz);
+  rep.add("accuracy.cv", "accuracy", "max |dc_v|/c_v (c_v = 1/T_e); limit = T3 §7 target 1e-4", overall[4], tg.cv_rel, sz);
   rep.add("accuracy.g", "accuracy",
-          "max |dg|/allowed with allowed = claimed (dp/rho + s dT + T ds) at fixed (rho,e); limit 1", worst_g_ratio, 1.0);
-  rep.add("accuracy.cp", "accuracy", "max |dc_p|/c_p (derived from T_e,p_e,p_rho,T_rho); limit = max(cv_rel, c2_rel) x 4 (c_p amplifies c_v and kappa_T errors)",
-          overall[6], 4.0 * std::max(cl.cv_rel, cl.c2_rel));
-  rep.add("accuracy.second", "accuracy", "scaled 2nd-derivative tensor of s relative error; limit = max(cv_rel, c2_rel) x 4",
-          overall[7], 4.0 * std::max(cl.cv_rel, cl.c2_rel));
+          "max |dg| at fixed (p,T) (first order: dg|_(rho,e) - dp/rho + s dT) over the g row 1/2 Delta s_12(min(T, 623.15 K)) x 0.35 mK (T3 §7, ADR 0035 §1); limit 1",
+          overall[5], 1.0, sz);
   if (cl.jet_order >= 3)
-    rep.add("accuracy.third", "accuracy", "scaled 3rd-derivative tensor of s relative error; limit = claimed third_rel",
-            overall[8], cl.third_rel);
+    rep.add("accuracy.grad_c2", "accuracy",
+            "max(|d(rho d_rho c^2)|, |d(c_v T d_e c^2)|)/c^2 (third derivatives, P9.3); limit = T3 §7 target 5e-2",
+            overall[9], tg.grad_c2_rel, sz);
+  // ---- reported: quantities without a T3 §7 row (D16: no chosen limit)
+  rep.report("accuracy.s", "accuracy", "max |ds| [J/(kg K)] (no T3 row; bounded through the g row, P7.3)", overall[0], sz);
+  rep.report("accuracy.cp", "accuracy", "max |dc_p|/c_p (no T3 row; follows from the c_v, c^2 and p rows)", overall[6], sz);
+  rep.report("accuracy.second", "accuracy", "scaled 2nd-derivative tensor of s, relative (no T3 row)", overall[7], sz);
+  if (cl.jet_order >= 3)
+    rep.report("accuracy.third", "accuracy", "scaled 3rd-derivative tensor of s, relative (T3 gates grad c^2 instead)", overall[8], sz);
+  // ---- reported: the header claims against the measured maxima (never a limit)
+  {
+    const double claimed[] = {cl.s_abs, cl.T_abs, cl.p_rel_rhoc2, cl.c2_rel, cl.cv_rel, cl.third_rel};
+    const double meas[] = {overall[0], overall[1], overall[2], overall[3], overall[4], overall[8]};
+    const char* cid[] = {"s", "T", "p", "c2", "cv", "third"};
+    for (std::size_t q = 0; q < 6; ++q) {
+      if (q == 5 && cl.jet_order < 3) continue;
+      rep.report(std::string("claim.") + cid[q], "claim",
+                 std::string("measured max / header claim for ") + cid[q] + " (reported; > 1 means the header understates the error)",
+                 claimed[q] > 0.0 ? meas[q] / claimed[q] : std::numeric_limits<double>::infinity(),
+                 "claim " + std::to_string(claimed[q]) + " from: " + cl.source);
+    }
+  }
+  // ---- transition bands (ADR 0035 §2): separate statistics against the band statement
+  if (st[3][0].n > 0) {
+    const double ratio = std::max({st[3][1].max / btg.T_abs, st[3][3].max / btg.c2_rel, st[3][4].max / btg.cv_rel});
+    rep.add("accuracy.band", "accuracy",
+            "transition-band states (indicator of ADR 0035 §3, or the Domain::bands box): worst of max|dT|/1.0 K, max|dc^2|/c^2 / 9.4 %, max|dc_v|/c_v / 8.5 % (the band statement of ADR 0035 §2; the T3 §7 rows are not claimed in a band); limit 1",
+            ratio, 1.0, std::to_string(st[3][0].n) + " in-band states");
+    rep.add("accuracy.band_stability", "accuracy",
+            "transition-band states with c^2 <= 0 or c_v <= 0 (ADR 0035 §2: every band state stable); limit 0",
+            static_cast<double>(band_unstable), 0.0);
+    for (std::size_t k = 0; k < 3; ++k) {
+      if (band_by_T[k][0].n == 0) continue;
+      rep.notes.emplace_back(std::string("band.") + band_T_names[k],
+                             std::to_string(band_by_T[k][0].n) + " states: max |dT| " + std::to_string(band_by_T[k][0].max) +
+                                 " K, max |dc2|/c2 " + std::to_string(band_by_T[k][1].max) + ", max |dcv|/cv " +
+                                 std::to_string(band_by_T[k][2].max));
+    }
+  }
 }
 
 // ------------------------------------------------------------------------------------------
@@ -434,9 +538,14 @@ void check_interfaces(const S& sur, Report& rep) {
       JumpQuantities jq, jt;
       if (!interface_jump_min(sur, pts[k], jq)) continue;
       if (!interface_jump_min(truth, pts[k], jt)) continue;
-      // limits: same-protocol IF97 jump + 2 x claimed (each side may be off by its claim)
-      const double lim[6] = {jt.s + 2.0 * cl.s_abs, jt.T + 2.0 * cl.T_abs, jt.p + 2.0 * cl.p_rel_rhoc2,
-                             jt.c2 + 2.0 * cl.c2_rel, jt.cv + 2.0 * cl.cv_rel, jt.jet[3] + 2.0 * cl.third_rel};
+      // limits: same-protocol IF97 jump + 2 x the error each side may have, min(claim, T3 target), so
+      // that a header larger than the targets cannot widen the limit (s: the g row / T, P7.3)
+      const Targets tg;
+      const double T_ip = sur.evaluate(pts[k].rho, pts[k].e).T;
+      const double s_tg = g_target(T_ip) / T_ip;
+      const double lim[6] = {jt.s + 2.0 * std::min(cl.s_abs, s_tg), jt.T + 2.0 * std::min(cl.T_abs, tg.T_abs),
+                             jt.p + 2.0 * std::min(cl.p_rel_rhoc2, tg.p_rel_rhoc2), jt.c2 + 2.0 * std::min(cl.c2_rel, tg.c2_rel),
+                             jt.cv + 2.0 * std::min(cl.cv_rel, tg.cv_rel), jt.jet[3] + 2.0 * std::min(cl.third_rel, tg.grad_c2_rel)};
       const double val[6] = {jq.s, jq.T, jq.p, jq.c2, jq.cv, jq.jet[3]};
       const auto kind = static_cast<std::size_t>(pts[k].kind);
       for (std::size_t g : {kind, nk}) {
@@ -452,7 +561,7 @@ void check_interfaces(const S& sur, Report& rep) {
     const char* qd[6] = {"value jump of s", "jump of T (first derivative of the potential)",
                          "jump of p/(rho c^2) (first derivative)", "jump of c^2 (second derivative)",
                          "jump of c_v (second derivative)", "jump of the scaled third-derivative tensor of s"};
-    const std::string note_tail = ", steps 1e-4/1e-5/1e-6 in (ln rho, e/E0), minimum over the ladder; limit = same-protocol IF97 jump + 2 x claim";
+    const std::string note_tail = ", steps 1e-4/1e-5/1e-6 in (ln rho, e/E0), minimum over the ladder; limit = same-protocol IF97 jump + 2 x min(claim, T3 target) (third: the third-derivative row, 5e-2)";
     for (std::size_t q = 0; q < 6; ++q) {
       if (q == 5 && cl.jet_order < 3) continue;
       rep.add(std::string("smoothness.") + qn[q], "smoothness", std::string(qd[q]) + " across all patch/blend/equation interfaces, ratio to limit (<= 1: continuous within the claims)",
@@ -476,17 +585,17 @@ void check_interfaces(const S& sur, Report& rep) {
 }
 
 // ------------------------------------------------------------------------------------------
-// transition bands: error profiles along isobars through every declared band (e.g. region 1 -> 3)
+// transition bands: error profiles along isobars through every declared band (e.g. region 1 -> 3).
+// States classified as band states (is_band_state) are held to BandTargets, the others to Targets.
 template <EosSurrogate S>
-void check_band_profile(const S& sur, Report& rep) {
+void check_band_profile(const S& sur, Report& rep, const Targets& tg = {}, const BandTargets& btg = {}) {
   const Domain dom = sur.domain();
   if (dom.bands.empty()) return;
-  const ClaimedErrors cl = sur.claimed();
   Table tb;
   tb.name = "band_profile";
-  tb.columns = {"T", "p", "ds", "dT", "dp_rel", "dc2_rel", "dcv_rel"};
-  double worst = 0.0;
-  std::size_t n = 0;
+  tb.columns = {"T", "p", "in_band", "ds", "dT", "dp_rel", "dc2_rel", "dcv_rel"};
+  double worst_band = 0.0, worst_single = 0.0;
+  std::size_t n = 0, nb = 0;
   for (const auto& b : dom.bands)
     for (double pf : {0.05, 0.4, 0.95})
       for (int i = 0; i <= 120; ++i) {
@@ -496,6 +605,8 @@ void check_band_profile(const S& sur, Report& rep) {
         const auto t = truth_pT(dom.phase, p, T);
         if (!t || !in_domain(dom, p, T, t->pt.rho)) continue;
         const EosPoint o = sur.evaluate(t->pt.rho, t->pt.e);
+        const bool band = is_band_state(sur, dom, t->pt);
+        double& worst = band ? worst_band : worst_single;
         if (o.status != Status::in_table) {
           worst = std::numeric_limits<double>::infinity();
           continue;
@@ -503,15 +614,22 @@ void check_band_profile(const S& sur, Report& rep) {
         const EosPoint& q = t->pt;
         const double e[5] = {std::abs(o.s - q.s), std::abs(o.T - q.T), std::abs(o.p - q.p) / (q.rho * q.c2),
                              std::abs(o.c2 - q.c2) / q.c2, std::abs(1.0 / o.T_e - 1.0 / q.T_e) * q.T_e};
-        const double c[5] = {cl.s_abs, cl.T_abs, cl.p_rel_rhoc2, cl.c2_rel, cl.cv_rel};
-        for (int k = 0; k < 5; ++k) worst = std::max(worst, e[k] / c[k]);
-        tb.rows.push_back({T, p, e[0], e[1], e[2], e[3], e[4]});
+        if (band) {
+          worst = std::max({worst, e[1] / btg.T_abs, e[3] / btg.c2_rel, e[4] / btg.cv_rel});
+          ++nb;
+        } else {
+          worst = std::max({worst, e[1] / tg.T_abs, e[2] / tg.p_rel_rhoc2, e[3] / tg.c2_rel, e[4] / tg.cv_rel});
+        }
+        tb.rows.push_back({T, p, band ? 1.0 : 0.0, e[0], e[1], e[2], e[3], e[4]});
         ++n;
       }
   rep.tables.push_back(tb);
   rep.add("accuracy.band_profile", "accuracy",
-          "isobar profiles through the declared transition bands (3 pressures x 121 temperatures): worst error / claimed over s, T, p, c2, cv; limit 1",
-          worst, 1.0, std::to_string(n) + " states");
+          "isobar profiles through the declared bands (3 pressures x 121 temperatures), band states: worst error / band statement of ADR 0035 §2 (T, c2, cv); limit 1",
+          worst_band, 1.0, std::to_string(nb) + " band states of " + std::to_string(n));
+  rep.add("accuracy.band_profile_outside", "accuracy",
+          "same profiles, states outside the band: worst error / T3 §7 target (T, p, c2, cv); limit 1",
+          worst_single, 1.0, std::to_string(n - nb) + " states");
 }
 
 // ------------------------------------------------------------------------------------------

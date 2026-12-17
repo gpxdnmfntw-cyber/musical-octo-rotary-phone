@@ -7,11 +7,18 @@ iapws.org (or uses --pdf), converts it with `pdftotext -layout`, parses Tables 5
 36, 42 (verification values), Table 1 / Eqs. (5)-(6) (B23 check point), Table 43 and 44 (documented
 inconsistencies between basic equations, used to derive tolerances) and writes
 
-    tests/eos_surrogate/data/iapws_r7_97_states.csv    one row per verification state
-    tests/eos_surrogate/data/iapws_r7_97_scalars.csv   key,value pairs (Tables 35, 36, B23, 43, 44)
+    <out>/iapws_r7_97_states.csv    one row per verification state
+    <out>/iapws_r7_97_scalars.csv   key,value pairs (Tables 35, 36, B23, 43, 44)
 
-Usage:  python3 -I tools/eos_verify/extract_release_values.py [--pdf FILE] [--out DIR] [--check]
-`--check` re-extracts and fails if the committed CSV files differ (used by CI-style checks).
+D30 (ADR 0030 section 1.3): the release states no redistribution terms, so these files are NOT
+committed. CMake runs this script as the ctest fixture `eos_verify_release_extract` and writes them
+into the build tree when -DSTDG_IAPWS_R7_97_PDF=<path> is given; the repository holds only the
+citation, this script (the transcription instructions), the file format above and the SHA-256 of
+the PDF.
+
+Usage:  python3 -I tools/eos_verify/extract_release_values.py [--pdf FILE] --out DIR [--check] [--require-pinned]
+`--check` re-extracts and fails if the files in DIR differ; `--require-pinned` fails if the PDF is
+not the pinned one (SHA256 below).
 Requires: pdftotext (poppler-utils). Source: https://iapws.org/technical-guidance/release/IF97-Rev
 """
 import argparse
@@ -182,8 +189,9 @@ def render(states, scal, sha):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pdf")
-    ap.add_argument("--out", default=str(pathlib.Path(__file__).resolve().parents[2] / "tests/eos_surrogate/data"))
+    ap.add_argument("--out", required=True, help="output directory (a build directory, not the source tree: D30)")
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--require-pinned", action="store_true", help="fail if the PDF SHA-256 is not the pinned one")
     a = ap.parse_args()
     with tempfile.TemporaryDirectory() as td:
         pdf = pathlib.Path(a.pdf) if a.pdf else pathlib.Path(td) / "R7-97.pdf"
@@ -191,7 +199,9 @@ def main():
             urllib.request.urlretrieve(URL, pdf)
         sha = hashlib.sha256(pdf.read_bytes()).hexdigest()
         if sha != SHA256:
-            print(f"WARNING: PDF sha256 {sha} differs from the one the committed data was extracted from ({SHA256})", file=sys.stderr)
+            print(f"WARNING: PDF sha256 {sha} differs from the pinned release ({SHA256})", file=sys.stderr)
+            if a.require_pinned:
+                return 1
         states, scal = extract(pdf)
     s_txt, k_txt = render(states, scal, sha)
     out = pathlib.Path(a.out)

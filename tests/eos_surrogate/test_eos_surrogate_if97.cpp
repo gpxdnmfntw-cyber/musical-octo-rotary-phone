@@ -75,8 +75,12 @@ STDG_TEST(reference_saturation_pair_and_table44) {
   Report r;
   r.surrogate = "IF97 reference pair";
   check_saturation(L, V, r);
-  const auto sc = load_release_scalars(std::string(STDG_EOS_VERIFY_DATA) + "/iapws_r7_97_scalars.csv");
-  check_table44_if97(sc, r);
+  const std::string dir = STDG_EOS_VERIFY_DATA;
+  if (release_data_available(dir)) {
+    check_table44_if97(load_release_scalars(dir + "/iapws_r7_97_scalars.csv"), r);
+  } else {
+    std::printf("%s\n", release_skip_reason(dir).c_str());
+  }
   print_report(r);
   maybe_write_json(r, "if97_saturation.json");
   STDG_CHECK(r.failures() == 0);

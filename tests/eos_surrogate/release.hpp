@@ -1,6 +1,8 @@
 #pragma once
 // (6) IAPWS release check values and the release's documented inconsistencies (Tables 43, 44).
-// The data files are extracted from the official release by tools/eos_verify/extract_release_values.py.
+// The data files are extracted from the official release by tools/eos_verify/extract_release_values.py
+// into the build tree (D30: not committed; CMake option STDG_IAPWS_R7_97_PDF). Without them the
+// release.* checks are skipped and the report carries the note `release_skipped`.
 
 #include <algorithm>
 #include <cmath>
@@ -13,6 +15,15 @@
 #include "checks.hpp"
 
 namespace stdg::eos::verify {
+
+/// Both release files present in `dir`.
+[[nodiscard]] inline bool release_data_available(const std::string& dir) {
+  return std::ifstream(dir + "/iapws_r7_97_states.csv").good() && std::ifstream(dir + "/iapws_r7_97_scalars.csv").good();
+}
+[[nodiscard]] inline std::string release_skip_reason(const std::string& dir) {
+  return "release.* checks skipped: no IAPWS R7-97 values in " + dir +
+         " (D30: not committed; configure with -DSTDG_IAPWS_R7_97_PDF=<official PDF> to extract them)";
+}
 
 struct ReleaseState {
   std::string table;
@@ -115,11 +126,10 @@ inline void check_release_if97(const std::vector<ReleaseState>& rows, const std:
 }
 
 /// The surrogate evaluated at the printed (rho,e) of every verification state inside its Domain:
-/// status, T, p, s, w, c_p against the release values with limits = claimed errors + the print
-/// rounding (half unit of the 9th digit, propagated).
+/// status, T, p, s, w against the release values with limits = T3 §7 targets + the print rounding
+/// (half unit of the 9th digit, propagated); c_p is reported (T3 §7 has no c_p row).
 template <EosSurrogate S>
-void check_release_surrogate(const S& sur, const std::vector<ReleaseState>& rows, Report& rep) {
-  const ClaimedErrors cl = sur.claimed();
+void check_release_surrogate(const S& sur, const std::vector<ReleaseState>& rows, Report& rep, const Targets& tg = {}) {
   const Domain dom = sur.domain();
   int used = 0, skipped = 0, not_in_table = 0;
   double r_T = 0, r_p = 0, r_s = 0, r_w = 0, r_cp = 0;
@@ -156,19 +166,20 @@ void check_release_surrogate(const S& sur, const std::vector<ReleaseState>& rows
         dw = std::max(dw, std::abs(std::sqrt(std::max(q.c2, 0.0)) - w0));
         dcp = std::max(dcp, std::abs(cp_of(q) - cp_of(o)));
       }
-    r_T = std::max(r_T, std::abs(o.T - r.T) / (cl.T_abs + dT));
-    r_p = std::max(r_p, std::abs(o.p - p) / (cl.p_rel_rhoc2 * o.rho * o.c2 + dp + ulp9(r.p_MPa) * 1e6));
-    r_s = std::max(r_s, std::abs(o.s - r.s * 1e3) / (cl.s_abs + ds + ulp9(r.s) * 1e3));
+    const double s_tg = g_target(r.T, tg) / r.T;  // the g row at fixed (p,T) is T |ds| (P7.3)
+    r_T = std::max(r_T, std::abs(o.T - r.T) / (tg.T_abs + dT));
+    r_p = std::max(r_p, std::abs(o.p - p) / (tg.p_rel_rhoc2 * o.rho * o.c2 + dp + ulp9(r.p_MPa) * 1e6));
+    r_s = std::max(r_s, std::abs(o.s - r.s * 1e3) / (s_tg + ds + ulp9(r.s) * 1e3));
     const double w = w0;
-    r_w = std::max(r_w, std::abs(w - r.w) / (0.5 * cl.c2_rel * r.w + ulp9(r.w) + dw));
-    r_cp = std::max(r_cp, std::abs(cp_of(o) - r.cp * 1e3) / (4.0 * std::max(cl.cv_rel, cl.c2_rel) * r.cp * 1e3 + ulp9(r.cp) * 1e3 + dcp));
+    r_w = std::max(r_w, std::abs(w - r.w) / (0.5 * tg.c2_rel * r.w + ulp9(r.w) + dw));
+    r_cp = std::max(r_cp, std::abs(cp_of(o) - r.cp * 1e3) / (r.cp * 1e3) - (ulp9(r.cp) * 1e3 + dcp) / (r.cp * 1e3));
   }
   const std::string note = std::to_string(used) + " states used, " + std::to_string(skipped) + " outside the Domain contract";
-  rep.add("release.surrogate_T", "release", "T at the printed (rho,u) vs release T; ratio to claimed T_abs + propagated print rounding; limit 1", r_T, 1.0, note);
-  rep.add("release.surrogate_p", "release", "p vs release p; ratio to claimed p_rel_rhoc2 rho c^2 + print rounding; limit 1", r_p, 1.0, note);
-  rep.add("release.surrogate_s", "release", "s vs release s; ratio to claimed s_abs + print rounding; limit 1", r_s, 1.0, note);
-  rep.add("release.surrogate_w", "release", "sqrt(c^2) vs release w; ratio to half claimed c2_rel + print rounding; limit 1", r_w, 1.0, note);
-  rep.add("release.surrogate_cp", "release", "c_p (from T_e, p_e, p_rho, T_rho) vs release c_p; ratio to the c_p limit of check accuracy.cp; limit 1", r_cp, 1.0, note);
+  rep.add("release.surrogate_T", "release", "T at the printed (rho,u) vs release T; ratio to the T3 §7 target (1 mK) + propagated print rounding; limit 1", r_T, 1.0, note);
+  rep.add("release.surrogate_p", "release", "p vs release p; ratio to the T3 §7 target 1e-6 rho c^2 + print rounding; limit 1", r_p, 1.0, note);
+  rep.add("release.surrogate_s", "release", "s vs release s; ratio to the g row / T (T3 §7, P7.3) + print rounding; limit 1", r_s, 1.0, note);
+  rep.add("release.surrogate_w", "release", "sqrt(c^2) vs release w; ratio to half the T3 §7 c^2 target + print rounding; limit 1", r_w, 1.0, note);
+  rep.report("release.surrogate_cp", "release", "c_p (from T_e, p_e, p_rho, T_rho) vs release c_p: max relative deviation beyond the print rounding (reported; T3 §7 has no c_p row)", std::max(r_cp, 0.0), note);
   rep.add("release.surrogate_in_table", "release", "release states inside the Domain contract that are not in_table; limit 0",
           not_in_table, 0.0, note);
 }

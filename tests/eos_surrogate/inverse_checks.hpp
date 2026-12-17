@@ -100,11 +100,10 @@ void check_inverse(const S& sur, const std::vector<Sample>& samples, Report& rep
     int n5 = 0, bad5 = 0, bad_resid = 0;
     for (std::size_t k = 0; k < samples.size(); k += std::max<std::size_t>(1, samples.size() / 150)) {
       const EosPoint& t = samples[k].truth.pt;
-      if constexpr (requires { sur.routing_ambiguous(t.T, t); }) {
-        // states of the equation-routing layer are solved by the neighbouring equation (see check_accuracy)
+      if constexpr (std::same_as<S, If97Reference>) {
+        // IF97 reference only: states of the equation-routing layer are solved by the neighbouring
+        // equation (see check_accuracy); a table surrogate gets no such exclusion
         if (sur.routing_ambiguous(t.T, sur.evaluate(t.rho, t.e))) continue;
-      }
-      if constexpr (requires { sur.routing_ambiguous_rho_p(t.T, t.rho, t.p); }) {
         if (sur.routing_ambiguous_rho_p(t.T, t.rho, t.p)) continue;
       }
       const InverseResult g = sur.inverse_e(t.rho, t.p, t.e + 0.02 * std::abs(t.e));
