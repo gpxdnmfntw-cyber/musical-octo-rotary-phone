@@ -194,21 +194,45 @@ No test sets or asserts a solver tolerance. Bounds are round-off bounds derived 
 `steady::NetworkSteady<Net>` is the `SteadySystem` of a `jct::EulerNetwork` (P3 of ADR 0068 §5). It is offline (ADR 0053) and generic over the network type, so the law-generic network of P1 plugs in.
 
 **Residual.** It is built as in `SlabSteady` (T8 Prop. 2.1(a)): at the constant predictor e₀ ⊗ w, with slab start w and dt = 2, the T₀ rows of `Net::residual` are G(w). For a pipe, w is the slab trace [e][c][a]. For a volume or pump node, w is (ρ_J, E_J) and the row is −(1/V) times the net inflow. An open end has no unknowns. There is no second physics path.
-- The slab start is written exactly by `Net::accept(e₀ ⊗ w)`. That call also advances the network clock, so boundary data that depend on time are rejected. An accessor that writes the slab start without the clock is requested from #150.
-- Direct junctions and critical-flow junctions are rejected.
+- The slab start is written exactly by `Net::accept(e₀ ⊗ w)`. Direct junctions and critical-flow junctions are rejected.
+- **Side effects of `accept()`** (review N2). Every evaluation (residual, Jacobian, magnitude, `certify`) calls it, so:
+  - the network clock advances by 2 per evaluation, and boundary data that depend on time are rejected by the constructor;
+  - the network is left at the slab start of the *last evaluated* state, not of the caller's w. A caller that runs a transient from w (the null transient) calls `load(w)` first;
+  - `star_statistics().sign_changes` counts every evaluation at a port with u* ≈ 0, i.e. at the ports of stagnant branches. The counter is inflated and is not a transient statistic after a steady solve.
+  The two accessors of ADR 0083 (slab start without the clock; port loss K) go into P1 (#166); a follow-up of WP-NSS switches `load` and the loss parameter to them.
 
 **Jacobian.** The exact network Jacobian at e₀ ⊗ w, restricted to the T₀ rows and columns, with −l⁻₀ on the diagonal of the pipe and node unknowns. It is recomputed on every call, so every certificate solve uses a fresh linearization (D24, D45).
 
 **Parameters.** A setter is paired with one column per parameter (`NetworkParameterColumn`, the derivative of the slab residual); the T₀ rows are taken. `network_loss_column` gives the column of a D33 loss coefficient. The pipe-law parameters of P1 enter the same way.
 
-**Stagnant branches (ADR 0070).** A declared branch has pipes, dead-end volume nodes and a declared temperature T_d (class I), and the caller supplies T(ρ, ρe) with its two derivatives.
-- In a pipe element, the N+1 energy rows become the Chebyshev coefficients of the interpolant at the CGL nodes of T(q) − T_d. Coefficient a takes the row of energy coefficient a. Collocation rows (row j = node j) make the diagonal of the block indefinite, and Algorithm 4.8 then stalls (measured).
+**Stagnant branches (ADR 0070, ADR 0082, ADR 0086).** A declared branch has pipes, dead-end volume nodes and a declared temperature T_d (class I), and the caller supplies T(ρ, ρe) with its two derivatives.
+- In a pipe element, the N+1 energy rows become the Chebyshev coefficients of the interpolant at the CGL nodes of T(q) − T_d. Coefficient a takes the row of energy coefficient a (ADR 0086, the form of record). The rows are W times the per-node rows, W the invertible values-to-coefficients matrix: same roots, same rank. Row magnitudes, s, σ_min and the bound depend on the form and are measured for this one.
 - At a dead-end node, the energy row becomes T(ρ_J, E_J) − T_d.
-- `certify()` evaluates the D24 certificate on the unmodified residual (§4), then the D26 §5 rank check of the solved system, which must be regular (§5), then the stagnation check (§6). The state is certified only if all three pass.
-- The stagnation bound is the first-order distance of the certified state from the exact root, √(N+1) √n γ_n max(1, s)/σ_min in units of the momentum magnitude (`StagnationReport`).
+- **Per-node rows stall** (ADR 0086 §4, measured once on test (b) with row j = T(q(ξ_j)) − T_d and nothing else changed; the variant is not kept in the code):
+
+  | Rows | Stage | Status | Pseudo steps | Rejected | Last scaled residual (solved system) |
+  |---|---|---|---|---|---|
+  | per-node | 1 (5 pipes) | stalled (Δτ = 5.5e-11) | 15 | 165 | 3.2e13 |
+  | per-node | 2 (6 pipes, p_R of stage 1) | stalled (Δτ = 4.3e-11) | 19 | 256 | 3.2e13 |
+  | per-node | 2 (p_R of the modal stage 1) | stalled (Δτ = 4.3e-11) | 20 | 289 | 3.2e13 |
+  | modal | 1 | certified | 27 | 0 | 1.1e-2 |
+  | modal | 2 | certified | 40 | 0 | 1.8e-2 |
+
+  The stalled runs end with KIN_STEP_LT_STPTOL at ‖f_scale F‖_∞ ≈ 8e-5 > 6.1e-6, the UHP temperature at 210 K against the declared 315 K.
+- **`certify()` (ADR 0082 §1).** With a declared branch, w is certified only if four tests pass at w:
+  - (a) the D24 §6 certificate test on the **unmodified** residual (ADR 0070 §4);
+  - (b) the same test on the **solved** (replaced) system;
+  - (c) the D26 §5 rank check of the solved system, evaluated (D49) and regular (ADR 0070 §5);
+  - (d) the stagnation bound below.
+  (a) and (b) are the driver's `probe`: one default solve on a copy, certified iff it returns at the initial guess. No solve of the unmodified system is kept (its Jacobian is singular in the branch temperature, so a solve can move w along that kernel), and w is not changed. The message names every test that failed; `NetworkCertificate` keeps each test's report. The solved system may take its own borders and multipliers: a declared branch fixes its enthalpy, so the energy total is not an invariant of it. Without a declared branch `certify()` is the driver's `certify` and nothing else.
+- **The stagnation bound (ADR 0082 §3).** B = √(N+1) · √n · γ_n · (1 + s) / σ_min, with s = max_i |G_i|/(γ_n T_i) of the solved system at w, σ_min the smallest singular value of its D17-scaled Jacobian (from (c)), n its dimension and γ_n of its operation count. The computed residual (s γ_n T_i) and its evaluation error (γ_n T_i) are both present, hence 1 + s; over σ_min this is the first-order scaled distance from the exact root of the solved system, and √(N+1) takes it from coefficients to a point value.
+  - Pipe: |q₁(ξ_j)| ≤ B · U_q1 at every CGL node of every element, U_q1 the largest momentum magnitude of the element.
+  - Dead-end node: ρ̂|u*| ≤ B · ρ_J c_J at each port.
+  - Not available (test (d) fails): σ_min not evaluated, B not finite, or B ≥ 1.
+  - `StagnationReport` gives per branch max |u| and the bound, both in m/s (B U_q1/(Aρ), B ρ_J c_J/ρ̂), and their ratio, with s, σ_min and γ_n.
 - An inadmissible state has no certificate: `not_certified`, with `max_scaled_residual` written as `null` (D48).
 
-**Measured regularity** (`test_network_steady`, N = 2, ideal gas, gravity). The network is a ring with a pump (Δp = 500 Pa), port losses, a feed and a bleed, a vertical dead-end stub UHP–UH and a surge line to a reservoir. The table gives σ_min/σ_max of the D17-scaled steady Jacobian at the certified state (γ_n = 1.6e-14):
+**Test shape: not M1 as such (ADR 0084).** The network of test (b) is a ring with a pump (Δp = 500 Pa), port losses, a feed and a bleed, a vertical dead-end stub UHP–UH and a surge line to a reservoir (N = 2, ideal gas, gravity). The feed and bleed set the ring temperature, and the reservoir pressure is p_J of the network without the surge line. σ_min/σ_max of the D17-scaled steady Jacobian at the certified state (γ_n = 1.6e-14):
 
 | System | σ_min/σ_max | |
 |---|---|---|
@@ -217,7 +241,19 @@ No test sets or asserts a solver tolerance. Bounds are round-off bounds derived 
 | only SURGE replaced | 1.1e-20 | deficient |
 | both replaced (ADR 0070 §3) | 1.3e-4 | regular |
 
-The state is certified on the unmodified residual (scaled residual 0.018), and the stagnant branches carry |u| ≤ 7e-12 m/s, at most 7e-6 of the bound. The null transient (10 slabs) returns at the initial guess in every slab.
-- Cost (N = 2, 6 pipes, 168 unknowns): about 0.3 ms per residual and 3 ms per Jacobian, dominated by the full slab Jacobian of the network that is restricted.
+The four tests at the certified state (n = 168, γ_n = 1.599e-14, σ_min = 1.157e-4, s = 1.8e-2, B = 3.16e-9):
 
-**Test shape: not M1 as such.** Without the heat terms of P1, a closed ring with a stagnant surge line has an undetermined temperature of its own. The temperature is not fixed by an energy border either, because for these gases ρe depends on p only. In the test the throughflow of the feed and bleed sets the temperature, and the reservoir pressure is p_J of the network without the surge line. M1 itself, with the surge line as the only pressure boundary, is measured again when P1 lands.
+| Branch | max \|u\| (m/s) | bound (m/s) | ratio |
+|---|---|---|---|
+| UHP/UH | 3.65e-13 | 1.12e-6 | 3.2e-7 |
+| SURGE | 7.25e-12 | 1.10e-6 | 6.6e-6 |
+
+The smallest of the largest |u| of the flowing pipes is 18.4 m/s, so the bound separates them (ADR 0082 §7). The null transient (10 slabs) returns at the initial guess in every slab. Cost (N = 2, 6 pipes, 168 unknowns): about 0.2 ms per residual and 2 ms per Jacobian, dominated by the full slab Jacobian of the network that is restricted.
+
+**Not certified.** The reviewer's probe (ρ_UH × 1.05 at fixed E_UH: 300 K against the declared 315 K) fails (b) (s = 2.0e12) and therefore also (d) (B = 6.2e3 ≥ 1); (a) and (c) pass, which is why (b) is required. ρ_UH × (1 + 1e-9) (3e-7 K) fails (b) alone (s = 4.0e4, B = 1.2e-4). A flowing ring pipe declared stagnant at its own temperature fails (d) alone (ratio 2.3e8).
+
+**Closed shape (ADR 0084 §1).** The ring without the feed and bleed, the surge line the only pressure boundary, both branches replaced, at the root of the test shape with the feed and bleed lines removed (a root to rounding: s = 3.8e-2). Measured: σ_min/σ_max = 5.2e-18 ≤ γ_n, **deficient**. The mode: the density of the ring at fixed energy per volume (P1, P2 density coefficients a0, PU and J ρ: 99.87 % of |v_min|², ring momentum 0.13 %, ring energy 0, branches 4e-31), i.e. the temperature of the ring at fixed pressure with ρu² fixed. That is the kernel the heat terms of P1 must remove (ADR 0084 §2: a prescribed heat rate and a temperature-dependent sink, in the follow-up of WP-NSS).
+
+**T-junction (ADR 0085 §1).** The T-junction of `test_jct_split` with J a volume node (V = 0.01 m³), solved by the continuation (19 pseudo steps) and certified. Against the closed form of the junction relations (a copy in the test until the follow-up moves them into one header): every D17-scaled unknown within 1.2e-2 of the bound √n γ_n (1 + s)/σ_min = 9.4e-11 (n = 56, s = 0.70, σ_min = 2.2e-3); mass fluxes to 8e-12 relative, p_J to 2e-13. Rank regular (σ_min/σ_max = 2.5e-3); the null transient returns at the initial guess in 10 of 10 slabs. The volume-node root and the direct-junction closed form agree within the bound.
+
+**Comparison with `SlabSteady` open (#179).** The loop of `test_steady_loop` as a network of two pipes and two nodes (the same root as the one-pipe `SlabSteady` case, the calibrated K recovered) needs the pipe sources of P1 and is deferred to the follow-up of WP-NSS (ADR 0085 §4). Until then the ring test (a) is the evidence for a closed loop of two pipes and two nodes, and the direct comparison with `SlabSteady` is open. #153 takes no gate evidence before it is merged.
