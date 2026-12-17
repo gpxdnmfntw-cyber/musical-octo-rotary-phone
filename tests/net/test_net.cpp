@@ -443,12 +443,27 @@ STDG_TEST(error_messages_from_validation) {
                       "p must stay positive"));
   STDG_CHECK(contains(error_of(head + "volume V A:end A:start\n"), "volume 'V' needs V > 0"));
   STDG_CHECK(contains(error_of(head + "volume V A:end A:start V=1\nwall W A:end\n"), "already connected"));
-  // V= on a junction and a pump (WP-JCT: both are volume nodes, T6 §8.4); still > 0, not on a wall
+  // V= and z= on a junction and a pump (WP-JCT: both are volume nodes, T6 §8.4, D65); V > 0,
+  // not on a wall
   {
-    const Network n = load_network(head + "junction J V=0.5 A:end A:start\n", "t.net");
-    STDG_CHECK(n.nodes[n.node_index("J")].volume == 0.5);
-    const Network m = load_network(head + "pump P V=0.25 A:end A:start dp=1e5\n", "t.net");
-    STDG_CHECK(m.nodes[m.node_index("P")].volume == 0.25);
+    const Network n = load_network(head + "junction J V=0.5 z=2 A:end A:start\n", "t.net");
+    STDG_CHECK(n.nodes[n.node_index("J")].volume == 0.5 && n.nodes[n.node_index("J")].z == 2.0);
+    const Network m = load_network(head + "pump P V=0.25 z=-1 A:end A:start dp=1e5\n", "t.net");
+    STDG_CHECK(m.nodes[m.node_index("P")].volume == 0.25 && m.nodes[m.node_index("P")].z == -1.0);
+  }
+  // outflow needs its backflow temperature (ruling on #87, item 9)
+  STDG_CHECK(contains(error_of(head + "outflow O A:end p=1e5\nwall W A:start\n"), "t.net:7: outflow 'O' needs T=<series>"));
+  // multiplicity: a positive integer, anything else an input error (ruling on #87, item 10)
+  {
+    auto mult = [](const std::string& v) {
+      return "stdg-net 1\npipe A\n point 0 0 0\n point 1 0 0\n area const 0.01\n multiplicity " + v +
+             "\nendpipe\nwall W1 A:start\nwall W2 A:end\n";
+    };
+    const Network n = load_network(mult("13102"), "t.net");
+    STDG_CHECK(n.pipes[0].multiplicity == 13102);
+    STDG_CHECK(load_network(head + "wall W1 A:start\nwall W2 A:end\n", "t.net").pipes[0].multiplicity == 1);
+    for (const char* bad : {"0", "-2", "2.5", "1e3", "x", "+3"})
+      STDG_CHECK(contains(error_of(mult(bad)), "t.net:6: multiplicity must be a positive integer"));
   }
   STDG_CHECK(contains(error_of(head + "junction J V=0 A:end A:start\n"), "volume V must be > 0"));
   STDG_CHECK(contains(error_of("stdg-net 1\nwall W V=1 A:end\n"), "attribute 'V' is not valid for wall"));
@@ -586,6 +601,13 @@ STDG_TEST(apr1400_primary_sketch) {
   STDG_CHECK_CLOSE(surge.length() * surge.mesh.area.front(), 1.17, 5e-3);
   // hydraulic volume of the pipes against the DCD (hot leg 3.84 m3, suction leg 3.53 m3)
   STDG_CHECK_CLOSE(net.pipes[net.pipe_index("HL1")].length() * 0.893832, 3.84, 0.02);
+  // junction and pumps are volume nodes (D65): RCPs carry the DCD pump volume (G3), the tee its
+  // volume A D taken from the Loop 2 hot leg, which then holds what HL1 holds (G5 unchanged)
+  STDG_CHECK(net.nodes[net.node_index("P1A")].volume == 3.26 && net.nodes[net.node_index("P2B")].volume == 3.26);
+  const real hl2 = net.pipes[net.pipe_index("HL2A")].length() * 0.893832 +
+                   net.pipes[net.pipe_index("HL2B")].length() * 0.893832 + net.nodes[net.node_index("JSURGE")].volume;
+  STDG_CHECK_CLOSE(hl2, net.pipes[net.pipe_index("HL1")].length() * 0.893832, 1e-5);
+  for (const auto& w : net.warnings) STDG_CHECK(!contains(w, "junction"));  // the tee may sit at an offset
   // volume budgets (pipes have constant area): vessel 164.48 m3 and steam generator 86.81 m3 (D5 T5.1.1-3)
   auto pipe_volume = [&](const char* name) {
     const Pipe& p = net.pipes[net.pipe_index(name)];
@@ -602,6 +624,13 @@ STDG_TEST(apr1400_primary_sketch) {
   // assumed roughness 0.05 mm on the reactor coolant pipes, none in the tubes
   STDG_CHECK_CLOSE(net.pipes[net.pipe_index("SL1A")].roughness, 5e-5, 1e-9);
   STDG_CHECK(net.pipes[net.pipe_index("TUBES1")].roughness == 0.0);
+  // network degree as a run input (ruling on #87, item 6): the degree keys are ignored and the
+  // notes say which
+  STDG_CHECK(net.degree == 0 && net.notes.empty());
+  const Network n4 = load_network_file(STDG_APR1400_NET, BuildOptions{.degree = 4});
+  STDG_CHECK(n4.degree == 4);
+  for (const Pipe& p : n4.pipes) STDG_CHECK(p.mesh.degree == 4);
+  STDG_CHECK(!n4.notes.empty() && contains(n4.notes[0], "pipe 'TUBES1': degree 6 ignored, network degree 4 (run input)"));
 }
 
 int main() { return stdg::test::run_all(); }

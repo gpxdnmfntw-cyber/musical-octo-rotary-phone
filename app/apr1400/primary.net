@@ -45,10 +45,12 @@ pipe HL1
   degree 4
   h_max 1.1
 endpipe
-# Loop 2 hot leg split at an ASSUMED surge-nozzle position (mid-length; position not public)
+# Loop 2 hot leg split at an ASSUMED surge-nozzle position (mid-length; position not public). The tee
+# JSURGE is a volume node (T6 s8.4) whose volume A x D is taken from the hot leg: HL2A ends and HL2B starts
+# D/2 = 0.5334 m from the nozzle at 2.15 m, so hot leg + tee hold the DCD 3.84 m3 (G5) as HL1 does.
 pipe HL2A
   point 0 0 0.1
-  point 2.15 0 0.1
+  point 1.6166 0 0.1
   area const 0.893832
   dh 1.0668
   roughness 5e-5   # ASSUMED 0.05 mm (not public, ADR 0023 U2)
@@ -56,7 +58,7 @@ pipe HL2A
   h_max 1.1
 endpipe
 pipe HL2B
-  point 2.15 0 0.1
+  point 2.6834 0 0.1
   point 4.3 0 0.1
   area const 0.893832
   dh 1.0668
@@ -301,10 +303,9 @@ pipe UHP
 endpipe
 
 # ---- junction on the Loop 2 hot leg (surge nozzle). A junction is a volume node (T6 decision 1, s8.4).
-# V: NOT PUBLIC (the DCD gives no tee or surge nozzle volume). ASSUMED 0.953540 m3 = hot-leg flow area x
-# hot-leg ID (0.893832 x 1.0668, the tee's own cube). It is added to the loop: HL2A and HL2B keep their
-# lengths, so the hot leg plus tee holds 0.95 m3 more than DCD T5.1.1-3 (0.2 % of 453.3 m3).
-junction JSURGE V=0.95354 HL2A:end HL2B:start SURGE:start
+# V = tee volume A D (T6) = 0.893832 x 1.0668 = 0.95354 m3, taken from HL2A and HL2B (shortened by D/2
+# each), so the class G totals do not change. The DCD gives no tee volume; the position is assumed (above).
+junction JSURGE V=0.95354 z=0.1 HL2A:end HL2B:start SURGE:start
 
 # ---- vessel nodes. RV_IN: 4 inlet nozzles 2.36 m3 + downcomer volume outside the 6.07 m flow path
 # (14.0702 m3); LP: lower plenum 12.3 + gap 12.057823; UP: outlet plenum 12.51, outlet nozzles 2 x 1.21
@@ -327,8 +328,9 @@ volume SG2_OUT V=12.935464 z=0.945 TUBES2:end SL2A:start SL2B:start
 # the net format has no such pump yet (pump statement takes dp=<series> only). Until it does, a constant
 # dp = rho g H = 744.9 x 9.80665 x 109.7 = 8.0136e5 Pa stands in. It is NOT a prediction: the DCD state is
 # at 91.7 % of rated flow (ADR 0023 E1). RCP heat input 24.6 MWt (D4 T4.4-9) is in plant.kv.
-# A pump is a volume node (T6 s8.4): V = rcp.water_volume = 3.26 m3 each (plant.kv; D5 T5.4.1-1 and
-# T5.1.1-3, 115 ft3 = 3.2564 m3; validation G3).
+# A pump is a volume node (T6 s8.4): V = rcp.water_volume = 3.26 m3 each, the DCD pump volume (plant.kv;
+# D5 T5.4.1-1 and T5.1.1-3, 115 ft3; validation G3). The legs keep the DCD leg volumes (G6), so the
+# class G totals do not change.
 pump P1A V=3.26 SL1A:end CL1A:start dp=8.0136e5
 pump P1B V=3.26 SL1B:end CL1B:start dp=8.0136e5
 pump P2A V=3.26 SL2A:end CL2A:start dp=8.0136e5

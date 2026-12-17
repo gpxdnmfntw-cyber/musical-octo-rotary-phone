@@ -10,8 +10,8 @@
 // NetworkOptions::density_from_temperature, here the constant 745 kg/m3 of the test water.
 //
 // Model limits of this test (see docs/jct.md): the file declares degree 6 for the SG tubes
-// and 4 elsewhere; SystemSlab ties the time degree to the space degree and all ports of a
-// node share one padded tau-grid, so the network is built with N = 4 throughout. Water is
+// and 4 elsewhere; one degree per network solve, so the network degree N = 4 is given as a run
+// input (net::BuildOptions::degree) and the degree keys are ignored. Water is
 // the stiffened gas of L1-A (IF97 enters with L2); pipe friction (`dh`, `roughness`) is not
 // part of the L1-B Euler law and is ignored.
 
@@ -45,17 +45,19 @@ net::Network load_primary(bool pumps_off = false) {
   std::stringstream ss;
   ss << f.rdbuf();
   auto spec = net::parse_network(ss.str(), "primary.net");
-  for (auto& p : spec.pipes) p.degree = static_cast<int>(N);
   if (pumps_off)
     for (auto& n : spec.nodes)
       if (n.kind == net::NodeKind::pump) n.params["dp"] = net::TimeSeries::constant(0.0);
-  return net::build_network(spec);
+  // The network degree is a run input (ruling on #87, item 6): the file's degree keys
+  // (TUBES 6) are ignored and Network::notes says so.
+  return net::build_network(spec, net::BuildOptions{.degree = static_cast<int>(N)});
 }
 
 }  // namespace
 
 STDG_TEST(apr1400_primary_network) {
   const auto nw = load_primary();
+  STDG_CHECK(nw.degree == static_cast<int>(N) && !nw.notes.empty());
   const euler::stiffened_gas water{};
   Net nt(nw, water, options());
   std::size_t vol = 0, direct = 0, pump = 0;
@@ -151,6 +153,9 @@ STDG_TEST(apr1400_first_slab_from_rest) {
                 r.stats.linear_iterations, r.stats.residual_evaluations);
     STDG_CHECK(r.converged());
     if (!r.converged()) return;
+    const auto& ss = st.star_statistics();
+    std::printf("    star solves %ld: mean %.2f, max %ld iterations, %ld at the limit, %ld failed, %ld sign changes\n",
+                ss.solves, ss.mean_iterations(), ss.max_iterations, ss.at_limit, ss.failed, ss.sign_changes);
     newton += r.stats.nonlinear_iterations;
     krylov += r.stats.linear_iterations;
   }
