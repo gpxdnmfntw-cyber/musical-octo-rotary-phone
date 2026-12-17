@@ -16,7 +16,8 @@ Per layer (layer definitions and gates: PLAN.md §3). "Merged" means merged into
 | L2b Kinetics and decay heat | Partly merged | Merged: decay-heat data from ENDF/B-VIII.0 summation (`data/decay_heat/`, `tools/decay_heat/`). In progress: point kinetics, decay heat and poisoning in space-time DG |
 | L3 Two-phase BN | Not started | No code |
 | L4 n-phase BN | Kernels merged | n-phase Baer–Nunziato kernels (`stdg::bn`, `docs/bn.md`): per-phase EOS concept, closure C1, Dalton forces, path-conservative fluctuations with closed-form path integrals, relaxation sources with trace-liquid lock, exact Jacobians; written as a `SystemLaw` for the L1-B slab. No slab driver, boundary conditions or closure correlations yet |
-| L5–L6 | Not started | No code |
+| L5a Heat structures | In progress (WP-HS, issue #96) | Radial conduction in space-time Chebyshev DG as a slab component (`stdg::heat`): rod, pipe wall and multi-layer fuel/gap/clad with exact Jacobian blocks; padded time collocation (order 2N_t + 1 with time-dependent data); material series (UO₂, Zircaloy, SS304/316, alloy 690); single-phase liquid wall heat transfer on the EOS surrogate A with the shared water transport properties (`stdg::eos::transport`) and a named Nusselt correlation (exported `nusselt(Re, Pr, options)`); fluid coupling interface at the padded time nodes (`docs/heat.md`). Depends on WP-FRIC (#119). Not yet: coupling to the Baer–Nunziato slab, kinetics power and Doppler feedback |
+| L5b–L6 | Not started | No code |
 | L7 Components | Started early | Merged: the reactor coolant pump (`stdg::pump`): homologous head and torque curves as Chebyshev series in Suter form, shaft dynamics in the time-DG slab, the pump volume node of T6 §8.4 for single-phase stiffened-gas fluid; the generic PWR pump set (INAC 2015, not APR1400 data) is read from a user-supplied file (D30, D31; instructions in `data/pump/`). Not yet coupled to the DG pipes (needs the port-flux face of L1-B). Pressurizer, steam generators, safety injection tanks, valves, trips: not started |
 | L8 and later | Not started | No code |
 
@@ -34,7 +35,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `include/stdg/geom/` | Pipe centerline curves from 3D point sets (arc length, tangent, curvature) |
 | `include/stdg/dg/` | Implicit space-time DG for scalar laws and for systems with non-conservative products (quasi-1D Euler on pipes, open-end boundary conditions), slab system, block-tridiagonal solve, time marching, admissibility detection and scaling limiter (`troubled.hpp`), subcell FV fallback slab and a-posteriori march (`subcell_slab.hpp`) |
 | `include/stdg/solver/` | KINSOL wrapper, vector adapter, block-Jacobi and dense-LU preconditioning, D17 scaling helper (`scaling.hpp`) |
-| `include/stdg/euler/` | Quasi-1D single-phase Euler kernels: state, EOS concept, fluctuations, element residual, dual numbers |
+| `include/stdg/euler/` | Quasi-1D single-phase Euler kernels: state, EOS concept, fluctuations, element residual, dual numbers; wall friction and form losses (`friction.hpp`, `source_kernel.hpp`) |
 | `include/stdg/bn/` | n-phase Baer–Nunziato kernels: state, per-phase EOS concept, fluctuations, relaxation sources, law, element residual, monitors, surrogate adapter |
 | `include/stdg/net/` | Pipe network input format, topology, components, boundary conditions, time series |
 | `include/stdg/jct/` | Junctions and volume nodes of single-phase pipe networks: port kernels (T6), critical-flow junction and open end (D18), `EulerNetwork` (network residual, exact Jacobian, D17 hooks), `NetworkStepper` (KINSOL per slab) |
@@ -43,7 +44,9 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `include/stdg/eos/if97/` | Reference IAPWS-IF97 and thermodynamic potentials (under `include/stdg/eos/`) |
 | `include/stdg/eos/surrogate_a/` | Candidate (A) Chebyshev EOS surrogate `s(rho,e)`, tables, jets, Euler adapter |
 | `include/stdg/eos/table/` | Header-only reader, validation and reference evaluator of the IF97 surrogate tables (format v1, both candidates), SHA-256 |
+| `include/stdg/eos/transport/` | Transport properties of water (`stdg::eos::transport`): IAPWS 2008 viscosity and IAPWS 2011 thermal conductivity, their Chebyshev surrogates, viscosity in the EOS variables `(rho,e)`; shared by friction and heat transfer |
 | `include/stdg/verify/` | Exact and manufactured reference solutions and gate helpers for L1 |
+| `include/stdg/heat/` | Heat structures: radial conduction slab component, materials, wall heat-transfer closures and the Nusselt function, fluid coupling interface |
 | `src/dg/` | Compiled part of `stdg::dg` (slab system, block-tridiagonal) |
 | `src/eos/` | IF97 reference implementation, coefficient tables, inverse solves |
 | `src/geom/` | Centerline curves and mesh |
@@ -57,6 +60,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `tools/ci/` | `local_ci.sh`, the definition of the CI legs (run by the hosted workflow, optional locally); `merge_ready.sh`, the steward's merge loop; `preflight.py`, the author self-check; checks `check_chebyshev_only.py` (D15), `check_readme_sync.py` (README entries), `gen_decision_index.py` (decision index) |
 | `tools/decay_heat/` | Generator for the decay-heat data files (see its README) |
 | `tools/pump/` | Normalization, SHA-256 check and low-order fit of a user-supplied homologous pump table |
+| `tools/friction/` | High-precision Colebrook reference values for the friction tests |
 | `tools/if97/` | IF97 coefficient check, cross-check against independent implementations, reference evaluator |
 | `tools/eos_fit/` | Generator of the IF97 surrogate tables of both candidates (fit, extension, blends, verification, convergence study), with pinned `requirements.txt` (see its README) |
 | `tools/verification/` | Symbolic manufactured-solution generator and checker, with pinned `requirements.txt` |
@@ -152,10 +156,12 @@ See [CONTRIBUTING.md](CONTRIBUTING.md#ci-of-record-and-the-merge-rule).
 - [docs/kinsol-best-practices.md](docs/kinsol-best-practices.md): KINSOL 7.9.0 best practices (globalization, scaling, stopping, forcing terms, preconditioner reuse, PTC) with source-line citations, and the audit of the stdg wrapper and call sites.
 - [docs/euler.md](docs/euler.md): quasi-1D Euler kernels (L1-A).
 - [docs/bn.md](docs/bn.md): n-phase Baer–Nunziato kernels (WP-BN), with the D27 rulings.
+- [docs/friction.md](docs/friction.md): single-phase wall friction, form losses and water transport properties (WP-FRIC).
 - [docs/net-format.md](docs/net-format.md): network input format `stdg-net 1` (L1-C); examples in [docs/examples/net/](docs/examples/net/).
 - [docs/precond.md](docs/precond.md): network preconditioner (L1-E).
 - [docs/jct.md](docs/jct.md): junctions, volume nodes, open ends and critical-flow junctions of single-phase pipe networks (WP-JCT).
 - [docs/pump.md](docs/pump.md): pump component (WP-PUMP): homologous curves, shaft, pump volume node, adapter requirements.
+- [docs/heat.md](docs/heat.md): heat structures, materials and wall heat transfer (L5a, WP-HS).
 - [docs/verification/L1.md](docs/verification/L1.md): L1 verification cases, norms and orders.
 - [docs/eos/benchmark-protocol.md](docs/eos/benchmark-protocol.md): EOS benchmark protocol.
 - [data/pump/README.md](data/pump/README.md): homologous pump data: source, transcription, format, SHA-256.
