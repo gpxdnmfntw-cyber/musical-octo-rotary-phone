@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <initializer_list>
+#include <limits>
 
 #include "euler_test_util.hpp"
 
@@ -92,10 +93,56 @@ STDG_TEST(invalid_states_are_reported) {
     STDG_CHECK(fluctuation_jacobian(g, q, ok, G, G).status == eos_status::invalid);
   }
   STDG_CHECK(!to_primitive(g, ok, 0.0).valid());  // zero area
-  // Stiffened gas: p + p_inf <= 0 (c^2 <= 0) is invalid; p <= 0 is rejected by the kernels.
+  // Stiffened gas: p + p_inf <= 0 (c^2 <= 0) is invalid (the EOS status); the sign of p is not.
   STDG_CHECK(w.pressure(1000.0, 0.0).status == eos_status::invalid);
-  STDG_CHECK(!admissible(w, to_conservative(w, 1000.0, 0.0, -1e5, 1.0), 1.0));
+  STDG_CHECK(!admissible(w, to_conservative(w, 1000.0, 0.0, -7e8, 1.0), 1.0));  // p + p_inf < 0
   STDG_CHECK(admissible(w, to_conservative(w, 1000.0, 0.0, 1e5, 1.0), 1.0));
+}
+
+STDG_TEST(stiffened_gas_negative_pressure_is_admissible) {  // D19, D62, issue #169
+  const stiffened_gas w{4.4, 6e8, 0};
+  const real A = 0.5;
+  for (real p : {-1e8, -1e5, 0.0}) {
+    const real rho = 1000.0, u = 2.0;
+    const auto q = to_conservative(w, rho, u, p, A);
+    const auto pr = to_primitive(w, q, A);
+    STDG_CHECK(pr.valid());
+    STDG_CHECK(pr.status == eos_status::in_table);
+    STDG_CHECK(admissible(w, q, A));
+    STDG_CHECK_CLOSE(pr.rho, rho, 1e-14);
+    STDG_CHECK_CLOSE(pr.u, u, 1e-14);
+    STDG_CHECK(std::abs(pr.p - p) <= 1e-9 * (std::abs(p) + w.p_inf));
+    STDG_CHECK(pr.c2 > 0);
+    // Round trip primitive -> conservative -> primitive.
+    const auto q2 = to_conservative(w, pr.rho, pr.u, pr.p, A);
+    for (std::size_t i = 0; i < 3; ++i) STDG_CHECK(std::abs(q2[i] - q[i]) <= 1e-12 * std::abs(q[i]) + 1e-9);
+    // The kernels run on the state.
+    const auto f = flux(w, q, A);
+    STDG_CHECK_CLOSE(f[1], A * (rho * u * u + pr.p), 1e-9);
+    const vec3<real> m = magnitude(w, q, A);
+    STDG_CHECK(m[0] > 0 && m[2] > 0);
+  }
+}
+
+STDG_TEST(invalid_state_returns_status_without_throwing) {
+  const stiffened_gas w{4.4, 6e8, 0};
+  const ideal_gas g{1.4};
+  bool threw = false;
+  try {
+    // p + p_inf < 0: outside the EOS domain, with negative p.
+    const auto q = to_conservative(w, 1000.0, 0.0, -7e8, 1.0);
+    const auto pr = to_primitive(w, q, 1.0);
+    STDG_CHECK(pr.status == eos_status::invalid);
+    STDG_CHECK(!pr.valid());
+    STDG_CHECK(!admissible(w, q, 1.0));
+    // Ideal gas at e < 0 and non-finite input.
+    STDG_CHECK(to_primitive(g, vec3<real>{1.0, 0.0, -2.5}, 1.0).status == eos_status::invalid);
+    const real nan = std::numeric_limits<real>::quiet_NaN();
+    STDG_CHECK(to_primitive(w, vec3<real>{1000.0, nan, 1e6}, 1.0).status == eos_status::invalid);
+  } catch (...) {
+    threw = true;
+  }
+  STDG_CHECK(!threw);
 }
 
 int main() { return stdg::test::run_all(); }
