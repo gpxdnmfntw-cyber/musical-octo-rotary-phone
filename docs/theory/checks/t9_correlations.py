@@ -17,17 +17,17 @@ import math
 
 import numpy as np
 
-from t9_common import (Check, Sat, G0, PCRIT, NB_LAWS, q_nb, h_forster_zuber, chen_S, chen_F, churchill_darcy, h_chen,
+from t9_common import (Check, Sat, G0, PCRIT, NB_LAWS, q_nb, h_forster_zuber, chen_S, chen_F, churchill_darcy, churchill_colebrook, h_chen,
                        nb_gorenflo, nb_jens_lottes, nu_dittus_boelter, void_drift_flux)
 
 P_SG = 6.895e6       # Pa, 1000 psia (steady-state.md F4)
 Q_AVG = 2001.7e6 / 15205.0   # W/m2, F1 / heat transfer area per SG = 131.6 kW/m2
 
 
-def colebrook(Re, rr=0.0):
+def colebrook(Re, rr=0.0, cc=3.7):
     f = 0.02
     for _ in range(100):
-        f = (-2.0 * math.log10(rr / 3.7 + 2.51 / (Re * math.sqrt(f)))) ** -2
+        f = (-2.0 * math.log10(rr / cc + 2.51 / (Re * math.sqrt(f)))) ** -2
     return f
 
 
@@ -69,6 +69,12 @@ def main():
         c.ok(abs(worst - expect) < 5e-5,
              "Churchill 1977 against Colebrook, eps/D = %g, Re = 1e4..1e7 (601 points): largest deviation %.2f %% at Re = %.3g"
              % (rr, 100 * worst, at))
+    grid4 = [10.0 ** (math.log10(4000.0) + 3.4 * i / 600.0) for i in range(601)]
+    worst_cc = max(abs(churchill_colebrook(Re) / colebrook(Re, 0.0, 3.71) - 1.0) for Re in grid)
+    worst_cc4 = max(abs(churchill_colebrook(Re) / colebrook(Re, 0.0, 3.71) - 1.0) for Re in grid4)
+    c.ok(worst_cc < 1e-9 and worst_cc4 < 9e-4 and abs(churchill_colebrook(100.0) / 0.64 - 1.0) < 1e-12,
+         "churchill_colebrook (D33 default) against Colebrook (c = 3.71), smooth: %.1e for Re >= 1e4, %.1e for Re >= 4000; f(100) = 64/Re"
+         % (worst_cc, worst_cc4))
     # Nu_int (Def. 5.3, Remark 5.3a): slowest conduction mode in a sphere of radius 1 with the surface at the
     # interface temperature, theta = sin(pi r)/r; Nu = h d / k = 2 (-theta'(1)) / mean(theta)
     nq = 20000
@@ -123,10 +129,10 @@ def main():
     c.ok(worst < 0.45, "phase-velocity factor within %.0f %% of Chen's F over x = 0.02..0.3" % (100 * worst))
 
     # ---- (4) two-phase friction multiplier -----------------------------------------------------
-    print("  friction multiplier phi_lo^2 at G = 630 kg/m2/s, Dh = 18.3 mm:")
+    print("  friction multiplier phi_lo^2 at G = 630 kg/m2/s, Dh = 18.3 mm, friction factor churchill_colebrook (D33):")
     print("    x, alpha | T9-D7 momentum-flux law | wetted-wall phase-velocity law | homogeneous | LM-Chisholm C=20 | MSH | Friedel")
-    f_lo = churchill_darcy(G * Dh / s.mul)
-    f_go = churchill_darcy(G * Dh / s.mug)
+    f_lo = churchill_colebrook(G * Dh / s.mul)
+    f_go = churchill_colebrook(G * Dh / s.mug)
     dp_lo = f_lo * G ** 2 / (2 * Dh * s.rl)
     dp_go = f_go * G ** 2 / (2 * Dh * s.rg)
     r_base, r_fr, r_hem = [], [], []
@@ -134,14 +140,14 @@ def main():
         jg, jl = G * xq / s.rg, G * (1 - xq) / s.rl
         a = void_drift_flux(jg, jl, s.rl, s.rg, s.sig, Dh)
         u1, u2 = jl / (1 - a), jg / a
-        base = (churchill_darcy(s.rl * u1 * Dh / s.mul) * (1 - a) * s.rl * u1 ** 2
-                + churchill_darcy(s.rg * u2 * Dh / s.mug) * a * s.rg * u2 ** 2) / (2 * Dh) / dp_lo
-        pv = churchill_darcy(s.rl * u1 * Dh / s.mul) * s.rl * u1 ** 2 / (2 * Dh) / dp_lo
+        base = (churchill_colebrook(s.rl * u1 * Dh / s.mul) * (1 - a) * s.rl * u1 ** 2
+                + churchill_colebrook(s.rg * u2 * Dh / s.mug) * a * s.rg * u2 ** 2) / (2 * Dh) / dp_lo
+        pv = churchill_colebrook(s.rl * u1 * Dh / s.mul) * s.rl * u1 ** 2 / (2 * Dh) / dp_lo
         rho_h = 1.0 / (xq / s.rg + (1 - xq) / s.rl)
         mu_h = 1.0 / (xq / s.mug + (1 - xq) / s.mul)       # McAdams mixture viscosity
-        hem = churchill_darcy(G * Dh / mu_h) * G ** 2 / (2 * Dh * rho_h) / dp_lo
-        dp_l = churchill_darcy(G * (1 - xq) * Dh / s.mul) * (G * (1 - xq)) ** 2 / (2 * Dh * s.rl)
-        dp_g = churchill_darcy(G * xq * Dh / s.mug) * (G * xq) ** 2 / (2 * Dh * s.rg)
+        hem = churchill_colebrook(G * Dh / mu_h) * G ** 2 / (2 * Dh * rho_h) / dp_lo
+        dp_l = churchill_colebrook(G * (1 - xq) * Dh / s.mul) * (G * (1 - xq)) ** 2 / (2 * Dh * s.rl)
+        dp_g = churchill_colebrook(G * xq * Dh / s.mug) * (G * xq) ** 2 / (2 * Dh * s.rg)
         X = math.sqrt(dp_l / dp_g)
         lm = (1 + 20.0 / X + 1 / X ** 2) * dp_l / dp_lo
         msh = ((dp_lo + 2 * (dp_go - dp_lo) * xq) * (1 - xq) ** (1.0 / 3.0) + dp_go * xq ** 3) / dp_lo
@@ -168,7 +174,7 @@ def main():
     for q in (5.0e4, Q_AVG, 3.0e5):
         dT_onb = math.sqrt(8.0 * s.sig * s.T * q / (s.kl * s.hfg * s.rg))
         frac = float(q_nb(dT_onb, P_SG)) / q
-        print("    Davis-Anderson onset superheat at q = %.0f kW/m2: %.2f K; Gorenflo flux there = %.2f %% of q"
+        print("    Davis-Anderson onset superheat at q = %.0f kW/m2: %.3f K; Gorenflo flux there = %.2f %% of q"
               % (q / 1e3, dT_onb, 100 * frac))
     c.ok(frac < 0.02, "boiling flux at the onset superheat is below 2 % of the wall flux at SG pressure")
     c.finish()

@@ -1,6 +1,6 @@
 # T9. Wall boiling, two-phase wall friction and interphase closures for the Baer–Nunziato model
 
-Status: draft, revised after the adversarial review of PR #120 (review of 2026-12-16) and the rulings D30, D32, D33 and D36 (ADRs 0030, 0032, 0033, 0036). Spec: issue #90; plan: `PLAN.md` D5, D6, D15–D17, L4; decisions D20–D22 and the M2 target of PR #97 (`app/apr1400/validation/steady-state.md`); notation and the entropy framework: T2. Consumers: WP-CLOS (issue #92), WP-HS (issue #96), WP-VOL2.
+Status: draft, revised after the adversarial review of PR #120 (review of 2026-12-16) and the rulings D30, D32, D33, D36 and D73–D76 (ADRs 0030, 0032, 0033, 0036, 0073–0076). Spec: issue #90; plan: `PLAN.md` D5, D6, D15–D17, L4; decisions D20–D22 and the M2 target of PR #97 (`app/apr1400/validation/steady-state.md`); notation and the entropy framework: T2. Consumers: WP-CLOS (issue #92), WP-HS (issue #96), WP-VOL2.
 Checks: `docs/theory/checks/t9_*.py` (each prints PASS/FAIL and exits non-zero on failure; `t9_all.py` runs them).
 Labels: **Definition**, **Proposition** (proved here), **Proposition (cited)**, **Conjecture**, **Remark**, **Decision** (T9-D*n*; this chapter is the decision authority for the closure set, and each decision names the alternative and the evidence). In the reference list every source is marked *read* (the formula or statement used here was read in that document) or *not read* (bibliographic data verified, content taken from the named secondary source).
 
@@ -20,7 +20,7 @@ Scope: two phases, liquid water $k=1$ and steam $k=2$, pre-CHF upflow in a heate
 | T9-D8 | Separator and dryer: a rule on the phase fluxes of the outlets of a volume node (carry-over $y_{co}$, carry-under $y_{cu}$, form loss), not a source term (§8). | A source term that moves mass between phases: not needed and not entropy-neutral. |
 | T9-D9 | Validity: pre-CHF, wall hotter than or equal to the saturation temperature for the boiling terms; outside this range the boiling terms vanish smoothly and only convection remains. CHF, post-CHF and wall condensation are not in this chapter. | — |
 
-What the M2 gate needs (§7): no class-P target depends on a T9 closure to first order. The steam flow follows from the energy balance (reproduced to +0.05 %); the cold-leg temperature and the inventory are calibrated (D21 class C) by fouling resistance and downcomer level. The closures decide whether those calibrations are admissible: the fouling resistance left by the DCD evaporator coefficient is $+10.7$ (Gorenflo), $+10.8$ (Thom), $+1.6$ (Jens–Lottes) and $-8.1$ (Chen) in $10^{-6}$ m²K/W, and a factor 2 in the drag law moves the inventory by about 1 % of F7. The tube-wall conductivity (49 % of the resistance) matters as much as any closure. Consequences ruled in D36 (ADR 0036): Gorenflo is the law of the M2 gate; Jens–Lottes is not admissible for it (its residual is $+1.6$, $-0.2$, $-3.6$ under the sensitivity cases of §7.2) and stays selectable; the gate report gives the fouling resistance with Gorenflo and with Thom, for both single-phase correlations of U31 and across the tube-conductivity range of U30; $\Phi=1$ (U33). Every item on the M2 path is listed with its source in §7.5 (D30).
+What the M2 gate needs (§7): no class-P target depends on a T9 closure to first order. The steam flow follows from the energy balance (reproduced to +0.05 %); the cold-leg temperature and the inventory are calibrated (D21 class C) by fouling resistance and downcomer level. The closures decide whether those calibrations are admissible: the fouling resistance left by the DCD evaporator coefficient is $+10.95$ (Gorenflo), $+11.10$ (Thom), $+1.90$ (Jens–Lottes) and $-7.68$ (Chen) in $10^{-6}$ m²K/W (full R15-11 conductivity, rounded once; ADR 0075), and a factor 2 in the drag law moves the inventory by about 1 % of F7. The tube-wall conductivity (49 % of the resistance) matters as much as any closure. Consequences ruled in D36 (ADR 0036): Gorenflo is the law of the M2 gate; Jens–Lottes is not admissible for it (its residual is $+1.90$, $-0.07$, $-3.51$ in the budget and the two sensitivity cases of §7.2; ADR 0036 is read with these figures, ADR 0075) and stays selectable; the gate report gives the fouling resistance with Gorenflo and with Thom, for both single-phase correlations of U31 (extended to the secondary side by D73, ADR 0073) and across the tube-conductivity range of U30; $\Phi=1$ (U33). Every item on the M2 path is listed with its source in §7.5 (D30); Thom is not on the path of a gate and is printed as `not read` (D76, ADR 0076).
 
 ## 1. Setting and notation
 
@@ -74,7 +74,7 @@ $w_1$ is the wetted fraction of the wall: the wall is wetted as long as the liqu
 
 ### 3.2 Convection (T9-D2)
 
-$q''_{c,k}=w_kh_{c,k}(T_w-T_k)$ with $h_{c,k}=Nu(Re_k,Pr_k)\,k_k/D_h$, $Re_k=\rho_k\lvert u_k\rvert D_h/\mu_k$. $Nu$ is the single-phase function owned by WP-HS (`stdg::heat::nusselt`, PR #118, D32). T9 requires that it be $C^1$ on $Re\ge0$ with $dNu/dRe(0)=0$ and $Nu(0)=Nu_{\rm lam}>0$. The slope condition is needed for (R-S): $Re_k=\rho_k\lvert u_k\rvert D_h/\mu_k$, so $h_{c,k}$ is $C^1$ at $u_k=0$ only if $Nu'(0)=0$; otherwise $\partial h_{c,k}/\partial u_k$ jumps by $2Nu'(0)\rho_kk_k/\mu_k$ across $u_k=0$, and the convective flux does not vanish there because $Nu(0)>0$. The function of #118 meets it (constant $Nu_{\rm lam}$ below `re_laminar`), as does the stand-in of the checks ($d/dRe\propto Re^{1.4}$). The correlation, exponent and multiplier for the secondary side at M2 are named in §9. Because the liquid velocity rises as vapour is produced, the liquid coefficient rises with void without any two-phase factor. At $G=630$ kg/m²s and 6.895 MPa the resulting enhancement over the liquid-only value, against Chen's $(1-x)^{0.8}F$, is 1.21/1.02, 1.51/1.33, 2.02/1.75, 3.10/2.42, 4.20/2.97 at $x=0.02,0.05,0.1,0.2,0.3$ (`t9_correlations.py`): the same trend, up to 41 % higher. The convective part carries 1.2 % of the channel duty per 30 % change (§6), so this difference is not resolved at the 1 % level by the M2 targets. The Butterworth fit of Chen's $F$ printed in [NUREG/IA-0522] has a value jump ($4.9\times10^{-4}$) and a slope jump ($0\to2.35$) at $1/X_{tt}=0.1$ (negative control in `t9_smoothness.py`).
+$q''_{c,k}=w_kh_{c,k}(T_w-T_k)$ with $h_{c,k}=Nu(Re_k,Pr_k)\,k_k/D_h$, $Re_k=\rho_k\lvert u_k\rvert D_h/\mu_k$. $Nu$ is the single-phase function owned by WP-HS (`stdg::heat::nusselt`, PR #118, D32). T9 requires that it be $C^1$ on $Re\ge0$ with $dNu/dRe(0)=0$ and $Nu(0)=Nu_{\rm lam}>0$. The slope condition is needed for (R-S): $Re_k=\rho_k\lvert u_k\rvert D_h/\mu_k$, so $h_{c,k}$ is $C^1$ at $u_k=0$ only if $Nu'(0)=0$; otherwise $\partial h_{c,k}/\partial u_k$ jumps by $2Nu'(0)\rho_kk_k/\mu_k$ across $u_k=0$, and the convective flux does not vanish there because $Nu(0)>0$. The function of #118 meets it (constant $Nu_{\rm lam}$ below `re_laminar`), as does the stand-in of the checks ($d/dRe\propto Re^{1.4}$). On the secondary side at M2 both phase channels use Dittus–Boelter with $n=0.4$, multiplier 1, $Nu_{\rm lam}=48/11$ and the bounds 2300 and $10^4$: assumption U31 as extended by D73 (ADR 0073), with Gnielinski as the sensitivity case on all surfaces together; details in §9. Because the liquid velocity rises as vapour is produced, the liquid coefficient rises with void without any two-phase factor. At $G=630$ kg/m²s and 6.895 MPa the resulting enhancement over the liquid-only value, against Chen's $(1-x)^{0.8}F$, is 1.21/1.02, 1.51/1.33, 2.02/1.75, 3.10/2.42, 4.20/2.97 at $x=0.02,0.05,0.1,0.2,0.3$ (`t9_correlations.py`): the same trend, up to 41 % higher. The convective part carries 1.2 % of the channel duty per 30 % change (§6), so this difference is not resolved at the 1 % level by the M2 targets. The Butterworth fit of Chen's $F$ printed in [NUREG/IA-0522] has a value jump ($4.9\times10^{-4}$) and a slope jump ($0\to2.35$) at $1/X_{tt}=0.1$ (negative control in `t9_smoothness.py`).
 
 ### 3.3 Nucleate boiling (T9-D3)
 
@@ -92,11 +92,11 @@ Evidence for the choice, at 6.895 MPa (`t9_correlations.py`), boiling coefficien
 
 | $q''$ [kW/m²] | Gorenflo | Thom | Jens–Lottes | Forster–Zuber (Chen, $S=1$) |
 |---|---|---|---|---|
-| 50 | 19.8 | 21.8 | 12.8 | 20.5 |
-| 131.6 (SG mean, F1/area) | 37.1 | 35.4 | 26.5 | 33.3 |
-| 300 | 63.3 | 53.4 | 49.2 | 50.4 |
+| 50 | 19.8 | 21.8 | 12.8 | 20.6 |
+| 131.6 (SG mean, F1/area) | 37.1 | 35.4 | 26.5 | 33.4 |
+| 300 | 63.3 | 53.4 | 49.2 | 50.6 |
 
-The law of the gate (Gorenflo, read) and two comparison laws (Thom, not read; Forster–Zuber with $S=1$, as printed in [Chen62]) agree within 12 % at the SG mean flux. Jens–Lottes is 29 % lower; the SG flux is at the low end of its data. With Chen's suppression factor ($S=0.14$ at $x=0.15$) the coefficient falls from 42.9 to 23.6 kW/m²K (convection included). [NUREG/IA-0106] (read) reports for RELAP5/MOD2, which uses Chen in the SG bundle, that the boiling coefficient is under-predicted, that the plant models needed more heat transfer area or a lower secondary pressure to match plant data, and cites an analysis in which Thom, Jens–Lottes and Rohsenow–Bergles fall within the plant uncertainty and Chen with $S=1$ agrees well. Chen's own water data cover 8–505 psia [Chen62] (read). §7.2 adds a test that is independent of these reports: only the laws without suppression leave a non-negative fouling resistance under the DCD coefficient.
+The law of the gate (Gorenflo, read) and two comparison laws (Thom, not read; Forster–Zuber with $S=1$, as printed in [Chen62]) agree within 11 % at the SG mean flux. Jens–Lottes is 29 % lower; the SG flux is at the low end of its data. With Chen's suppression factor ($S=0.14$ at $x=0.15$) the coefficient falls from 43.1 to 23.7 kW/m²K (convection included). [NUREG/IA-0106] (read) reports for RELAP5/MOD2, which uses Chen in the SG bundle, that the boiling coefficient is under-predicted, that the plant models needed more heat transfer area or a lower secondary pressure to match plant data, and cites an analysis in which Thom, Jens–Lottes and Rohsenow–Bergles fall within the plant uncertainty and Chen with $S=1$ agrees well. Chen's own water data cover 8–505 psia [Chen62] (read). §7.2 adds a test that is independent of these reports: only the laws without suppression leave a non-negative fouling resistance under the DCD coefficient.
 
 **Decision T9-D3.** Total wetted-wall flux $=h_c(T_w-T_1)+q''_{nb}$, plain superposition, Gorenflo as baseline. The law is a run-time choice among the three; results at M2 are reported with the law named. Under D36 the M2 gate uses Gorenflo; the fouling resistance is also reported with Thom; Jens–Lottes is not admissible for the gate.
 
@@ -112,29 +112,29 @@ $\psi_\delta$ is $C^1$, $0\le\psi_\delta(x)\le x_+$, and $\psi_\delta(x)\to x-\d
 
 *Proof.* Per unit $a_ww_1$, by Prop. 2.1 and 2.4 the production is at least $P=h_c[(T_w-T_1)-\psi](T_w-T_1)/(T_1T_w)+(B\Delta T_+^m+h_c\psi)(T_w-T_s)/(T_sT_w)$. If $\psi=0$ or $T_w\le T_1$ or $\psi\le T_w-T_1$, each term is non-negative. Otherwise $0<a:=T_w-T_1<\psi\le b:=T_w-T_s$, so $T_1>T_s$ and $(\psi-a)a/T_1\le\psi b/T_s$. ∎ *Checked* (`t9_entropy.py`): 4000 states, bound $\ge0$ throughout while the liquid term alone is negative in 455.
 
-**Remark 3.5 (onset and net vapour generation).** There is no onset offset: at the Davis–Anderson onset superheat for the full flux (0.36, 0.58, 0.88 K at 50, 132, 300 kW/m²) the Gorenflo flux is 0.39, 0.59, 0.84 % of the wall flux, so starting the law at zero superheat changes the wall flux by less than 1 %. This is a deviation from the source form: TRACE subtracts the Gorenflo flux at the onset temperature, $q''_{nb}=q''_{\rm Gorenflo}(T_w)-q''_{\rm Gorenflo}(T_{ONB})$ with a Basu onset [NUREG/IA-0522, eq. (3.25)]; T9 does not, because the subtraction needs $T_{ONB}$ as a switch point and the difference is below 1 % of the wall flux at SG conditions. There is no net-vapour-generation criterion: in subcooled liquid the vapour created by $\mathsf W$ condenses through the interphase process of §5, and the void that survives is the balance of the two. **Conjecture 3.6.** This balance reproduces the measured point of net vapour generation (Saha–Zuber) within the scatter of that correlation. Not tested here; it matters for subcooled-boiling void in a core (L5b), not for the SG at M2, where the bundle inlet subcooling is a few kelvin.
+**Remark 3.5 (onset and net vapour generation).** There is no onset offset: at the Davis–Anderson onset superheat for the full flux (0.358, 0.580, 0.876 K at 50, 132, 300 kW/m²) the Gorenflo flux is 0.39, 0.58, 0.83 % of the wall flux, so starting the law at zero superheat changes the wall flux by less than 1 %. This is a deviation from the source form: TRACE subtracts the Gorenflo flux at the onset temperature, $q''_{nb}=q''_{\rm Gorenflo}(T_w)-q''_{\rm Gorenflo}(T_{ONB})$ with a Basu onset [NUREG/IA-0522, eq. (3.25)]; T9 does not, because the subtraction needs $T_{ONB}$ as a switch point and the difference is below 1 % of the wall flux at SG conditions. There is no net-vapour-generation criterion: in subcooled liquid the vapour created by $\mathsf W$ condenses through the interphase process of §5, and the void that survives is the balance of the two. **Conjecture 3.6.** This balance reproduces the measured point of net vapour generation (Saha–Zuber) within the scatter of that correlation. Not tested here; it matters for subcooled-boiling void in a core (L5b), not for the SG at M2, where the bundle inlet subcooling is a few kelvin.
 
-**Decision T9-D4**, with its evidence in §6: without the cap the liquid carries 3.0 K of bulk superheat at the channel exit and the duty changes by 1.5 % for a factor 10 in the interphase rate; with the cap, 0.075 K and 0.2 %.
+**Decision T9-D4**, with its evidence in §6: without the cap the liquid carries 3.03 K of bulk superheat at the channel exit and the duty changes by 1.5 % for a factor 10 in the interphase rate; with the cap, 0.075 K and 0.2 %.
 
 ## 4. Wall friction (T9-D7)
 
-**Definition 4.1.** $\tau^w_k=-\Phi\,f(Re_k)\,\dfrac{\alpha_k\rho_k\lvert u_k\rvert u_k}{2D_h}$, $Re_k=\rho_k\lvert u_k\rvert D_h/\mu_k$, $f$ the Darcy friction factor `churchill_colebrook` of WP-FRIC, the default of D33 and the same function for T9-D7: Churchill's interpolation with the exact Colebrook solution as turbulent asymptote, $f\to64/Re$ with $\varphi'(0)=0$, and within $5\times10^{-10}$ of Colebrook for $Re\ge10^4$ and $9\times10^{-4}$ for $Re\ge4000$ (PR #119, ADR 0033 E1). Its deviation from Colebrook is therefore not a modelling error at the 1 % level. The checks of this chapter use Churchill 1977 as published (`churchill_darcy`, as printed in [NUREG/IA-0522]); against Colebrook it deviates by up to 0.64 % for smooth pipe, 0.70 % at $\varepsilon/D=10^{-5}$ and 0.95 % at $\varepsilon/D=10^{-3}$ ($Re=10^4$) on $10^4\le Re\le10^7$ (`t9_correlations.py`), which bounds the difference between the checks and the code. $\Phi\ge0$ is a smooth function of the state, $\Phi=1$ at M2 (D36).
+**Definition 4.1.** $\tau^w_k=-\Phi\,f(Re_k)\,\dfrac{\alpha_k\rho_k\lvert u_k\rvert u_k}{2D_h}$, $Re_k=\rho_k\lvert u_k\rvert D_h/\mu_k$, $f$ the Darcy friction factor `churchill_colebrook` of WP-FRIC, the default of D33 and the same function for T9-D7: Churchill's interpolation with the exact Colebrook solution as turbulent asymptote, $f\to64/Re$ with $\varphi'(0)=0$, and within $5\times10^{-10}$ of Colebrook for $Re\ge10^4$ and $9\times10^{-4}$ for $Re\ge4000$ (PR #119, ADR 0033 E1). Its deviation from Colebrook is therefore not a modelling error at the 1 % level. The checks of this chapter use the same function (`t9_common.churchill_colebrook`, the scheme of `stdg::euler::friction_phi`; $5.1\times10^{-10}$ from Colebrook with $c=3.71$ for $Re\ge10^4$, smooth wall, in `t9_correlations.py`), and the table below is computed with it (ADR 0074 §4, ADR 0075). Churchill 1977 as published (`churchill_1977`, selectable; `churchill_darcy` in the checks, as printed in [NUREG/IA-0522]) deviates from Colebrook by up to 0.64 % for smooth pipe, 0.70 % at $\varepsilon/D=10^{-5}$ and 0.95 % at $\varepsilon/D=10^{-3}$ ($Re=10^4$) on $10^4\le Re\le10^7$. $\Phi\ge0$ is a smooth function of the state, $\Phi=1$ at M2 (D36).
 
 **Proposition 4.2 (proved here).** (a) $-u_k\tau^w_k\ge0$ for each phase separately, which is the constraint of T2 (P9, Lemma 2.1), for any $\Phi\ge0$ and any flow direction of each phase. (b) $\tau^w_k=O(\alpha_k)$. (c) $\tau^w_k$ is $C^1$ at $u_k=0$ with slope $-32\Phi\alpha_k\mu_k/D_h^2$. (d) A mixture friction force $F_w$ that opposes the mixture mass flux, distributed as $\tau^w_k=\alpha_kF_w$, violates (a) for the phase that flows against the mixture.
 
 *Proof.* (a)–(c) by inspection; $f\to64/Re$. (d) $-u_k\alpha_kF_w<0$ when $u_k$ and the mixture flux have opposite signs. ∎ *Checked* (`t9_entropy.py`, `t9_smoothness.py`): countercurrent example $(9.72,-51.84)$ W/m³; slope $-6.13112$ N s/m⁴ on both sides.
 
-With equal velocities the law is the homogeneous model. With slip it gives the following two-phase multiplier $\phi_{lo}^2$ (6.895 MPa, $G=630$ kg/m²s, $D_h=18.3$ mm, void from the drift-flux relation of §5; `t9_correlations.py`). The last three columns are written from textbook forms; their originals were not read.
+With equal velocities the law is the homogeneous model. With slip it gives the following two-phase multiplier $\phi_{lo}^2$ (6.895 MPa, $G=630$ kg/m²s, $D_h=18.3$ mm, void from the drift-flux relation of §5; friction factor `churchill_colebrook` in every column; `t9_correlations.py`). The last three columns are written from textbook forms; their originals were not read.
 
 | $x$ | $\alpha_2$ | T9-D7, $\Phi=1$ | homogeneous | Lockhart–Martinelli–Chisholm, $C=20$ | Müller-Steinhagen–Heck | Friedel |
 |---|---|---|---|---|---|---|
-| 0.02 | 0.229 | 1.23 | 1.37 | 3.32 | 1.56 | 2.06 |
+| 0.02 | 0.229 | 1.23 | 1.37 | 3.31 | 1.56 | 2.06 |
 | 0.05 | 0.435 | 1.57 | 1.91 | 6.05 | 2.39 | 3.06 |
 | 0.10 | 0.626 | 2.17 | 2.78 | 9.99 | 3.74 | 4.39 |
-| 0.20 | 0.806 | 3.50 | 4.40 | 16.42 | 6.36 | 6.62 |
-| 0.30 | 0.883 | 4.91 | 5.93 | 21.32 | 8.92 | 8.73 |
+| 0.20 | 0.806 | 3.50 | 4.40 | 16.42 | 6.35 | 6.62 |
+| 0.30 | 0.883 | 4.90 | 5.92 | 21.32 | 8.90 | 8.72 |
 
-The baseline is 55–79 % of Müller-Steinhagen–Heck: a documented low bias. A wetted-wall variant that charges all friction to the liquid at its phase velocity gives 1.54 to 25.8 over the same range and was rejected. **Decision T9-D7:** baseline $\Phi=1$; $\Phi$ is the place where a mixture correlation enters, as $\Phi=\phi^2_{\rm corr}/\phi^2_{\Phi=1}$ evaluated from the local state, which keeps Prop. 4.2. For the SG bundle at M2 the choice is ruled in D36 (ADR 0036): $\Phi=1$, not calibrated, assumption U33 of `steady-state.md` §5 with the range 1 to 2 as a constant multiplier (the upper end covers the low bias above, $1/0.55=1.8$); the gate report gives the recirculation ratio, the bundle mass and the calibrated level at both ends. A mixture correlation enters through $\Phi$ only after its source has been read (D30) and by a recorded decision.
+The baseline is 55–79 % of Müller-Steinhagen–Heck: a documented low bias. A wetted-wall variant that charges all friction to the liquid at its phase velocity gives 1.54 to 25.7 over the same range and was rejected. **Decision T9-D7:** baseline $\Phi=1$; $\Phi$ is the place where a mixture correlation enters, as $\Phi=\phi^2_{\rm corr}/\phi^2_{\Phi=1}$ evaluated from the local state, which keeps Prop. 4.2. For the SG bundle at M2 the choice is ruled in D36 (ADR 0036): $\Phi=1$, not calibrated, assumption U33 of `steady-state.md` §5 with the range 1 to 2 as a constant multiplier (the upper end covers the low bias above, $1/0.55=1.8$); the gate report gives the recirculation ratio, the bundle mass and the calibrated level at both ends. A mixture correlation enters through $\Phi$ only after its source has been read (D30) and by a recorded decision.
 
 ## 5. Interphase closures
 
@@ -184,28 +184,28 @@ with $d_k=O(\theta_k^2)$. (c) To first order in $\theta_1,\theta_2$ the sensible
 `t9_channel.py` integrates the steady BN equations in the limit of instantaneous pressure relaxation, $y(z)=(\alpha_2,p,u_1,u_2,T_1,T_2)$, with all closures of §2–5 and IAPWS-IF97, upward from a subcooled inlet carrying $\alpha_{\min}$ of vapour. Geometry: a triangular subchannel of 19.05 mm tubes at 25.4 mm pitch (the pitch is assumed, not a DCD value read), $D_h=18.29$ mm, $a_w=218.7$ m⁻¹, 9.7 m, $G=630$ kg/m²s (assumed), 6.95 MPa, 5 K subcooling. It is a representative bundle channel, not the APR1400 model.
 
 Reference solutions and results:
-- Exact balances: total mass flux, total energy flux (inlet + wall heat − potential energy), mixture momentum: relative errors $1.9\times10^{-11}$, $8.1\times10^{-11}$, $3.5\times10^{-13}$.
+- Exact balances: total mass flux, total energy flux (inlet + wall heat − potential energy), mixture momentum: relative errors $1.5\times10^{-11}$, $7.0\times10^{-11}$, $1.6\times10^{-13}$.
 - Equilibrium quality of the energy balance at imposed flux: exit quality 0.2767 against 0.2770; the difference is $2.1\times10^{-4}$, $1.0\times10^{-4}$, $1.8\times10^{-5}$ for interphase conductances $\times1,10,100$, and the exit liquid superheat 0.075, 0.038, 0.007 K. Exit void 0.862, slip ratio 1.26, wall superheat 3.1 to 2.7 K.
 - Drift-flux relation: §5.1.
 - $\alpha_{\min}=10^{-4},10^{-6},10^{-8}$: fluid mass changes by $3.4\times10^{-5}$, exit quality by $4.8\times10^{-6}$.
 - Alternative of T9-D4 (no cap): exit liquid superheat 3.03 K, quality deficit $8.0\times10^{-3}$.
 
-Sensitivities with the primary temperature imposed ($T_p-T_s=17$ K through the primary film and tube wall). Reference: mean flux 143.4 kW/m², exit quality 0.303, mean void 0.6245, fluid mass 2923.7 kg per m² of flow area, pressure drop 37.99 kPa.
+Sensitivities with the primary temperature imposed ($T_p-T_s=17$ K through the primary film and tube wall). Reference: mean flux 143.4 kW/m², exit quality 0.303, mean void 0.6245, fluid mass 2923.8 kg per m² of flow area, pressure drop 38.03 kPa.
 
 | Change | Duty | Exit quality | Mean void | Fluid mass | Pressure drop |
 |---|---|---|---|---|---|
-| boiling law Thom | +0.20 % | +0.0007 | +0.0002 | −0.05 % | −0.0 % |
-| boiling law Jens–Lottes | −7.00 % | −0.0223 | −0.0205 | +4.80 % | +2.1 % |
-| convective coefficient ×0.7 | −1.19 % | −0.0037 | −0.0011 | +0.29 % | −0.0 % |
+| boiling law Thom | +0.21 % | +0.0007 | +0.0002 | −0.05 % | −0.0 % |
+| boiling law Jens–Lottes | −6.98 % | −0.0223 | −0.0205 | +4.79 % | +2.1 % |
+| convective coefficient ×0.7 | −1.19 % | −0.0037 | −0.0012 | +0.29 % | −0.0 % |
 | convective coefficient ×1.3 | +1.13 % | +0.0035 | +0.0012 | −0.30 % | −0.0 % |
 | interphase conductances ×0.1 | +0.18 % | +0.0005 | +0.0061 | −1.33 % | −0.9 % |
-| interphase conductances ×10 | −0.09 % | −0.0002 | −0.0081 | +1.80 % | +1.3 % |
+| interphase conductances ×10 | −0.09 % | −0.0002 | −0.0081 | +1.79 % | +1.3 % |
 | interfacial drag ×0.5 | −0.17 % | −0.0005 | −0.0213 | +4.97 % | +2.7 % |
 | interfacial drag ×2 | +0.14 % | +0.0004 | +0.0159 | −3.72 % | −1.9 % |
-| wall friction ×2 | +0.10 % | +0.0005 | −0.0035 | +0.83 % | +17.5 % |
+| wall friction ×2 | +0.10 % | +0.0005 | −0.0036 | +0.83 % | +17.5 % |
 | mass flux ×0.9 | −0.23 % | +0.0346 | +0.0211 | −4.96 % | −6.4 % |
-| no cap (alternative of T9-D4) | −2.53 % | −0.0160 | −0.0174 | +3.67 % | +1.7 % |
-| no cap, conductances ×10 | −1.02 % | −0.0069 | −0.0128 | +2.79 % | +1.7 % |
+| no cap (alternative of T9-D4) | −2.55 % | −0.0161 | −0.0174 | +3.68 % | +1.7 % |
+| no cap, conductances ×10 | −1.03 % | −0.0069 | −0.0128 | +2.78 % | +1.6 % |
 
 Reading: the duty depends on the boiling law (7 % between the laws) and weakly on everything else; the fluid mass depends on drag, on the boiling law through the quality, and on the circulation flow; the pressure drop depends on wall friction. With the cap the interphase rate is not a duty parameter (0.2 % per decade); without it, it is (1.5 % per decade).
 
@@ -219,26 +219,26 @@ The SG energy and mass balance with F1, F4, F6, moisture 0.25 % and blowdown 0.2
 
 ### 7.2 Cold-leg temperature (class C, calibrated by fouling resistance)
 
-Single-stream effectiveness: NTU = 1.916, $dT_{\rm cold}/d\ln U=11.0$ K, so the 0.33 K tolerance corresponds to 3.0 % of the overall coefficient. Resistance budget of the evaporator, referred to the outer surface, in $10^{-6}$ m²K/W: DCD total (F12, 7.541 kW/m²K) 132.6; primary film 33.0 ($Re=7.0\times10^5$); tube wall 65.4 (49 %); boiling side and the residual left for fouling:
+Single-stream effectiveness: NTU = 1.916, $dT_{\rm cold}/d\ln U=11.0$ K, so the 0.33 K tolerance corresponds to 3.0 % of the overall coefficient. Resistance budget of the evaporator, referred to the outer surface, in $10^{-6}$ m²K/W: DCD total (F12, 7.541 kW/m²K) 132.6; primary film 32.74 ($Re=7.04\times10^5$); tube wall 65.40 (49 %); boiling side and the residual left for fouling. Conductivities are the full IAPWS R15-11 values with the critical enhancement $\lambda_2$ (ADR 0075); every figure is rounded once from the unrounded result, and sums are formed before rounding:
 
 | Boiling law | Boiling side | Residual for fouling | $U$ without fouling [kW/m²K] |
 |---|---|---|---|
-| Gorenflo | 23.5 | +10.7 | 8.20 |
-| Thom | 23.4 | +10.8 | 8.21 |
-| Jens–Lottes | 32.6 | +1.6 | 7.63 |
-| Chen with suppression ($G=630$, $x=0.15$) | 42.3 | −8.1 | — |
+| Gorenflo | 23.52 | +10.95 | 8.22 |
+| Thom (`not read`) | 23.36 | +11.10 | 8.23 |
+| Jens–Lottes | 32.57 | +1.90 | 7.65 |
+| Chen with suppression ($G=630$, $x=0.15$) | 42.14 | −7.68 | — |
 
 The fouling resistance is the calibration parameter of D21 and must be non-negative. Chen with suppression is inadmissible under this budget; Jens–Lottes leaves almost nothing. Thom against Gorenflo changes $U$ by 0.1 %; Jens–Lottes by 6.8 %, more than the 3.0 % tolerance, so the calibrated fouling depends on the law and must be reported with it. A 5 % error in tube conductivity changes $U$ by 2.5 %: the wall conductivity and thickness are as important as the boiling law. The budget uses mean values and one assumed conductivity; the residual (8 % of the total) is of the size of these uncertainties, so the sign of the Jens–Lottes residual is not established.
 
 Sensitivity rows (D36, ADR 0036 E4), residual for fouling in $10^{-6}$ m²K/W:
 
-| Case | Gorenflo | Thom | Jens–Lottes |
+| Case | Gorenflo | Thom (`not read`) | Jens–Lottes |
 |---|---|---|---|
-| budget above (Dittus–Boelter primary film 33.0) | +10.7 | +10.8 | +1.6 |
-| Gnielinski primary film (5.1 % lower, +1.8 on the primary resistance; U31) | +8.9 | +9.0 | −0.2 |
-| and tube conductivity 5 % lower (+3.4 on the wall resistance; U30) | +5.5 | +5.6 | −3.6 |
+| budget above (Dittus–Boelter primary film 32.74) | +10.95 | +11.10 | +1.90 |
+| Gnielinski primary film (5.67 % lower, +1.97 on the primary resistance; U31) | +8.98 | +9.14 | −0.07 |
+| and tube conductivity 5 % lower (+3.44 on the wall resistance; U30) | +5.54 | +5.70 | −3.51 |
 
-With Gorenflo the residual stays positive in every case, so the calibration is admissible; Jens–Lottes is within the uncertainty of zero and negative under the sensitivity cases, and is not admissible as the law of the M2 gate (D36). If the model's own calibrated fouling resistance is negative with Gorenflo, ADR 0023 §7 applies (the economizer is resolved by a recorded decision).
+With Gorenflo the residual stays positive in every case, so the calibration is admissible; Jens–Lottes is within the uncertainty of zero and negative under the sensitivity cases, and is not admissible as the law of the M2 gate (D36). These are the figures of `t9_sg_budget.py` with $\lambda_2$; they agree with those of WP-CLOS (`test_closures_sg`, ADR 0075) to the printed digit, and no sign differs from the figures D36 was ruled on ($+10.7$, $+8.9$, $+5.5$; $+1.6$, $-0.2$, $-3.6$, printed before ADR 0075 without $\lambda_2$ and as sums of rounded terms). ADR 0036 is read with the figures above; its erratum is listed on issue #141. If the model's own calibrated fouling resistance is negative with Gorenflo, ADR 0023 §7 applies (the economizer is resolved by a recorded decision).
 
 ### 7.3 Inventory (class C, calibrated by downcomer level)
 
@@ -250,7 +250,7 @@ With the assumed pitch the bundle holds about 21,000 kg, 21 % of F7. Drag ×0.5 
 |---|---|---|---|
 | Nucleate boiling law (T9-D3) | $U$, hence calibrated fouling | 0.1 % of $U$ (Thom) to 6.8 % (Jens–Lottes) | Gorenflo is the law of the gate (D36); fouling also reported with Thom |
 | Convection (T9-D2) | $U$ | about 1.2 % of duty per 30 % | absorbed by fouling |
-| Saturation cap (T9-D4) | duty, void | 2.5 % of duty if dropped | fixed by decision |
+| Saturation cap (T9-D4) | duty, void | 2.55 % of duty if dropped | fixed by decision |
 | Interphase conductances, $c_d$ (T9-D6) | void, inventory | 0.2 % duty, 0.3–0.4 % of F7 per decade | reported constant, not calibrated |
 | Interfacial drag (T9-D5) | void, inventory | about 1 % of F7 per factor 2 | absorbed by level; a level outside its DCD band would falsify the law |
 | Wall friction $\Phi$ (T9-D7) | circulation flow | 17.5 % of bundle friction per factor 2 | $\Phi=1$, assumption U33, range 1 to 2 (D36) |
@@ -267,7 +267,7 @@ D30 (ADR 0030 §2): an item on the path of a gate must have been checked in a so
 | Gorenflo law, $h_0$, $q_0$, $F_P$, $n$ | Def. 3.2, T9-D3 | read (secondary) | [NUREG/IA-0522] eqs. (3.18)–(3.23) |
 | Davis–Anderson onset superheat $\delta$ ($\theta=90°$ assumed) | Def. 3.3, T9-D4 | read (secondary) | [Forrest16] eq. (17) |
 | Wall-film thickness $\delta_c=25$ µm | Def. 3.1 | read (secondary), used for another purpose than in the source; chosen constant | [NUREG/IA-0522] §5, p. 62 |
-| Single-phase $Nu$, Dittus–Boelter, $Nu_{\rm lam}$ and the bounds 2300, $10^4$ | §3.2, §9 | `not read` (D30 §3: WP-HS reads a source that prints them before M1) | — |
+| Single-phase $Nu$, Dittus–Boelter ($n=0.4$ on the secondary side, U31 as extended by D73), $Nu_{\rm lam}$ and the bounds 2300, $10^4$ | §3.2, §9 | `not read`; on the path of M1 and M2, an open gate item owned by WP-HS (D30 §3, D73 §6, D76 §2): both gate reports list it until it is read, and neither gate closes before | — |
 | Friction factor `churchill_colebrook`, Colebrook constant 3.71 | Def. 4.1 | read (secondary) | Benavides-Muñoz, Water 16 (2024) 2328, as ruled in D30/D33 |
 | $\Phi=1$ | T9-D7 | no correlation; assumption U33 (D36) | — |
 | Bestion drift velocity $0.188\sqrt{gD_h\Delta\rho/\rho_2}$ | Def. 5.1 | read (secondary) | [RELAP7] eq. (77) |
@@ -275,12 +275,12 @@ D30 (ADR 0030 §2): an item on the path of a gate must have been checked in a so
 | $Nu_{\rm ext}$ limits $2$ and $0.6Re^{1/2}Pr^{1/3}$; $d=2\ell_{\rm La}$ ($c_d=2$) | Def. 5.3, T9-D6 | read (secondary) | [RELAP7] eqs. (141), (144) |
 | Power-4 mean of the two limits | Def. 5.3 | construction of this chapter | — |
 | $Nu_{\rm int}=2\pi^2/3$ | Def. 5.3 | derived here | Remark 5.3a |
-| Thom law | §3.3, gate report (D36) | `not read`; a reported comparison, not the law of the gate | — |
+| Thom law | §3.3, gate report (D36) | `not read`; not on the path of a gate (D76 §1): no verdict, calibration or admissibility decision uses it; selectable, but may not be chosen as the boiling law of M1 or M2 while `not read`; the M2 gate report prints its column next to Gorenflo with `not read` in the column head. It does not hold M2. Reading a source that prints it is a task for #142 and changes only the label | — |
 | Jens–Lottes law | §3.3 | read (primary); not admissible for the gate (D36) | [JL51] |
 | Müller-Steinhagen–Heck, Friedel, Lockhart–Martinelli–Chisholm | §4 | `not read`; comparison only, not on the path | — |
-| Water properties ($\sigma$, $\mu$, $k$) | throughout | the `stdg::eos` surrogates and `stdg::eos::transport` (D33); their sources are ruled there | — |
+| Water properties ($\sigma$, $\mu$, $k$) | throughout | the `stdg::eos` surrogates and `stdg::eos::transport` (D33), $k$ with the critical enhancement $\lambda_2$ (D32 §7; the checks likewise, ADR 0075); their sources are ruled there | — |
 
-The only `not read` items on the M2 path that this chapter uses are the single-phase Nusselt correlation and its bounds, which D30 §3 assigns to WP-HS before M1, and Thom, which D36 keeps as a reported comparison.
+The only `not read` item on the M2 path that this chapter uses is the single-phase Nusselt correlation with its bounds, which D30 §3 and D73 §6 assign to WP-HS; it is on the path of M1 and M2 and holds both gates until read. Thom is `not read` but not on the path of a gate (D76). A `not read` item closes a gate, not this chapter (D76 §3, §5).
 
 ## 8. Separator and dryer: interface for WP-VOL2 (T9-D8)
 
@@ -304,8 +304,8 @@ Requirements passed to WP-VOL2: (1) $y_{co}$, $y_{cu}$, $K_{sep}$ are inputs wit
 
 **Reconciliation with WP-HS (PR #118, issue #96) and D32 (ADR 0032).**
 - *Nusselt function.* #118 exports `template<class S> S nusselt(const S& Re, const S& Pr, const NusseltOptions&)`: Nu_lam below `re_laminar`, the named turbulent correlation above `re_turbulent`, and a $C^3$ septic smoothstep in between (D32 §2). It is constant below `re_laminar`, so $dNu/dRe(0)=0$ and $Nu(0)=Nu_{\rm lam}>0$: the condition of §3.2 holds. `NusseltOptions` has no default correlation (`validate()` rejects `unset`, and Dittus–Boelter needs `prandtl_exponent`; D32: no silent default), so T9 names the options for its two channels.
-- *Secondary side at M2* (the liquid channel $h_{c,1}$ and the vapour channel $h_{c,2}$ of Def. 3.3; D32/U31 name only the fuel rods and the tube side): Dittus–Boelter, `prandtl_exponent` 0.4 (fluid heated by the wall), no bundle multiplier (1; a bundle factor would need a source that was read), Nu_lam $=48/11$, bounds 2300 and $10^4$ as in U31, evaluated with $D_h$ of the bundle subchannel and the phase velocity (T9-D2). Gnielinski is the sensitivity case, as in U31. This is the form the budget of §7.2 and the checks assumed. It is a proposal of this chapter; the lead records it in `steady-state.md` §5 as an extension of U31.
-- *Prandtl ranges.* The vapour channel uses the same function with the vapour Prandtl number: 1.0 to 2.5 over 1 to 15 MPa from saturation to 30 K superheat (1.25 to 1.59 at 6.9 MPa); the liquid 0.84 to 1.24 at saturation over the same pressures. WP-CLOS calls `check_nusselt` with these ranges for each channel; the default range 0.7 to 14 of #118 is the liquid's and contains both.
+- *Secondary side at M2* (the liquid channel $h_{c,1}$ and the vapour channel $h_{c,2}$ of Def. 3.3), ruled in D73 (ADR 0073): Dittus–Boelter, `prandtl_exponent` 0.4 (fluid heated by the wall), multiplier 1, Nu_lam $=48/11$, bounds 2300 and $10^4$, evaluated with $D_h$ of the bundle channel and the velocity and properties of the phase (T9-D2); the vapour channel uses the same function. The closures require the name and have no default (D32 §1, D73 §2). No pitch-to-diameter factor: none has been read, and what it would change is inside the calibrated fouling resistance; $Nu_{\rm lam}=48/11$ is the circular-tube value and matters only near zero flow. Gnielinski, with the D33 friction factor for a smooth wall, is the sensitivity case on all surfaces together. This is assumption U31 of `steady-state.md` §5 as extended by D73 (Dittus–Boelter, exponent 0.4 on the fuel rods and on the secondary side of the steam generator tubes, 0.3 on their primary side), and it is the form the budget of §7.2 and the checks use. Its source item is the one of D30 §3, owned by WP-HS; it covers every surface (D73 §6).
+- *Prandtl ranges.* The vapour channel uses the same function with the vapour Prandtl number: 1.0 to 2.5 over 1 to 15 MPa from saturation to 30 K superheat (1.25 to 1.59 at 6.9 MPa); the liquid 0.84 to 1.24 at saturation over the same pressures. WP-CLOS runs the monotonicity check of D32 §2 at construction over the Prandtl range of each phase, the vapour range computed from IF97 and `stdg::eos::transport`, not taken from the liquid default 0.7 to 14 of #118, and reports the result (D73 §5). (With $\lambda_2$ the ranges above are 1.04–2.47, 1.25–1.59 and 0.84–1.24.)
 - *Stand-in of the checks.* `t9_common.nu_wall` (cubic power mean of 4.36 and Dittus–Boelter, $n=0.4$) differs from `nusselt` of #118 only in the laminar and transition range; at the Reynolds numbers of §6 and §7 ($Re\sim10^5$) both are Dittus–Boelter to rounding, so the numbers of §6 and §7 stand.
 - *Names.* #118's `SurfaceClosure::eval(Ts, y, t)` uses `Ts` for the **wall surface** temperature, which is $T_w$ here; $T_s$ in this chapter is the **saturation** temperature $T_s(p_1,p_2)$ of Def. 2.2. Mapping: `Ts` $\leftrightarrow T_w$. WP-CLOS names the saturation temperature `T_sat` in code.
 - *Interface.* `WallFlux{to_liquid, to_vapour, to_evaporation}` with dual numbers in `Ts` gives the three channels of T9-D1 with their $T_w$ derivatives (D32 §11: `to_interface` renamed `to_evaporation`). The weight $w_1$, the cap $\psi_\delta$ and the conversion of `to_evaporation` into mass and energy sources (Def. 2.2, 2.3) stay with WP-CLOS, as #118's header also says. The fluxes are evaluated once per node at the padded time nodes and used in both the wall and the fluid residual (T5 Prop. 9.1, D32 §8).
@@ -320,7 +320,7 @@ Requirements passed to WP-VOL2: (1) $y_{co}$, $y_{cu}$, $K_{sep}$ are inputs wit
 
 ## 10. Open items and risks
 
-1. The adversarial review of PR #120 has been done; this revision answers it. Its non-blocking item on $\delta_c$ (one more row in §6) is item 5.
+1. The adversarial review of PR #120 has been done; this revision answers it, and the figures are regenerated with the full R15-11 conductivity and rounded once (ADR 0075). Its non-blocking item on $\delta_c$ (one more row in §6) is item 5. Open D30 items, which do not hold the merge of this chapter (D76 §3): the single-phase Nusselt correlation (on the path of M1 and M2, WP-HS; §7.5) and Thom (`not read`, not on the path of a gate, task for #142).
 2. $\Phi$: closed by D36 (ADR 0036): $\Phi=1$ at M2, assumption U33 with range 1 to 2, reopened if a circulation ratio or bundle pressure drop is found in a source that was read.
 3. The annular-end resistance of the drag law (Def. 5.1) is not validated against void data above $\alpha_2\approx0.7$; the bundle exit void here is 0.86.
 4. Conj. 3.6 (net vapour generation without a criterion) is untested; needed for core subcooled boiling (L5b).
@@ -338,13 +338,13 @@ Requirements passed to WP-VOL2: (1) $y_{co}$, $y_{cu}$, $K_{sep}$ are inputs wit
 | Script | Covers | Result |
 |---|---|---|
 | `t9_common.py` | reference implementation of every closure (imported by the others) | — |
-| `t9_correlations.py` | published values (Gorenflo reference point, Butterworth fits, Jens–Lottes in original units against the ranges printed in ANL-4627 and its SI conversion, Churchill 1977 against Colebrook for three roughnesses); $Nu_{\rm int}$ of Remark 5.3a; boiling laws, convective enhancement, friction multipliers and onset superheat at SG conditions | 19/19 |
+| `t9_correlations.py` | published values (Gorenflo reference point, Butterworth fits, Jens–Lottes in original units against the ranges printed in ANL-4627 and its SI conversion, Churchill 1977 against Colebrook for three roughnesses, `churchill_colebrook` against Colebrook); $Nu_{\rm int}$ of Remark 5.3a; boiling laws, convective enhancement, friction multipliers (`churchill_colebrook`) and onset superheat at SG conditions | 20/20 |
 | `t9_entropy.py` | Prop. 2.1, 2.4, 3.4, 4.2, 5.2, 5.4, all sources together; six negative controls | 15/15 |
 | `t9_smoothness.py` | onset exponents and slopes, quadratic laws at zero velocity, $Nu$ analytic in slip, Def. 2.2 derivatives, bounded sources per $\alpha_k$; two negative controls | 13/13 |
 | `t9_channel.py` | §6: exact balances, equilibrium quality, drift-flux void, $\alpha_{\min}$ independence, sensitivities | 13/13 |
-| `t9_sg_budget.py` | §7: steam flow, effectiveness, resistance budget, inventory | 10/10 |
+| `t9_sg_budget.py` | §7: steam flow, effectiveness, resistance budget with the D36 sensitivity rows, inventory | 11/11 |
 
-Run: `python3 -m venv /tmp/t9venv && /tmp/t9venv/bin/pip install numpy scipy sympy mpmath iapws && /tmp/t9venv/bin/python docs/theory/checks/t9_all.py` (about four minutes; `t9_channel.py` dominates and is run again by `t9_sg_budget.py`). Thermodynamic properties come from `t3_common.py` (IAPWS-IF97); viscosity, conductivity and surface tension from the `iapws` package.
+Run: `python3 -m venv /tmp/t9venv && /tmp/t9venv/bin/pip install numpy scipy sympy mpmath iapws && /tmp/t9venv/bin/python docs/theory/checks/t9_all.py` (about four minutes; `t9_channel.py` dominates and is run again by `t9_sg_budget.py`). Thermodynamic properties come from `t3_common.py` (IAPWS-IF97); viscosity, conductivity and surface tension from the `iapws` package; the conductivity includes the critical enhancement $\lambda_2$ of R15-11 with the industrial reference of its eq. (25) and the IF97 phase data, as `stdg::eos::transport` (ADR 0075).
 
 ## References
 

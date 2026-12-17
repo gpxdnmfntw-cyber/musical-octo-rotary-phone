@@ -13,7 +13,7 @@ Assumptions that are not DCD values are marked ASSUMED.
 """
 import math
 
-from t9_common import Check, Sat, liq, vap, transport, NB_LAWS, nu_dittus_boelter, h_conv, h_chen
+from t9_common import Check, Sat, liq, vap, transport, NB_LAWS, nu_dittus_boelter, nu_gnielinski, h_conv, h_chen
 import t9_channel as ch
 
 F1 = 2001.7e6           # W, heat transfer rate per SG
@@ -66,7 +66,7 @@ def main():
     d_i = D_O - 2 * WALL
     Tm = 0.5 * (T_HOT + T_COLD)
     Lp = liq(P_PRIM, Tm)
-    mu_p, k_p = transport(float(Lp["rho"]), Tm)
+    mu_p, k_p = transport(float(Lp["rho"]), Tm, Lp)
     pr_p = mu_p * float(Lp["cp"]) / k_p
     G_p = M_PRIM / (N_TUBES * math.pi * d_i ** 2 / 4)
     Re_p = G_p * d_i / mu_p
@@ -74,11 +74,11 @@ def main():
     R_p = D_O / (d_i * h_p)
     R_w = 0.5 * D_O * math.log(D_O / d_i) / K_WALL
     q = F1 / AREA
-    print("    primary side: G = %.0f kg/m2/s, Re = %.2e, Pr = %.3f, h = %.1f kW/m2/K (Dittus-Boelter, cooling)" % (G_p, Re_p, pr_p, h_p / 1e3))
+    print("    primary side: G = %.0f kg/m2/s, Re = %.3e, Pr = %.4f, h = %.2f kW/m2/K (Dittus-Boelter, cooling)" % (G_p, Re_p, pr_p, h_p / 1e3))
     # secondary convective coefficient at a representative bundle state (t9_channel: u1 about 1.6 m/s at mid height)
     hc = h_conv(s.rl, 1.6, s.mul, s.kl, s.prl, ch.DH)
     R_tot = 1.0 / F12_EVAP
-    print("    resistances referred to the outer surface [1e-6 m2 K/W]: primary film %.1f, tube wall %.1f, DCD total (1/F12) %.1f"
+    print("    resistances referred to the outer surface [1e-6 m2 K/W]: primary film %.2f, tube wall %.2f, DCD total (1/F12) %.2f"
           % (1e6 * R_p, 1e6 * R_w, 1e6 * R_tot))
     res = {}
     for law in NB_LAWS:
@@ -89,14 +89,30 @@ def main():
             lo, hi = (mid, hi) if B * mid ** m + hc * mid < q else (lo, mid)
         R_s = lo / q
         res[law] = (R_s, R_tot - R_p - R_w - R_s)
-        print("    %-12s boiling side %.1f (wall superheat %.2f K), residual for fouling %+.1f, U without fouling %.2f kW/m2/K"
+        print("    %-12s boiling side %.2f (wall superheat %.3f K), residual for fouling %+.2f, U without fouling %.3f kW/m2/K"
               % (law, 1e6 * R_s, lo, 1e6 * res[law][1], 1e-3 / (R_p + R_w + R_s)))
+    # D36 sensitivity rows (ADR 0036 E4), from unrounded terms (ADR 0075): Gnielinski tube-side film (U31),
+    # and in addition the tube conductivity 5 % lower (U30)
+    h_pg = nu_gnielinski(Re_p, pr_p) * k_p / d_i
+    R_pg = D_O / (d_i * h_pg)
+    R_w5 = R_w / 0.95
+    print("    D36 rows: Gnielinski primary film h = %.2f kW/m2/K (%.2f %% below Dittus-Boelter, %+.3f on the primary resistance);"
+          " conductivity 5 %% lower: %+.3f on the wall resistance" % (h_pg / 1e3, 100 * (1 - h_pg / h_p), 1e6 * (R_pg - R_p), 1e6 * (R_w5 - R_w)))
+    d36 = {}
+    for law in NB_LAWS:
+        R_s = res[law][0]
+        d36[law] = (res[law][1], R_tot - R_pg - R_w - R_s, R_tot - R_pg - R_w5 - R_s)
+        print("    %-12s residual for fouling: budget %+.2f, Gnielinski film %+.2f, and conductivity 5 %% lower %+.2f"
+              % (law, *(1e6 * v for v in d36[law])))
+    c.ok(min(d36["gorenflo"]) > 0.0 and d36["jens-lottes"][1] < 0.0 and d36["jens-lottes"][2] < 0.0,
+         "D36: Gorenflo positive in the three cases (%+.2f, %+.2f, %+.2f); Jens-Lottes negative in the two sensitivity cases (%+.2f, %+.2f)"
+         % (*(1e6 * v for v in d36["gorenflo"]), 1e6 * d36["jens-lottes"][1], 1e6 * d36["jens-lottes"][2]))
     hch = h_chen(q, s, 630.0, 0.15, ch.DH)[0]
     res_chen = R_tot - R_p - R_w - 1.0 / hch
-    print("    %-12s boiling side %.1f, residual for fouling %+.1f (G = 630 kg/m2/s, x = 0.15, with suppression factor)"
+    print("    %-12s boiling side %.2f, residual for fouling %+.2f (G = 630 kg/m2/s, x = 0.15, with suppression factor)"
           % ("chen", 1e6 / hch, 1e6 * res_chen))
     c.ok(res_chen < 0.0 < res["gorenflo"][1],
-         "residual for fouling: %+.1f with Chen (inadmissible), %+.1f with the baseline, in 1e-6 m2 K/W"
+         "residual for fouling: %+.2f with Chen (inadmissible), %+.2f with the baseline, in 1e-6 m2 K/W"
          % (1e6 * res_chen, 1e6 * res["gorenflo"][1]))
     share_w = R_w / R_tot
     c.ok(share_w > 0.4, "the tube wall is %.0f %% of the DCD evaporator resistance; the boiling side is %.0f %% (Gorenflo)"

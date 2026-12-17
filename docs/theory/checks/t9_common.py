@@ -6,7 +6,10 @@ the same formulas in C++; the functions here are the reference it is compared wi
 
 Water properties: IAPWS-IF97 basic equations from t3_common (regions 1, 2 and the
 metastable-vapour equation), saturation line from region 4.  Transport properties
-(viscosity, thermal conductivity, surface tension) from the PyPI package ``iapws``.
+(viscosity, thermal conductivity, surface tension) from the PyPI package ``iapws``; the conductivity is the
+full IAPWS R15-11 value including the critical enhancement lambda_2, computed from the IF97 phase data, as
+``stdg::eos::transport`` does (ADR 0032 section 7, ADR 0075).  Friction factor: ``churchill_colebrook``, the
+WP-FRIC default (D33).
 
 Units: SI throughout.
 """
@@ -79,9 +82,26 @@ def ts2(p1, p2, T0=None):
     return T
 
 
-def transport(rho, T):
-    """(viscosity [Pa s], thermal conductivity [W/m/K]) from IAPWS formulations."""
-    return float(_tr._Viscosity(rho, T)), float(_tr._ThCond(rho, T))
+class _Phase:
+    """Phase data for the critical enhancement lambda_2 of IAPWS R15-11, in the units of ``iapws``."""
+
+    def __init__(self, props, mu):
+        self.cp = float(props["cp"]) * 1e-3                         # kJ/(kg K)
+        self.cp_cv = float(props["cp"]) / float(props["cv"])
+        self.drhodP_T = 1e6 / float(props["dpdrho_T"])              # kg/m^3/MPa
+        self.mu = mu                                                # Pa s
+
+
+def transport(rho, T, props=None):
+    """(viscosity [Pa s], thermal conductivity [W/m/K]) from IAPWS formulations.
+
+    ``props`` is the IF97 state (dict of ``liq``/``vap``) at (rho, T).  With it the conductivity is the
+    full R15-11 value lambda_0 lambda_1 + lambda_2, with the industrial reference zeta(T_R) of eq. (25), as
+    in ``stdg::eos::transport`` (ADR 0032 section 7, ADR 0075).  Without it lambda_2 = 0 (comparison only).
+    """
+    mu = float(_tr._Viscosity(rho, T))
+    fase = _Phase(props, mu) if props is not None else None
+    return mu, float(_tr._ThCond(rho, T, fase))
 
 
 def sigma(T):
@@ -99,8 +119,8 @@ class Sat:
         self.hl, self.hg = float(L["h"]), float(V["h"])
         self.hfg = self.hg - self.hl
         self.cpl, self.cpg = float(L["cp"]), float(V["cp"])
-        self.mul, self.kl = transport(self.rl, self.T)
-        self.mug, self.kg = transport(self.rg, self.T)
+        self.mul, self.kl = transport(self.rl, self.T, L)
+        self.mug, self.kg = transport(self.rg, self.T, V)
         self.prl = self.mul * self.cpl / self.kl
         self.prg = self.mug * self.cpg / self.kg
         self.sig = sigma(self.T)
@@ -108,7 +128,8 @@ class Sat:
 
 
 # ---------------------------------------------------------------------------
-# single-phase building blocks (owned by WP-FRIC and WP-HS; stand-ins here)
+# single-phase building blocks (owned by WP-FRIC and WP-HS; churchill_colebrook is the WP-FRIC default (D33),
+# churchill_darcy is Churchill 1977 as published, kept for comparison)
 # ---------------------------------------------------------------------------
 def churchill_darcy(Re, rel_rough=0.0):
     """Churchill friction factor, Darcy form (= 4 x the Fanning form printed in [NUREG/IA-0522] (5.3)-(5.5))."""
@@ -116,6 +137,38 @@ def churchill_darcy(Re, rel_rough=0.0):
     A = (2.457 * np.log(1.0 / ((7.0 / Re) ** 0.9 + 0.27 * rel_rough))) ** 16
     B = (37530.0 / Re) ** 16
     return 8.0 * ((8.0 / Re) ** 12 + (A + B) ** -1.5) ** (1.0 / 12.0)
+
+
+COLEBROOK_C = 3.71     # Colebrook constant as printed in Benavides-Munoz, Water 16 (2024) 2328 (D30, D33)
+
+
+def colebrook_inverse_sqrt(Re, rel_rough=0.0):
+    """x = 1/sqrt(f) of Colebrook, x + 2 log10(r/c + 2.51 x/Re) = 0, by monotone Newton in v = r/c + 2.51 x/Re
+    from v = 1 (the scheme of stdg::euler::colebrook_inverse_sqrt)."""
+    a, b, k = rel_rough / COLEBROOK_C, 2.51 / Re, 2.0 / math.log(10.0)
+    h = lambda v: v - a + b * k * math.log(v)  # noqa: E731
+    v = 1.0
+    v -= h(v) / (1.0 + b * k / v)
+    for _ in range(200):
+        vn = v - h(v) / (1.0 + b * k / v)
+        if not vn > v:
+            break
+        v = vn
+    return -k * math.log(v)
+
+
+def churchill_colebrook(Re, rel_rough=0.0):
+    """WP-FRIC default friction factor (D33, Darcy): Churchill's interpolation with the exact Colebrook
+    solution as turbulent asymptote, A_t = (8/f_C)^8 (stdg::euler::friction_phi, churchill_colebrook)."""
+    Re = float(Re)
+    if Re <= 0.0:
+        return math.inf
+    if (Re / 8.0) ** 12 * (Re / 37530.0) ** 24 <= 2.0 ** -54:
+        return 64.0 / Re
+    At = 8.0 ** 8 * colebrook_inverse_sqrt(Re, rel_rough) ** 16
+    B = (37530.0 / Re) ** 16
+    T = (Re / 8.0) ** 12 * (At + B) ** -1.5
+    return 64.0 * (1.0 + T) ** (1.0 / 12.0) / Re
 
 
 def nu_dittus_boelter(Re, Pr, n=0.4):
@@ -230,7 +283,7 @@ def wall_friction(a1, rho, u, mu, Dh, phi=1.0):
     out = []
     for k in range(2):
         Re = rho[k] * abs(u[k]) * Dh / mu[k]
-        f = churchill_darcy(Re) if Re > 0 else 0.0
+        f = churchill_colebrook(Re) if Re > 0 else 0.0
         out.append(-phi * f * al[k] * rho[k] * abs(u[k]) * u[k] / (2.0 * Dh))
     return out
 
