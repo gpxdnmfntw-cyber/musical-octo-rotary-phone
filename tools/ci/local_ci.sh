@@ -138,7 +138,7 @@ for l in $ALL_LEGS; do want "$l" || SKIPPED="$SKIPPED $l"; done
   echo "### Local CI (tools/ci/local_ci.sh)"
   echo
   echo "- Commit: \`$SHA\`$DIRTY"
-  echo "- Host: $(uname -srm), $(nproc) CPUs, jobs=$JOBS, OMP_NUM_THREADS=$OMP_NUM_THREADS"
+  echo "- Host: $(uname -srm), $(getconf _NPROCESSORS_ONLN) CPUs, jobs=$JOBS, OMP_NUM_THREADS=$OMP_NUM_THREADS"
   echo "- Tools: $(ver g++-13 --version) | $(ver clang++-18 --version) | $(ver cmake --version) | ninja $(ver ninja --version) | $(ver python3 --version)"
   [ -n "$SKIPPED" ] && echo "- Legs not run:$SKIPPED"
   echo
