@@ -130,6 +130,17 @@ int main(int argc, char** argv) {
     std::printf("certificate: %s (%s)\n  (a) unmodified %s s=%.3e\n  (b) solved %s s=%.3e\n", steady::to_string(nc.certificate.status),
                 nc.certificate.message.c_str(), steady::to_string(nc.unmodified.status), nc.unmodified.max_scaled_residual,
                 steady::to_string(nc.solved.status), nc.solved.max_scaled_residual);
+    std::printf("(a) ADR 0091: test_a %d, unreplaced max s_u %.4e (bound 1), replaced rows %zu\n", nc.test_a, nc.unreplaced_max, nc.replaced.size());
+    for (const auto& b : nc.branches) {
+      std::printf("   branch %-10s worst s_u %.4e (row %zu) b_i %.4e ratio %.4e; max ratio %.4e (row %zu); estimate(2.7) %.4e; branch mass flow %.4e kg/s\n",
+                  b.id.c_str(), b.max_scaled_residual, b.row, b.bound, b.ratio, b.max_ratio, b.max_ratio_row, b.estimate, b.mass_flow);
+      for (const auto& pt : b.ports)
+        std::printf("      port %s/%s (%s): mdot %.4e kg/s, T pipe %.5f node %.5f K, mdot*dh %.4e W\n", pt.pipe.c_str(), pt.node.c_str(),
+                    pt.pipe_start ? "start" : "end", pt.mass_flow, pt.T_pipe, pt.T_node, pt.power);
+    }
+    std::size_t nfail = 0;
+    for (const auto& rr2 : nc.replaced) if (!rr2.passes()) ++nfail;
+    std::printf("   replaced rows exceeding b_i: %zu of %zu\n", nfail, nc.replaced.size());
     line("(c) solved rank", nc.rank, 0);
     const auto& sg = nc.stagnation;
     std::printf("(d) B %.6e (n %zu, gamma_n %.3e, s %.3e, sigma_min used %.6e): available %d stagnant %d\n", sg.factor, sg.dimension,
