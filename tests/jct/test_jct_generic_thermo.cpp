@@ -14,7 +14,9 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <type_traits>
@@ -49,6 +51,9 @@ struct ThermalStiffened {
 static_assert(jct::ThermalEos<ThermalStiffened>);
 using Gen = jct::GenericThermo<ThermalStiffened>;
 static_assert(jct::PortThermo<Gen>);
+// The fast path of port_point (ADR 0088 §2.2) must not silently fall back to the plain maps.
+static_assert(jct::StaticStateThermo<Gen, real> && jct::StaticStateThermo<Gen, dual<2>> &&
+              jct::StaticStateThermo<Gen, dual<7>> && jct::StaticStateThermo<Gen, std::complex<real>>);
 
 const ThermalStiffened water{{4.4, 6.0e8, -1.0e5}, 416.0};  // a nonzero reference energy q
 const ThermalStiffened gas{{1.4, 0.0, 0.0}, 717.5};
@@ -64,6 +69,28 @@ struct RoughStiffened : ThermalStiffened {
 };
 static_assert(jct::ThermalEos<RoughStiffened>);
 using GenR = jct::GenericThermo<RoughStiffened>;
+
+/// The same EOS with a deterministic relative noise of 1e-15 in p (a function of (rho, e) only): an
+/// EOS whose evaluation is itself iterated to round-off. The residual of a local iteration on it
+/// rarely reaches exact zero, so a loop that runs on `best > 0` ends in a failed line search.
+struct NoisyStiffened : ThermalStiffened {
+  mutable long calls = 0;  ///< forward points evaluated (diagnostics only; no map reads it)
+  [[nodiscard]] euler::eos_point pressure(real rho, real e) const noexcept {
+    ++calls;
+    euler::eos_point P = g.pressure(rho, e);
+    std::uint64_t a, b;
+    std::memcpy(&a, &rho, sizeof a);
+    std::memcpy(&b, &e, sizeof b);
+    std::uint64_t h = a * 0x9E3779B97F4A7C15ull ^ (b + 0x7F4A7C15ull) * 0xC2B2AE3D27D4EB4Full;
+    h ^= h >> 29;
+    h *= 0xBF58476D1CE4E5B9ull;
+    h ^= h >> 32;
+    P.p *= 1 + 1e-15 * (static_cast<real>(h >> 11) / static_cast<real>(1ull << 52) - 1.0);
+    return P;
+  }
+};
+static_assert(jct::ThermalEos<NoisyStiffened>);
+using GenN = jct::GenericThermo<NoisyStiffened>;
 
 /// Density of the stiffened gas at (p, T) with T = (e - q - p_inf/rho)/cv.
 real rho_pT(const ThermalStiffened& w, real p, real T) {
@@ -528,6 +555,178 @@ STDG_TEST(set_slab_start_keeps_generic_thermo_statistics) {
   std::printf("  GenericThermo calls: %llu before and after set_slab_start, %llu after accept\n",
               static_cast<unsigned long long>(s1.calls), static_cast<unsigned long long>(s2.calls));
   STDG_CHECK(s2.calls > s0.calls);
+}
+
+// J1 (#186, ADR 0088 §2.1): every local iteration stops at the first iterate that passes its own
+// round-off test. With an EOS whose pressure carries noise of 1e-15 the residual of a loop never
+// settles at exact zero; the loops used to run on until a failed line search of up to 64 / 30
+// halvings. Counters: no port kernel evaluation after an accepted iterate (after_accept), and
+// evaluations = accepted steps + rejected trials + one start per solve; a map whose start is
+// accepted takes no step and one forward point.
+STDG_TEST(local_iterations_stop_at_first_accepted_iterate) {
+  constexpr std::size_t N = 2;
+  using Law = dg::EulerLaw<ThermalStiffened>;
+  using NetN = jct::EulerNetwork<ThermalStiffened, N, Law, GenN>;
+  const auto nw = build(pipe_net);
+  jct::NetworkOptions opt;
+  opt.density_from_temperature = rho_of_T;
+  NoisyStiffened eos;
+  eos.g = water.g;
+  NetN nn(nw, water, GenN(eos, 745.0, 15.55e6), {}, opt);
+  long newton = 0;
+  const auto U = march(nn, 4, 2e-3, newton);
+  STDG_CHECK(!U.empty());
+  if (U.empty()) return;
+  nn.reset_star_statistics();
+  nn.thermo().reset_stats();
+  std::vector<real> R(nn.size());
+  nn.residual(U, R);
+  const auto s = nn.star_statistics();
+  std::printf("  star solves %ld: %ld steps, %ld port evaluations, %ld rejected trials, %ld after an accepted iterate, "
+              "%ld at a limit\n",
+              s.solves, s.iterations, s.evaluations, s.rejected, s.after_accept, s.at_limit);
+  STDG_CHECK(s.solves > 0 && s.failed == 0 && s.at_limit == 0);
+  STDG_CHECK(s.after_accept == 0);
+  // One evaluation at the start of every solve, one for each accepted step, one for each rejected trial
+  // (a start that is not admissible would add a second start: none here).
+  STDG_CHECK(s.evaluations == s.solves + s.iterations + s.rejected);
+  STDG_CHECK(nn.thermo().stats().failures == 0);
+
+  // A map whose start is accepted: no step, one forward point (no failed line search behind it). The
+  // noise makes the residual at the start nonzero for most states: count those.
+  const GenN gn(eos, 745.0, 15.55e6);
+  int nonzero = 0, cases = 0;
+  bool one_point = true;
+  for (int k = 0; k < 40; ++k) {
+    const real rho = 700.0 + 1.37 * k, pk = 15.0e6 + 1.1e4 * k;
+    const long before = gn.eos().calls;
+    const auto S = gn.energy(rho, pk);
+    one_point = one_point && S.ok && gn.eos().calls - before == 1;
+    nonzero += S.ok && S.P.p != pk ? 1 : 0;
+    ++cases;
+  }
+  std::printf("  energy(rho, p) from an accurate start: %d of %d cases one forward point (%d with a nonzero residual), "
+              "%llu iterating calls\n",
+              one_point ? cases : -1, cases, nonzero, static_cast<unsigned long long>(gn.stats().calls));
+  STDG_CHECK(one_point && nonzero >= cases / 2 && gn.stats().calls == 0);
+}
+
+// J1 (#186, ADR 0053 §4.5, ADR 0063 §5): the residual is a function of its argument. Two evaluations
+// at the same state give the same bits whatever was evaluated before: no start or cache is carried
+// from one evaluation to the next (the thermodynamic maps start from the pipe trace and the node
+// density of their own argument). Bitwise, with the noisy EOS; the order A B A, B B A and a Jacobian
+// in between.
+STDG_TEST(residual_is_a_function_of_its_argument) {
+  constexpr std::size_t N = 2;
+  using Law = dg::EulerLaw<ThermalStiffened>;
+  using NetN = jct::EulerNetwork<ThermalStiffened, N, Law, GenN>;
+  const auto nw = build(pipe_net);
+  jct::NetworkOptions opt;
+  opt.density_from_temperature = rho_of_T;
+  NoisyStiffened eos;
+  eos.g = water.g;
+  NetN nn(nw, water, GenN(eos, 745.0, 15.55e6), {}, opt);
+  long newton = 0;
+  const auto Ua = march(nn, 3, 2e-3, newton);
+  STDG_CHECK(!Ua.empty());
+  if (Ua.empty()) return;
+  auto Ub = Ua;
+  for (std::size_t i = 0; i < Ub.size(); ++i) Ub[i] *= 1 + 1e-4 * std::sin(1.0 + static_cast<real>(i));
+  const std::size_t n = nn.size();
+  auto bits_equal = [](const std::vector<real>& x, const std::vector<real>& y) {
+    return x.size() == y.size() && std::memcmp(x.data(), y.data(), x.size() * sizeof(real)) == 0;
+  };
+  std::vector<real> A1(n), B1(n), A2(n), B2(n), A3(n);
+  nn.residual(Ua, A1);
+  nn.residual(Ub, B1);
+  nn.residual(Ub, B2);
+  nn.residual(Ua, A2);
+  precond::NetworkMatrix J(nn.structure());
+  nn.jacobian(Ub, J);  // a Jacobian (the other instantiation of the kernels) in between
+  nn.residual(Ua, A3);
+  std::printf("  residual at A, B: A twice %d, A after a Jacobian %d, B twice %d (bitwise)\n", bits_equal(A1, A2),
+              bits_equal(A1, A3), bits_equal(B1, B2));
+  STDG_CHECK(bits_equal(A1, A2) && bits_equal(A1, A3) && bits_equal(B1, B2));
+  STDG_CHECK(!bits_equal(A1, B1));
+}
+
+// J1 (ADR 0088 §2.2 to §2.4): the fast path of port_point for the complex scalar (complex step against the
+// dual number, both flow directions), the hints (a far hint or an invalid one gives the no-hint result
+// within the acceptance level) and the counters of the maps (by kind, forward EOS points).
+STDG_TEST(fast_path_complex_step_hints_and_map_counters) {
+  const Gen gt(water, 745.0, 15.5e6);
+  using D = dual<7>;
+  using C = std::complex<real>;
+  real worst = 0;
+  for (const real us : {2.5, -2.5}) {
+    jct::PortData pd;
+    pd.area = 0.03;
+    pd.outward_sign = 1;
+    pd.loss = {0.4, 0.7, 0.0, 0.0};
+    pd.dphi = 3.0;
+    const real rhoJ = 742.0, pJ = 15.51e6, ps0 = 15.5e6;
+    const auto qv = euler::to_conservative(water.g, 741.0, 2.4, 15.49e6, pd.area);
+    const real EJ = gt.rho_e(rhoJ, pJ), hJ = gt.enthalpy(rhoJ, pJ);
+    for (const int var : {0, 1}) {  // d/du*, d/dp*
+      const D rd = D(rhoJ), pd_ = D(pJ), hd = D(hJ);
+      const jct::NodeSide<D> J{pd_, hd, rd};
+      const std::array<D, 3> q{D(qv[0]), D(qv[1]), D(qv[2])};
+      const auto a = jct::port_point<D>(gt, pd, J, var == 0 ? D::variable(us, 2) : D(us),
+                                        var == 1 ? D::variable(ps0, 3) : D(ps0), q, 0.0, false);
+      const real h = 1e-30;
+      const jct::NodeSide<C> Jc{C(pJ), C(hJ), C(rhoJ)};
+      const std::array<C, 3> qc{C(qv[0]), C(qv[1]), C(qv[2])};
+      const auto b = jct::port_point<C>(gt, pd, Jc, var == 0 ? C(us, h) : C(us), var == 1 ? C(ps0, h) : C(ps0), qc,
+                                        0.0, false);
+      (void)EJ;
+      STDG_CHECK(a.valid && b.valid);
+      const std::size_t idx = var == 0 ? 2 : 3;
+      for (const auto& pr : {std::pair<real, real>{a.C.d[idx], b.C.imag() / h}, {a.M.d[idx], b.M.imag() / h},
+                             {a.flux[0].d[idx], b.flux[0].imag() / h}}) {
+        const real scale = std::max({std::abs(a.C.d[idx]), std::abs(a.M.d[idx]), std::abs(a.flux[0].d[idx]) * 1e-3});
+        worst = std::max(worst, std::abs(pr.first - pr.second) / scale);
+      }
+    }
+  }
+  std::printf("  fast path, complex step against dual<7>: worst relative difference %.2e\n", worst);
+  STDG_CHECK(worst <= 1e-8);
+
+  // Hints: far, invalid and good starts give the no-hint result within the acceptance level.
+  const jct::Thermo cf = jct::thermo_of(water.g);
+  const real tol = solver::rounding_bound(Gen::node_operation_count);
+  const real p = 15.5e6, rho = 740.0, h = cf.enthalpy(rho, p);
+  const real s = gt.isentrope(rho, p);
+  const auto ref = gt.state_ph(p, h);
+  const auto refs = gt.state_ps(0.97 * p, s);
+  real dh = 0, ds = 0;
+  for (const real hint : {-1.0, 1e-6, 50.0, 700.0, 745.0, 3000.0, 1e9}) {
+    const auto S = gt.state_ph(p, h, hint);
+    STDG_CHECK(S.ok);
+    dh = std::max(dh, std::abs(S.rho - ref.rho) / ref.rho);
+    const auto Q = gt.state_ps(0.97 * p, s, hint, hint > 0 ? gt.energy(hint, p).e : 0.0);
+    STDG_CHECK(Q.ok);
+    ds = std::max(ds, std::abs(Q.rho - refs.rho) / refs.rho);
+  }
+  std::printf("  hints: rho(p, h) %.2e, rho(p, s) %.2e from the no-hint result (gamma_n %.2e)\n", dh, ds, tol);
+  STDG_CHECK(dh <= tol && ds <= tol);
+
+  // Counters of the maps (ADR 0088 §2.4): by kind, and the forward points against the EOS's own count.
+  NoisyStiffened eos;
+  eos.g = water.g;
+  const GenN gn(eos, 745.0, 15.55e6);
+  const long c0 = gn.eos().calls;
+  gn.reset_stats();
+  (void)gn.energy(740.0, 15.5e6);
+  (void)gn.state_ph(15.5e6, h);
+  (void)gn.state_ps(15.5e6, s);
+  (void)gn.stagnation(15.5e6, h, h + 4.0);
+  const auto& m = gn.stats();
+  std::printf("  maps by kind e/ph/ps/stagnation: %llu %llu %llu %llu; %llu forward points (EOS counted %ld)\n",
+              static_cast<unsigned long long>(m.by_kind[0]), static_cast<unsigned long long>(m.by_kind[1]),
+              static_cast<unsigned long long>(m.by_kind[2]), static_cast<unsigned long long>(m.by_kind[3]),
+              static_cast<unsigned long long>(m.eos_points), gn.eos().calls - c0);
+  STDG_CHECK(m.by_kind[0] == 1 && m.by_kind[1] == 2 && m.by_kind[2] == 1 && m.by_kind[3] == 1);  // stagnation solves rho(p, h)
+  STDG_CHECK(static_cast<long>(m.eos_points) == gn.eos().calls - c0);
 }
 
 int main() { return stdg::test::run_all(); }

@@ -310,8 +310,16 @@ dp0 = rho0 dH - rho0 T0 ds, lifted to the scalar type (no differentiation throug
   counted Newton in ln rho on s(rho, internal_energy(rho, p)) = s; the stagnation map from its
   static state. The reference state (rho_ref, e_ref) given at construction is only where these
   start stages begin and the fallback. The accepted value depends on the forward EOS alone (an
-  inexact internal_energy costs iterations, not accuracy). No warm start, so a restart is
-  bit-reproducible (D53 §4.5).
+  inexact internal_energy costs iterations, not accuracy). No warm start across evaluations: a
+  map is a function of its arguments (and of the hints it is given), so a restart is
+  bit-reproducible (D53 §4.5, D63 §5). Inside one residual evaluation (J1, #186, D88 §2) the port
+  kernel computes each state once (`trace`, `static_ph`, `static_pk`: the pipe trace and the static
+  state of the star are handed to the maps that need them) and starts the maps from the state the
+  residual holds (the node density for rho(p, h), the pipe trace for rho(p, s)); the start stages
+  stay the fallback, and a solve from a hint that is not accepted is repeated from them.
+- Stop (J1): every loop (the maps, their start stages and the star solve of the network) ends at
+  the first iterate that passes its round-off test; no evaluation is made on an accepted iterate.
+  `StarStatistics::after_accept` counts the exceptions (0).
 - NaN (D19, review of #178 B2): `port_point` and `critical_flow_point` mark a port invalid if
   any thermodynamic value or output is not finite; `min_t`/`max_t`/`mid_t` propagate NaN; the
   network throws `InadmissibleState` for a non-finite node enthalpy (also where no port reads

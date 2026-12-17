@@ -77,7 +77,7 @@ struct LinearAcoustics {
     return j;
   }
   [[nodiscard]] real max_speed(const svec<2>&, const svec<0>&) const { return std::abs(u0) + c; }
-  [[nodiscard]] bool admissible(const svec<2>&, const svec<0>&) const { return true; }
+  [[nodiscard]] eos_status status(const svec<2>&, const svec<0>&) const { return eos_status::in_table; }
   /// D17 magnitude: the background acoustic scales (rho0 c^2, c).
   [[nodiscard]] svec<2> magnitude(const svec<2>&, const svec<0>&) const { return {rho0 * c * c, c}; }
 
@@ -182,7 +182,7 @@ struct ToyNcp {
   [[nodiscard]] real max_speed(const svec<2>& q, const svec<1>&) const {
     return std::max(std::abs(q[0] + q[1]), std::abs(q[1]));
   }
-  [[nodiscard]] bool admissible(const svec<2>&, const svec<1>&) const { return true; }
+  [[nodiscard]] eos_status status(const svec<2>&, const svec<1>&) const { return eos_status::in_table; }
   [[nodiscard]] svec<2> magnitude(const svec<2>& q, const svec<1>&) const { return {std::abs(q[0]), std::abs(q[1])}; }
 };
 

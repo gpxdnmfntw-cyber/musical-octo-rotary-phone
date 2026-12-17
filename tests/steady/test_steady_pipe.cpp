@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "cases.hpp"
+#include "rank_checks.hpp"
 #include "test_util.hpp"
 
 using namespace stdg;
@@ -140,7 +141,7 @@ PipeResult solve_pipe(std::size_t K, bool print_balances) {
   // Certificate probe and rank check of the open pipe (regular J).
   const auto c0 = drv.probe(w);
   STDG_CHECK(c0.status == steady::Status::certified);
-  const auto rk = drv.rank_check(w);
+  const auto rk = checked_rank(drv, w);
   std::printf("  K = %2zu  rank check: sigma_min/sigma_max %.3e, deficient %d\n", K, rk.ratio, rk.deficient);
   STDG_CHECK(!rk.deficient);
   return r;

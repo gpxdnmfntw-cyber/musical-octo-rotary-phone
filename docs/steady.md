@@ -132,13 +132,41 @@ Flows in targets are numerical face fluxes (T8 Rem. 7.3, R8), computed with `ste
 
 ## 6. Rank check and null transient
 
-`rank_check(w)` implements T8 R9 / D26 Q5. It computes the singular values of the D17-scaled bordered Jacobian T⁻¹JU at w by one-sided Jacobi. "D17-scaled" in D26 §5 means T⁻¹JU (D49): `f_scale` is not used, because its floor B belongs to a residual, not to the matrix.
+`rank_check(w)` implements T8 R9 / D26 Q5 with the method of record of D89 (ADR 0089, SS-RANK, issue #189). "D17-scaled" in D26 §5 means T⁻¹JU (D49): `f_scale` is not used, because its floor B belongs to a residual, not to the matrix.
 
-- **Deficient** iff a pivot of its LU is zero or not finite, or σ_min ≤ γ_n σ_max.
-- **Not evaluated** (`RankReport::evaluated` false, D49) if `jacobi_svd` reaches its sweep cap: neither regular nor deficient; `deficient` then reports the pivot test alone.
-- **Reported:** σ_min/σ_max and the largest components of the singular vector of σ_min.
-- **Scope.** Dense, for checks and small systems. WP-S2 runs it on the M2 model.
-- `rank_check(w, true)` checks the stage 2 Jacobian (T8 (8.1)).
+**Method (`rank_svd.hpp`, `rank_svd.cpp`).**
+
+1. Ĵ = T⁻¹JU is reduced to upper bidiagonal form B by Householder reflections from both sides (Golub–Kahan), dense, column-major, transformations not accumulated; about (8/3)n³ flops, memory 8n² bytes.
+2. σ_min and σ_max of B by bisection with Sturm counts on the Golub–Kahan tridiagonal (zero diagonal, off-diagonals d₁, e₁, d₂, …; eigenvalues ±σᵢ). The start interval is [0, M(1+8u)] with M the largest absolute row or column sum of B; bisection stops when the ends are neighbouring floating-point numbers. No sweep cap, no tolerance: the method cannot end without values.
+3. The result is an enclosure σ̃ ± δ, one δ for both values.
+4. The singular vector of σ_min is obtained by inverse iteration on ĴᵀĴ with the LU factors of the pivot test (two triangular solve pairs per step, at most `inverse_iteration_max_steps` = 50 steps, stop when ρ changes by less than 1e-8 relative); ρ = ‖Ĵv‖/‖v‖ is reported. Fixed start vector: the run is reproducible. If the pivot test failed there are no factors: the vector comes from `jacobi_svd` if it converges (and `RankOptions::refine` is on), else it is not available.
+
+**Table (ADR 0089 §4).** γ_n is that of the operation count of the system.
+
+| Outcome | Condition |
+|---|---|
+| deficient | a pivot is zero or not finite, or σ̃_min ≤ γ_n σ̃_max (ADR 0026 §5, on the computed values) |
+| regular | no pivot failure and σ̃_min − δ > γ_n (σ̃_max + δ) |
+| not evaluated | neither |
+
+- `RankReport::outcome` is the table, `evaluated` is false exactly for "not evaluated", `deficient` then reports the pivot test alone. σ̃_min, σ̃_max, δ and `sigma_min_lower` = σ̃_min − δ are reported in every case.
+- **B of ADR 0082 §3 uses σ̃_min − δ** and exists only for a `regular` outcome (`StagnationReport::sigma_min` holds σ̃_min − δ, NaN otherwise). "Not evaluated" fails tests (c) and (d) of ADR 0082 and no gate passes on it.
+- **Refinement in the band.** If the outcome is "not evaluated" and `RankOptions::refine` (`NetworkSteadyOptions::rank_refine`) is on, `jacobi_svd` runs on Ĵ with its cap `jacobi_max_sweeps`; if it converges its values are used with the same table and with δ_J below (`method` = "jacobi"); if it reaches its cap the outcome stays "not evaluated". Its pair threshold is the formula of ADR 0090: it rotates a column pair while |a_i . a_j| > eps sqrt(rows) |a_i| |a_j| (the rounding of an inner product of `rows` terms, ADR 0090; a formula, not an option, and not raised further to obtain a verdict). The switch is a resource choice: it can turn a verdict into "not evaluated" and nothing else. `jacobi_svd` is also the test oracle.
+- **Guard (ADR 0089 §3.3).** ρ ≥ σ̃_min − δ − 2γ_{n+3}‖Ĵ‖_F must hold (ρ is an upper bound of σ_min up to the rounding of one product). If not, the enclosure is contradicted: the outcome is "not evaluated", `guard_violated` is set, and it is a defect of the routine.
+- **Reported:** method, σ̃_min, σ̃_max, δ, ratio, γ_n, outcome, ρ, inverse-iteration steps, whether the refinement ran and how it ended (sweeps), the wall time of the reduction and of the whole check, the largest components of the vector.
+- `Sensitivity` (stage 2, ADR 0049 §3) uses the same routine and table.
+- **Scope.** Dense, offline only (ADR 0053), for the M1 model and smaller; larger models need the structured enclosure of ADR 0089 §6. `rank_check(w, true)` checks the stage 2 Jacobian (T8 (8.1)).
+
+**Derivation of δ (D16).** The full derivation with every constant is the header comment of `src/steady/rank_svd.cpp`; this is its summary. u = ε/2, γ_k = ku/(1−ku).
+
+- *Reduction.* One Householder reflector of order p (computed v, τ from the computed norm; no cancellation in α − β) satisfies: applied to a vector y, the computed result differs from the exact reflector P = I − 2vvᵀ/vᵀv of the computed v by at most (2γ_{p+2} + 14u + 2.01γ_p + 6u)‖y‖ ≤ 4γ_{p+8}‖y‖ (three terms: τ‖v‖² − 2 from the rounded norm, the dot product vᵀy, three roundings of the update); the column that is set to (β, 0, …) instead of being applied differs from Px by at most 5γ_{p+2} + 25u ≤ 6γ_{p+8} of ‖x‖. Take ε_p = 6γ_{p+8} for each of the 2n − 1 reflectors (order 1: exact). The error of step k is at most ε_k‖A_k‖_F with ‖A_{k+1}‖_F ≤ (1+ε_k)‖A_k‖_F, so with S = Σε_k (checked ≤ ½, otherwise no enclosure) B = Qᵀ(Ĵ+E)P with ‖E‖_F ≤ (e^S − 1)‖Ĵ‖_F ≤ S e^S‖Ĵ‖_F. Weyl: |σᵢ(Ĵ+E) − σᵢ(Ĵ)| ≤ ‖E‖₂ ≤ ‖E‖_F. δ_red = S e^S F(1+16u) + 10⁻¹⁵⁰, F the computed upper bound of ‖Ĵ‖_F.
+- *Sturm counts.* The computed count at x is the exact count of a Golub–Kahan tridiagonal with off-diagonals perturbed by at most 2u relative (rounding of b², the division and the subtraction), so within ξ = 4u(1+4u)max|bᵢ| + 4√(denorm_min) + pivmin of the exact one (Weyl); pivmin = safmin·max(1, max b²) is the replacement of an exact zero pivot. With lo, hi the final neighbouring numbers, σ ∈ [lo − ξ, hi + ξ], so the midpoint has error ≤ (hi − lo)/2 + ξ ≈ 4uσ_max.
+- *Total* δ = δ_red + max over the two values of the bisection error, plus 3u‖Ĵ‖_F for the rounding of the D17 scaling that formed the stored matrix (added by `rank_check`). Tiny non-zero Sturm pivots need no replacement: the perturbation argument holds for every non-zero q.
+- *Jacobi.* δ_J = 32u·s(n−1)√(n/2)·F + 2σ̃_max((n−1)(ε√m + 2γ_{m+2}) + γ_{m+2}) with s the number of sweeps run: the rotation errors (16u‖pair‖ each, s·n(n−1)/2 rotations, Cauchy–Schwarz), plus the termination criterion on the computed dot products, pair threshold ε√m (D90, ADR 0090; Ostrowski) and the column norms; +∞ outside its validity limit. **Known limitation:** δ_J is a norm-wise bound (absolute, ∝ ‖Ĵ‖_F), not the high relative accuracy of one-sided Jacobi; in the band the refinement therefore resolves toward `deficient` only (σ̃_min ≤ γ_nσ̃_max), rarely toward `regular`. No redesign in SS-RANK.
+
+**ADR 0089 §3.2 estimate.** The ADR gave "1e-8 to 1e-7 at n = 2351 from memory". With the constants above S = 3.7·10⁻⁹ at n = 2351, so δ_red = 3.7·10⁻⁹ F: at the worst-case F = √n (unit absolute row sums, T8 Prop. 4.1(a)) 1.8·10⁻⁷, slightly above the ADR's range (a factor 1.8 above its top; the factor 6 of ε_p is honest, not tight; the sharp first-order constant 3pu would give 9·10⁻⁸); at the measured F = 1.25 of a dense random D17-like matrix 4.6·10⁻⁹. The growth with n² and the order of magnitude are confirmed; the range is slightly low for the worst-case F and high for typical F. Either way δ is far below 6·10⁻⁵ and above γ_nσ_max (1.3·10⁻¹¹ × σ_max).
+
+**Measured (SS-RANK, one dense random matrix with unit absolute row sums, n = 2351; reported, never asserted).** See the pull request of issue #189 for host, build and times.
 
 `null_transient(ctx, slab, w, speed, quantities, opt)` implements T8 R11 / Rem. 6.4 / D26. It marches the slab from the certified state with frozen parameters.
 
@@ -176,6 +204,7 @@ The test network (`loop_case.hpp`, `cases.hpp`) is ideal-gas quasi-1D Euler (`dg
 | `loop_calibration_recovers_K` | The flow of the K* = 1 state is the target. From K₀ = 0.5, stage 2 recovers K* within the round-off bound √n γ_n (msr_c + msr_*)/σ_min of the scaled stage 2 Jacobian (measured 1.7 × 10⁻¹² against a bound of 4.9 × 10⁻¹⁰ at K = 10). The sign check passes and the result is admissible. The stage 2 factorization report of §5 is printed; a zero or non-finite pivot fails the test. |
 | `loop_calibration_two_resolutions` | R12: one target, calibrated at K = 10 and 20; θ is reported. |
 | `loop_unsolvable_calibration` | A parameter that acts nowhere gives Σ = 0, so the result is `unsolvable` with zero solves and w is unchanged. |
+| `test_rank_svd` | SS-RANK (ADR 0089 §8): the enclosure σ̃ ± δ against the Jacobi oracle (|σ̃ − σ_J| ≤ δ + δ_J) on Gaussian, graded, banded, tall and wide matrices with n ≤ 200; against matrices UΣVᵀ with known σ, condition 1e2 to 1e14; rank-deficient matrices (σ̃_min ≤ δ); the three outcomes of the table where it says; direct and Jacobi verdicts never contradict. No time, count or step number is asserted. |
 | `loop_rank_check` | The loop without its border is rank deficient (Prop. 3.1); with the border it is not. |
 | `visible_growth_limits` | z*₁, z*₂, z*₃ against T8 Rem. 6.3. |
 | `loop_null_transient_and_evidence` | Null transient over ten loop transit times. Every slab returns at the initial guess (T8 Prop. 5.3) and every drift is exactly zero. The results file is written. |

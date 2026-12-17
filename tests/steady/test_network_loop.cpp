@@ -31,6 +31,7 @@
 #include "stdg/net/parse.hpp"
 #include "stdg/solver/scaling.hpp"
 #include "stdg/steady/network_steady.hpp"
+#include "rank_checks.hpp"
 #include "test_util.hpp"
 
 using namespace stdg;
@@ -329,7 +330,7 @@ STDG_TEST(loop_as_network_against_slab) {
                 L.m, L.sys->size(), steady::to_string(rep.status), rep.pseudo_steps, rep.rejected_steps,
                 rep.counts.newton, steady::to_string(rep.certificate.status), rep.certificate.max_scaled_residual);
     STDG_CHECK(rep.status == steady::Status::certified);
-    const auto rk = drv.rank_check(w);
+    const auto rk = steady_test::checked_rank(drv, w);
     print_rank<LSys>("(bordered network loop)", rk);
     STDG_CHECK(rk.evaluated && !rk.deficient);
     nw[r] = {L.q(w, 0.5)[1], temp_of(L.q(w, 4.0)), temp_of(L.q(w, 8.0 - 1e-12)), pres_of(L.q(w, 4.0))};
@@ -383,7 +384,7 @@ STDG_TEST(loop_as_network_calibration_recovers_K) {
   dstar.set_multipliers(lam);
   const real msr_s = dstar.scaled_residual(ws, true);
   L.theta[0] = Kc;
-  const auto rk = drv.rank_check(w, true);
+  const auto rk = steady_test::checked_rank(drv, w, true);
   const real bound = std::sqrt(static_cast<real>(rk.singular_vector.size())) * drv.rounding_bound() * (msr_c + msr_s) /
                      rk.sigma_min;
   std::printf("  calibration: %s; K %.15f (manufactured 1); Sigma %.4e (sign as declared %d); |K - K*| %.3e, bound %.3e "
@@ -506,14 +507,14 @@ STDG_TEST(closed_shape_with_heat_terms) {
               steady::to_string(rep.certificate.status), rep.certificate.max_scaled_residual);
   STDG_CHECK(rep.status == steady::Status::certified);
   // D84 measurement: rank of the solved system (both branches replaced), then the variants.
-  const auto rk = drv.rank_check(w);
+  const auto rk = steady_test::checked_rank(drv, w);
   print_rank<MSys>("solved (both replaced)", rk);
   print_mode(c.nw, *c.nt, sys, rk);
   for (const auto& [uhp, surge, what] : {std::tuple{false, false, "as drawn"}, std::tuple{true, false, "only UHP/UH"},
                                          std::tuple{false, true, "only SURGE"}}) {
     const MSys v(*c.nt, c.options(uhp, surge));
     steady::SteadyDriver dv(ctx(), v);
-    const auto r = dv.rank_check(w);
+    const auto r = steady_test::checked_rank(dv, w);
     print_rank<MSys>(what, r);
     print_mode(c.nw, *c.nt, v, r);
   }

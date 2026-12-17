@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <utility>
 #include <vector>
 
 #include "stdg/cheb/cheb.hpp"
@@ -70,10 +71,17 @@ struct EulerLaw {
   [[nodiscard]] real max_speed(const svec<3>& q, const svec<2>& a) const {
     return euler::max_speed(eos, q, a[0]);
   }
-  /// L1-A status: false for euler::eos_status::invalid (in_table and extended are usable;
-  /// the exact conditions are L1-A's, PLAN.md D19).
+  /// Status of q (the shared type of PLAN.md D19; the exact conditions are L1-A's).
+  [[nodiscard]] eos_status status(const svec<3>& q, const svec<2>& a) const {
+    return euler::to_primitive(eos, q, a[0]).status;
+  }
+  /// The hard condition of D19 that is linear in q: A rho > 0 (PAD certificate of the
+  /// subcell fallback, system_subcell.hpp).
+  static constexpr std::size_t n_positive = 1;
+  [[nodiscard]] static std::pair<svec<3>, real> positive_functional(std::size_t) { return {{1.0, 0.0, 0.0}, 0.0}; }
+  /// L1-A status: false for eos_status::invalid (in_table and extended are usable).
   [[nodiscard]] bool admissible(const svec<3>& q, const svec<2>& a) const {
-    return euler::admissible(eos, q, a[0]);
+    return status(q, a) != eos_status::invalid;
   }
   /// D17 magnitude A rho (1, c, c^2) (stdg::euler::magnitude).
   [[nodiscard]] svec<3> magnitude(const svec<3>& q, const svec<2>& a) const { return euler::magnitude(eos, q, a[0]); }

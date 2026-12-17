@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "cases.hpp"
+#include "rank_checks.hpp"
 #include "test_util.hpp"
 
 using namespace stdg;
@@ -268,7 +269,7 @@ STDG_TEST(loop_calibration_recovers_K) {
                                {star.loop.flow_target(0, mstar)});
     dstar.set_multipliers(star.lambda);
     const real msr_s = dstar.scaled_residual(star.w, true);
-    const auto rk = drv.rank_check(w, true);
+    const auto rk = checked_rank(drv, w, true);
     const real g = drv.rounding_bound();
     const real bound = std::sqrt(static_cast<real>(rk.singular_vector.size())) * g * (msr_c + msr_s) / rk.sigma_min;
     std::printf("       |theta - K*| = %.3e, round-off bound %.3e (msr %.3f, %.3f; sigma_min %.3e, deficient %d)\n",
@@ -320,9 +321,9 @@ STDG_TEST(loop_rank_check) {
   auto& loop = s.loop;
   steady::SteadyDriver with(ctx(), *loop.sys, {loop.border(s.w)}, {loop.parameter(1.0)});
   with.set_multipliers(s.lambda);
-  const auto r1 = with.rank_check(s.w);
+  const auto r1 = checked_rank(with, s.w);
   steady::SteadyDriver without(ctx(), *loop.sys, {}, {loop.parameter(1.0)});
-  const auto r0 = without.rank_check(s.w);
+  const auto r0 = checked_rank(without, s.w);
   std::printf("  with border: sigma_min/sigma_max = %.3e (gamma_n %.3e) deficient %d\n", r1.ratio, r1.gamma_n,
               r1.deficient);
   std::printf("  without border: sigma_min/sigma_max = %.3e deficient %d; largest components of v_min:", r0.ratio,
