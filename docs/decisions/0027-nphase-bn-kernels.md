@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D27, PR #121
+
 ## Context
 
 PR #121 (WP-BN, `stdg::bn`, `docs/bn.md`, issue #80) implements the pointwise kernels of the n-phase model of T2 and asks for ten decisions. It also reports that the trace-liquid lock makes the relaxation Jacobian stiff and that $\alpha_{\min}$ is therefore a conditioning parameter.
