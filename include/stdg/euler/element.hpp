@@ -217,6 +217,37 @@ struct element_kernel {
     return s;
   }
 
+  /// Exact derivative of face_fluctuations with respect to the face loss coefficient K
+  /// (opt.form_loss, reference area opt.form_loss_area): fluctuations_dK at the Mt+1 CGL
+  /// tau-nodes, DCT-I and Pi_N in tau (D33; the column of a calibrated K, T8 §8).
+  template <Eos E>
+  [[nodiscard]] static face_fluctuation_series<N> face_loss_derivative(const E& eos, const face_series<N>& tl,
+                                                                       const face_series<N>& tr,
+                                                                       const geometry& gl, const geometry& gr,
+                                                                       const fluctuation_options& opt) {
+    std::array<typed::nodal<Mt>, 3> vl{}, vr{}, vm{}, vp{};
+    for (std::size_t c = 0; c < 3; ++c) {
+      vl[c] = typed::to_nodes<Mt>(tl[c]);
+      vr[c] = typed::to_nodes<Mt>(tr[c]);
+    }
+    face_fluctuation_series<N> s{};
+    for (std::size_t j = 0; j <= Mt; ++j) {
+      const vec3<real> ql{vl[0][j], vl[1][j], vl[2][j]}, qr{vr[0][j], vr[1][j], vr[2][j]};
+      const auto r = fluctuations_dK(eos, ql, qr, gl, gr, opt);
+      s.status = worst(s.status, r.status);
+      if (r.status == eos_status::invalid) return face_fluctuation_series<N>{{}, {}, eos_status::invalid};
+      for (std::size_t c = 0; c < 3; ++c) {
+        vm[c][j] = r.dm[c];
+        vp[c][j] = r.dp[c];
+      }
+    }
+    for (std::size_t c = 0; c < 3; ++c) {
+      s.dm[c] = typed::project<N>(typed::from_nodes(vm[c]));
+      s.dp[c] = typed::project<N>(typed::from_nodes(vp[c]));
+    }
+    return s;
+  }
+
 private:
   template <Eos E>
   static eos_status pipeline(const E& eos, std::span<const real> U, std::span<const real> dU,

@@ -41,8 +41,9 @@ foreach(_d IN LISTS _stdg_src_dirs)
   endif()
 endforeach()
 
-# Benchmark harnesses (WP L2-BM).
+# Benchmark harnesses (WP L2-BM; WP-PERF).
 add_subdirectory(${PROJECT_SOURCE_DIR}/benchmarks/eos)
+add_subdirectory(${PROJECT_SOURCE_DIR}/benchmarks/perf)
 
 if(STDG_BUILD_TESTS)
   enable_testing()

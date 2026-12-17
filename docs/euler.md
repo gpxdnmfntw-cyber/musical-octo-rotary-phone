@@ -40,7 +40,7 @@ The rule is PLAN.md D19 (ADR 0019). The status is `invalid`, and the values are 
 
 The sign of $p$ is not tested. Negative pressure is admissible wherever the EOS is valid: a stiffened gas with $-p_\infty<p\le0$, and the IF97 liquid under tension (its table is `in_table` down to $-4$ MPa, T3 D2.5). The sign of $e$ is not tested either; it is a condition of the ideal gas only.
 
-*Implementation status:* `to_primitive` still returns `invalid` for $p\le0$, as merged with #41. Removing that test is issue #65 item 2.
+*Implementation status:* `to_primitive` has no test on the sign of $p$ (issue #169; D19, D62): admissibility is the `status` channel alone.
 
 `in_table` and `extended` are both admissible. `extended` states are counted and reported with the slab result; they do not reject a step.
 
@@ -76,6 +76,8 @@ with $r_{1,3}=(1,\mp c/\rho,c^2)$, $r_2=(1,0,0)$ and $M_c=\partial(\rho,\rho u,\
 | Water hammer, total variation of $p/\Delta p_J$ (exact 2) | 2.00 | 2.13 | 2.01 | 2.00 |
 
    Deriving a cutoff from the discretization (e.g. the acoustic CFL of the time-DG slab) is left to the L1-V gate WP, where the sawtooth, water hammer and Mach $10^{-3}$ accuracy are gate cases. $M_{cut}>M$ reintroduces a momentum dissipation $\rho cM_{cut}\Delta u$.
+
+4. **Form-loss correction** (WP-FRIC, [friction.md](friction.md)): with `fluctuation_options::form_loss` $=K$ the face adds $\hat F=\tfrac K2\bar A\bar\rho\bar u|\bar u|$ to the momentum component of $D^-+D^+$ (split equally) and $\hat F/\bar A$ to $\Delta p^*$, so the pressure jump that balances the loss is a stationary wave, like the hydrostatic jump. $K=0$ is the default and changes nothing.
 
 **Rusanov** is available as `dissipation::rusanov`, with $d=\bar A s M_c\,\Delta w^*$. It is robust and intended as the basis for the low-order fallback.
 
@@ -129,6 +131,7 @@ rounding bound γ_n. They feed `stdg/solver/scaling.hpp` (PLAN.md D17, ADR 0017)
 Each kernel is written once, templated on the scalar type. `dual<n>` (forward mode) propagates exact derivatives through the rational algebra. The EOS contributes its analytic partials through `chain2`, and IF97 surrogates will supply exact coefficient derivatives the same way. Branches ($|\cdot|$, min, max, Harten) are differentiated on the active branch, as T1 C10 requires.
 
 - `flux_jacobian` and `nonconservative_jacobian` are $3\times3$.
+- `dual` also provides `log`, `exp` and `pow` (real exponent), used by the friction factor.
 - `fluctuation_jacobian` returns $\partial D^\mp/\partial q_{L,R}$, used for the face couplings of the line-solve preconditioner.
 
 All of these are checked against fourth-order finite differences.

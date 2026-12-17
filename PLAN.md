@@ -109,6 +109,7 @@ The theory manual is written ahead of / alongside the layer that implements it a
 | T4 | Point kinetics, ANS-5.1 decay heat, I/Xe and Pm/Sm in time-DG: stability, positivity, accuracy, feedback Jacobians | L2b |
 | T5 | Radial conduction in Chebyshev DG: $r$-weighted forms, regularity at $r=0$, wall coupling, conjugate interface conditions | L5a |
 | T6 | Junctions and critical flow for n-phase BN (path-conservative junction Riemann problem, choking) | L6 |
+| T9 | Wall boiling, two-phase wall friction and interphase closures for BN: three wall heat channels with the wall evaporation process, nucleate boiling law (Gorenflo at M2, D36), saturation cap, per-phase wall friction with multiplier Φ (D36), drag and interphase heat and mass transfer in the T2 form, separator rule; entropy, smoothness and vanishing-phase proofs | L3, L4, WP-CLOS, WP-HS, WP-VOL2, M2 |
 
 ## 4. Open benchmark items (decided by data, not upfront)
 
