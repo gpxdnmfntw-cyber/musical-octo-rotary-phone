@@ -126,7 +126,9 @@ STDG_TEST(krylov_budget_refreshes_stale_factors) {
   sv::KinsolOptions o;
   o.reuse.hold = true;
   o.reuse.krylov_budget = 1;
-  o.eta_constant = 1e-12;  // force accurate linear solves, so that stale factors need iterations
+  // D16 override, reason: a mechanism test. A tight constant forcing term makes a linear solve on
+  // stale factors need more than one GMRES iteration, so that the budget is reached.
+  o.eta_constant = 1e-12;
   sv::KinsolSolver kin(ctx, s.problem(), o);
   std::vector<real> u(uz(s.n), 0.0);
   auto r = kin.solve(u);
@@ -150,6 +152,8 @@ STDG_TEST(failure_on_held_factors_is_repeated_with_a_fresh_setup) {
   s.q = 0.0;
   sv::KinsolOptions o;
   o.reuse.hold = true;
+  // D16 override, reason: a mechanism test. One GMRES and one Newton iteration make a solve on
+  // held factors of another system fail, and one on fresh exact factors converge.
   o.krylov_max_dim = 1;
   o.krylov_max_restarts = 0;
   o.max_iterations = 1;
