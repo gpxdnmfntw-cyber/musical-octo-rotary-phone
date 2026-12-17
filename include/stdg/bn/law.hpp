@@ -105,7 +105,26 @@ public:
       : eos(std::move(e)), options(o), relax(r) {}
 
   // ------------------------------------------------------------------ status
+  /// Status of q, the shared type of PLAN.md D19 (ADR 0019 §2): the SystemLaw member of the
+  /// status channel (D27 ruling 8).
   [[nodiscard]] eos_status status(const vec& q, const aux& a) const { return to_primitive(eos, q, a[0]).status; }
+  /// The hard conditions of D19 that are linear in q, l_i(q) = w . q + c > 0 (used by the
+  /// PAD certificates of the subcell fallback, stdg/dg/system_subcell.hpp): i < n: alpha_i
+  /// (alpha_0 = 1 - sum_l alpha_l); i >= n: the partial mass A alpha_k rho_k of phase i - n.
+  static constexpr std::size_t n_positive = 2 * n;
+  [[nodiscard]] static std::pair<vec, real> positive_functional(std::size_t i) {
+    vec w{};
+    real c = 0;
+    if (i == 0) {
+      c = 1;
+      for (std::size_t l = 1; l < n; ++l) w[index_alpha(l)] = -1;
+    } else if (i < n) {
+      w[index_alpha(i)] = 1;
+    } else {
+      w[index_u(n, i - n, 0)] = 1;
+    }
+    return {w, c};
+  }
   [[nodiscard]] bool admissible(const vec& q, const aux& a) const {
     return status(q, a) != eos_status::invalid;
   }

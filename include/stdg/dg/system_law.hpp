@@ -19,9 +19,13 @@
 //                                      difference (T1 C6); D^- goes to the left element
 //   source(q, a)                       S (only if has_source)
 //   max_speed(q, a)                    spectral-radius bound (diagnostics, CFL)
-//   admissible(q, a)                   false if q is outside the domain of the law (status
-//                                      channel: the slab turns it into a recoverable
-//                                      residual failure, CallbackStatus::inadmissible)
+//   status(q, a)                       the status of q, the shared type stdg::eos_status of
+//                                      PLAN.md D19 (ADR 0019 §2; D27 ruling 8): in_table,
+//                                      extended (admissible, counted and reported) or invalid
+//                                      (outside the domain of the law: the slab turns it into a
+//                                      recoverable residual failure, CallbackStatus::inadmissible).
+//                                      Faces keep the `valid` flag of FluctuationPair /
+//                                      FluctuationJacobian (D27 ruling 8)
 //   magnitude(q, a)                    magnitude U of each unknown at q (PLAN.md D17: the
 //                                      solver's u_scale = 1/U; Euler: A rho (1, c, c^2))
 //   L::pointwise_operation_count       optional static: declared operation count of the
@@ -86,7 +90,7 @@ concept SystemLawBase = requires(const L& law, const svec<L::m>& q, const svec<L
   { law.fluctuations(q, q, a, a) } -> std::same_as<FluctuationPair<L::m>>;
   { law.fluctuation_jacobian(q, q, a, a) } -> std::same_as<FluctuationJacobian<L::m>>;
   { law.max_speed(q, a) } -> std::convertible_to<real>;
-  { law.admissible(q, a) } -> std::convertible_to<bool>;
+  { law.status(q, a) } -> std::same_as<eos_status>;
   { law.magnitude(q, a) } -> std::same_as<svec<L::m>>;
 };
 

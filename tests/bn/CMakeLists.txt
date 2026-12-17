@@ -7,4 +7,9 @@ stdg_add_test(test_bn_surrogate SOURCES test_bn_surrogate.cpp LIBS stdg_if97 LAB
 # bn::law in the space-time DG slab of WP L1-B (SystemSlab, KINSOL).
 if(TARGET stdg::sundials)
   stdg_add_test(test_bn_system_slab SOURCES test_bn_system_slab.cpp LIBS stdg::dg LABELS bn)
+  # WP-L3 gate tests (issue #91, docs/gates/L3.md): BN in the slab with relaxation, the subcell
+  # fallback (PAD) and the status channel.
+  foreach(t IN ITEMS test_l3_subcell)
+    stdg_add_test(${t} SOURCES ${t}.cpp LIBS stdg::dg LABELS bn l3)
+  endforeach()
 endif()
