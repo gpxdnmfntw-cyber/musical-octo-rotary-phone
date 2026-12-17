@@ -21,7 +21,7 @@ namespace {
 constexpr std::size_t N = 2;
 using Net = jct::EulerNetwork<euler::ideal_gas, N>;
 
-// Closed network without gravity: loop V1 -> P1 -> J (direct) -> P2 -> V2 -> P4 -> V3 -> P5 ->
+// Closed network without gravity: loop V1 -> P1 -> J (junction, V=) -> P2 -> V2 -> P4 -> V3 -> P5 ->
 // V1, branch J -> P3 -> V3, closed stub P6 at V2. Area changes at every node, form losses.
 const char* closed_net = R"(stdg-net 1
 gravity 0 0 0
@@ -70,14 +70,15 @@ pipe P6
   elements 2
 endpipe
 volume V1 V=0.2 P5:end k_in=0.3 P1:start k_out=0.5
-junction J P1:end P2:start k=0.2 P3:start k_in=0.4 k_out=0.7
+junction J V=0.1 P1:end P2:start k=0.2 P3:start k_in=0.4 k_out=0.7
 volume V2 V=0.3 P2:end P4:start P6:start
 volume V3 V=0.25 P3:end P4:end k=1.1 P5:start
 wall W P6:end
 )";
 
 // Open network with gravity and every component: reservoir open end, massflow inlet, pump
-// placeholder, direct junction, volume nodes at offset elevations, critical-flow junction.
+// placeholder (a volume node), direct junction (V = 0, NetworkOptions::direct_junctions), volume
+// nodes at offset elevations, critical-flow junction.
 const char* open_net = R"(stdg-net 1
 gravity 0 0 -9.80665
 pipe A
@@ -124,7 +125,7 @@ pipe G
 endpipe
 reservoir R A:start p=1.02e5 T=300
 volume V1 V=0.2 z=0.6 A:end k_in=0.3 B:start k_out=0.5 G:end
-pump PU B:end C:start dp=2000
+pump PU V=0.05 B:end C:start dp=2000
 junction J C:end D:start k=0.2 F:start
 massflow M D:end mdot=-0.3 T=290
 volume V2 V=0.3 z=0.4 F:end
@@ -188,6 +189,7 @@ STDG_TEST(jacobian_open_network_all_components) {
       },
       5e4, 2e5, 2e5, 5e5, 10, 10));
   opt.critical_flow.push_back({"V2", 0.01, 0.7, gc, [](real) { return 0.5e5; }, [](real) { return 1.0; }});
+  opt.direct_junctions = true;
   Net nt(net, euler::ideal_gas{1.4}, opt);
   STDG_CHECK(nt.node(nt.node_index("PU")).model == jct::NodeModel::pump);
   STDG_CHECK(nt.node(nt.node_index("J")).model == jct::NodeModel::direct);
@@ -233,6 +235,7 @@ STDG_TEST(conservation_open_network_mass) {
   auto gc = std::make_shared<jct::ChebyshevSurface>(
       jct::ChebyshevSurface::interpolate([](real p0, real) { return 1e-3 * p0; }, 5e4, 2e5, 2e5, 5e5, 4, 4));
   opt.critical_flow.push_back({"V2", 0.01, 0.7, gc, [](real) { return 0.5e5; }, [](real) { return 1.0; }});
+  opt.direct_junctions = true;
   Net nt(net, euler::ideal_gas{1.4}, opt);
   const real gamma = solver::rounding_bound(static_cast<long>(Net::operation_count()));
   const auto X = random_state(nt, 7, 0.1);
@@ -362,6 +365,36 @@ STDG_TEST(multiplicity_equals_explicit_tubes) {
         std::span<const real>(RE).subspan(E.node(j).offset, E.node(j).size));
   std::printf("  multiplicity 3 vs 3 explicit tubes: max row difference %.2e (rows up to %.2e)\n", err, ref);
   STDG_CHECK(err <= solver::rounding_bound(4) * ref);  // node sums over <= 4 ports
+}
+
+// D17 (ADR 0017): the node energy magnitude is rho_J c_J^2, independent of the zero of the
+// internal energy (PR #150 review B1). Stiffened water at 15.5 MPa with q = 0 and with q at
+// 0.999 of -(p + gamma p_inf)/((gamma - 1) rho), where |rho e| is 3500 times smaller.
+STDG_TEST(node_energy_magnitude_is_rho_c2) {
+  using W = jct::EulerNetwork<euler::stiffened_gas, N>;
+  const auto net = build(closed_net);
+  const real rho = 745, p = 15.5e6;
+  euler::stiffened_gas a{}, b{};
+  b.q = -0.999 * (p + b.gamma * b.p_inf) / ((b.gamma - 1) * rho);
+  const real rc2 = a.gamma * (p + a.p_inf);  // rho c^2
+  std::vector<std::vector<real>> M;
+  for (const auto& eos : {a, b}) {
+    W nt(net, eos);
+    nt.set_initial([&](std::size_t, real, const dg::svec<2>& f) { return euler::to_conservative(eos, rho, 0.0, p, f[0]); },
+                   [&](std::size_t) { return std::array<real, 2>{rho, p}; });
+    nt.set_dt(0.01);
+    M.emplace_back(nt.size());
+    nt.magnitude(M.back());
+    real worst = 0;
+    std::size_t rows = 0;
+    for (const auto& nd : nt.nodes())
+      for (std::size_t k = 0; k < nd.s1 && nd.size > 0; ++k, ++rows)
+        worst = std::max(worst, std::abs(M.back()[nd.offset + nd.s1 + k] - rc2) / rc2);
+    std::printf("  q = %.4e J/kg: node energy magnitude vs rho c^2 = %.4e: max relative difference %.1e (%zu rows)\n",
+                eos.q, rc2, worst, rows);
+    STDG_CHECK(rows > 0 && worst <= 1e-12);
+  }
+  STDG_CHECK(M[0].size() == M[1].size());
 }
 
 STDG_TEST(face_area_jump_is_rejected) {

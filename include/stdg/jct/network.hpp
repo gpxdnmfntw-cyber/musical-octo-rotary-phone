@@ -9,12 +9,16 @@
 //    pump or open end is a *port* (SystemSlab::set_port), an end at a wall or massflow
 //    boundary keeps the single-pipe BoundaryCondition of L1-B;
 //  * every node with a state one contiguous group (the border of the network matrix):
-//      volume (V > 0)    rho_J, E_J = rho_J e_J: degree-N series in tau (T6 Def 4.1(iii)),
-//      direct (V = 0)    rho_J, E_J: nodal values at the gt = Mt+1 padded tau-nodes,
-//                        rows collocated there (T6 Def 4.1, V = 0; singular at zero
-//                        throughput, Prop 3.7: kept for `junction` statements of stdg-net 1),
-//      pump placeholder  as direct, with the pressure rise dp(t) in row (M) of the discharge
-//                        port (until WP-PUMP, PR #114, is merged),
+//      volume (V > 0)    rho_J, E_J = rho_J e_J: degree-N series in tau (T6 Def 4.1(iii));
+//                        `volume` statements, and `junction` statements with V= (T6
+//                        decision 1: a node carries its physical volume),
+//      pump placeholder  a volume node (T6 §8.4: a pump is a volume node, V= required), with
+//                        the pressure rise dp(t) in row (M) of the discharge port (until the
+//                        WP-PUMP model, PR #114, is coupled),
+//      direct (V = 0)    rho_J, E_J: nodal values at the gt = Mt+1 padded tau-nodes, rows
+//                        collocated there (T6 Def 4.1 with V = 0). Singular at zero
+//                        throughput (Prop 3.7 (b)): only for a `junction` without V= when
+//                        NetworkOptions::direct_junctions is set (verification at flow),
 //    then per critical-flow junction of a volume node its flux g (degree-N series). An open
 //    end (reservoir/outflow, D18 (i)) has no unknowns.
 // Rows: the node balances and the critical-flow rows. Volume-node balances (T6 (3.3),
@@ -47,8 +51,8 @@
 // admissible star state, throws dg::InadmissibleState; the stepper maps it to
 // solver::CallbackStatus::inadmissible.
 //
-// Scaling (D17): magnitude() gives U per unknown (pipes: SystemSlab; node: |rho_J|, |E_J|,
-// rho_J c_J for g); with precond::SlabScaling (T from the assembled Jacobian, B from the
+// Scaling (D17, ADR 0017): magnitude() gives U per unknown (pipes: SystemSlab; node: rho_J
+// for the mass, rho_J c_J^2 for the energy E_J, rho_J c_J for g); with precond::SlabScaling (T from the assembled Jacobian, B from the
 // predictor residual over residual_groups()) and operation_count() the stepper of solve.hpp
 // sets the KINSOL scales. KINSOL defaults (D16).
 
@@ -115,6 +119,10 @@ struct NetworkOptions {
   /// Area jumps at element faces inside a pipe are rejected (T6 §2.3 rule: a flowing area
   /// change is a two-port node); true admits them for verification at rest only.
   bool allow_face_area_jumps = false;
+  /// A `junction` statement needs V= and is a volume node (T6 decision 1, §8.4; #68 item 1).
+  /// true admits a junction without V= as a direct junction (V = 0), which is singular at zero
+  /// throughput (T6 Prop 3.7 (b)): for verification of the junction relations at flow only.
+  bool direct_junctions = false;
   std::vector<CriticalFlowSpec> critical_flow;
 };
 
@@ -154,7 +162,7 @@ public:
     std::vector<Port> ports;
     std::vector<Cfj> cfj;
     std::size_t size = 0, offset = 0, index = 0;  ///< unknowns, global offset, NetworkMatrix node
-    std::size_t s1 = 0;                           ///< n1 (volume) or gt (direct, pump)
+    std::size_t s1 = 0;                           ///< n1 (volume, pump) or gt (direct)
     std::array<real, 2> prev{};                   ///< rho_J, E_J at the end of the previous slab
     std::function<real(real)> p_res, rho_res;     ///< open end: reservoir data
     std::function<real(real)> dp;                 ///< pump placeholder
@@ -216,6 +224,11 @@ public:
     }
     return g;
   }
+  /// A node whose state is a degree-N series with a balance over its volume: `volume`, a
+  /// `junction` with V=, and the pump placeholder (T6 §8.4).
+  [[nodiscard]] static bool is_volume(const NodeRec& nd) noexcept {
+    return nd.model == NodeModel::volume || nd.model == NodeModel::pump;
+  }
   [[nodiscard]] real time() const noexcept { return t_; }
   [[nodiscard]] real dt() const noexcept { return dt_; }
   void set_dt(real dt) {
@@ -270,7 +283,7 @@ public:
     for (const auto& nd : nodes_) {
       if (nd.size == 0) continue;
       auto u = U.subspan(nd.offset, nd.size);
-      if (nd.model == NodeModel::volume) {
+      if (is_volume(nd)) {
         u[0] = nd.prev[0];
         u[n1] = nd.prev[1];
       } else if (nd.model != NodeModel::open_end) {
@@ -294,7 +307,7 @@ public:
       for (std::size_t i = 0; i < nd.ports.size(); ++i) nd.star_prev[i] = loc.star[i][0];  // tau-node 0: tau = +1
       if (nd.size == 0) continue;
       const auto u = U.subspan(nd.offset, nd.size);
-      if (nd.model == NodeModel::volume) {
+      if (is_volume(nd)) {
         nd.prev = {end_value(u.subspan(0, n1)), end_value(u.subspan(n1, n1))};
       } else if (nd.model != NodeModel::open_end) {
         nd.prev = {u[0], u[gt]};  // tau-node 0 is tau = +1
@@ -450,13 +463,16 @@ public:
     for (const auto& nd : nodes_) {
       if (nd.size == 0) continue;  // open ends have no unknowns
       auto u = Umag.subspan(nd.offset, nd.size);
+      // ADR 0017: U = rho (1, c, c^2) for mass, momentum and energy. The energy scale is rho
+      // c^2, not |rho e|: e has an EOS-dependent zero (q of the stiffened gas, the IF97 zero),
+      // so |rho e| is arbitrary and can vanish.
       const real rho = nd.prev[0], rhoE = nd.prev[1];
       const real p = th_.pressure(rho, rhoE);
       const real c2 = th_.sound_speed2(rho, p);
       const real c = c2 > 0 ? std::sqrt(c2) : 0.0;
       for (std::size_t k = 0; k < nd.s1; ++k) {
         u[k] = std::abs(rho);
-        u[nd.s1 + k] = std::abs(rhoE);
+        u[nd.s1 + k] = std::abs(rho) * c2;
       }
       for (const auto& cf : nd.cfj)
         for (std::size_t n = 0; n < n1; ++n) u[cf.off + n] = std::abs(rho) * c;
@@ -482,7 +498,7 @@ public:
       t[1] += mult_[p] * s[2];
     }
     for (const auto& nd : nodes_)
-      if (nd.model == NodeModel::volume) {
+      if (is_volume(nd)) {
         t[0] += nd.volume * nd.prev[0];
         t[1] += nd.volume * nd.prev[1];
       }
@@ -506,7 +522,7 @@ public:
     for (const auto& nd : nodes_) {
       if (nd.ports.empty() && nd.size == 0) continue;
       const auto r = R.subspan(nd.offset, nd.size);
-      if (nd.model == NodeModel::volume) {
+      if (is_volume(nd)) {
         for (std::size_t n = 0; n < n1; ++n) {
           t[0] += nd.volume * w[n] * r[n];
           t[1] += nd.volume * w[n] * r[n1 + n];
@@ -714,7 +730,7 @@ private:
     const auto times = node_times();
     const bool has_state = nd.model == NodeModel::volume || nd.model == NodeModel::direct || nd.model == NodeModel::pump;
     expects(has_state || nd.model == NodeModel::open_end, "EulerNetwork: node without a junction model");
-    const bool series = nd.model == NodeModel::volume;
+    const bool series = is_volume(nd);
     // Node balance integrands at the tau-nodes with their derivative rows.
     std::vector<std::array<real, 2>> G(gt, {0.0, 0.0});
     std::vector<real> dG;  // [k][field][col]
@@ -892,7 +908,7 @@ private:
           }
         }
     } else {
-      // Direct junction / pump placeholder: balances collocated at the tau-nodes.
+      // Direct junction: balances collocated at the tau-nodes.
       for (std::size_t fld = 0; fld < 2; ++fld)
         for (std::size_t k = 0; k < gt; ++k) {
           const std::size_t row = fld * gt + k;
@@ -972,9 +988,25 @@ private:
           nd.volume = n.volume;
           expects(n.volume > 0, "EulerNetwork: volume node needs V > 0");
           break;
-        case net::NodeKind::junction: nd.model = NodeModel::direct; break;
+        case net::NodeKind::junction:
+          if (n.volume > 0) {
+            nd.model = NodeModel::volume;
+            nd.volume = n.volume;
+          } else if (opt_.direct_junctions) {
+            nd.model = NodeModel::direct;
+          } else {
+            throw contract_violation("EulerNetwork: junction '" + n.name +
+                                     "' needs V=<m3>: a junction is a volume node (T6 decision 1, §8.4); a V = 0 "
+                                     "junction is singular at zero throughput (T6 Prop 3.7 (b)). "
+                                     "NetworkOptions::direct_junctions admits it for verification at flow");
+          }
+          break;
         case net::NodeKind::pump:
           nd.model = NodeModel::pump;
+          nd.volume = n.volume;
+          if (!(n.volume > 0))
+            throw contract_violation("EulerNetwork: pump '" + n.name +
+                                     "' needs V=<m3>: a pump is a volume node (T6 §8.4)");
           nd.dp = series_fn(n.params.at("dp"));
           break;
         case net::NodeKind::reservoir:
@@ -1051,7 +1083,7 @@ private:
     std::size_t idx = 0;
     for (auto& nd : nodes_) {
       if (nd.model == NodeModel::boundary) continue;
-      nd.s1 = nd.model == NodeModel::volume ? n1 : gt;
+      nd.s1 = is_volume(nd) ? n1 : gt;
       std::size_t sz = nd.model == NodeModel::open_end ? 0 : 2 * nd.s1;
       for (auto& c : nd.cfj) {
         c.off = sz;

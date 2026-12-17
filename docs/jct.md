@@ -23,13 +23,18 @@ D15 (Chebyshev only), D16 (KINSOL defaults), D17 (scaling), D18 (break flow), D1
 | `stdg-net 1` statement | Model | Unknowns per slab |
 |---|---|---|
 | `volume V= [z=]` | volume node, T6 Def 4.1(iii) | `rho_J`, `E_J = rho_J e_J`: degree-N series in tau |
-| `junction` | direct junction, V = 0 (T6 Def 4.1 with V = 0) | `rho_J`, `E_J` at the gt = 2N+2 padded tau-nodes |
-| `pump c_s c_d dp=` | placeholder: direct junction with the pressure rise `dp(t)` in row (M) of the discharge port | as direct |
+| `junction V=` | volume node (T6 decision 1: a node carries its physical volume; #68 item 1) | as volume |
+| `pump V= c_s c_d dp=` | placeholder: volume node (T6 §8.4: "a pump is a volume node; a volume is required") with the pressure rise `dp(t)` in row (M) of the discharge port | as volume |
+| `junction` without `V=`, with `NetworkOptions::direct_junctions` | direct junction, V = 0 (T6 Def 4.1 with V = 0), for verification at flow only | `rho_J`, `E_J` at the gt = 2N+2 padded tau-nodes |
 | `reservoir p= T=`, `outflow p= T=` | open end, D18 (i) | none |
 | `wall`, `massflow mdot= T=` | the L1-B boundary conditions `EulerWall`, `EulerMassFlowInlet` | none |
 | `NetworkOptions::critical_flow` | critical-flow junction from a volume node to a reservoir, D18 (ii) | flux `g`: degree-N series in tau |
 | valve on a connection | rejected (T6 §8.2, #68 item 4) | |
 
+A `junction` or `pump` without `V=` is rejected: a V = 0 node is singular at zero throughput
+(T6 Prop 3.7 (b)), which a simulator meets at every start-up, pump trip and coast-down (see
+§2, Node balances). The volume is an input (T6 §8.4); `app/apr1400/primary.net` gives the RCPs
+their water volume (3.26 m^3, plant.kv) and JSURGE an assumed one (not public, flagged there).
 The pump placeholder stands in for the homologous pump of WP-PUMP (PR #114) and carries no
 shaft work into the energy balance. Reservoir and outflow statements give a temperature;
 `NetworkOptions::density_from_temperature(p, T)` supplies the density until the EOS has a
@@ -88,10 +93,14 @@ KINSOL's line search backtracked on almost every Newton step (a reservoir opened
 at rest: 200 iterations without convergence; condensed: 4 Newton iterations per slab).
 
 **Node balances.** Volume node (T6 (3.3)): `L_tau Y - l^- Y_prev - (dt/2V) Pi_N W_Mt [sum of
-port inflows + critical-flow inflows] = 0`, Y = (rho_J, E_J). Direct junction and pump
-placeholder: the sums collocated at the padded tau-nodes. A direct junction is singular at
-zero throughput (T6 Prop 3.7 (b)): at rest the preconditioner's LU fails; give a volume where
-the flow can stop.
+port inflows + critical-flow inflows] = 0`, Y = (rho_J, E_J); this holds for `volume`,
+`junction V=` and the pump placeholder. Direct junction (verification only): the sums
+collocated at the padded tau-nodes. A direct junction is singular at zero throughput (T6
+Prop 3.7 (b)): near rest the Schur block of the preconditioner is nearly singular (no zero
+pivot, so the LU does not fail) and GMRES does the work. `app/apr1400/primary.net` at
+hydrostatic rest, pumps off, pressurizer +1 bar, dt = 0.05 s, first slab: with the four RCPs
+and JSURGE as V = 0 nodes 6 Newton, 902 Krylov, 23 F evaluations; as volume nodes 3 Newton,
+3 Krylov, 4 F evaluations (`test_jct_apr1400`, PR #150 review B2).
 
 **Critical-flow junction** (D18 (ii), T6 Def 6.7(iv), Prop 6.8):
 `mid(g + C_D G_c(Y_R), [v^ g|g|/(2 C_D^2) - (p_J - p_R)]/c_J, g - C_D G_c(Y_J)) = 0` with the
@@ -109,7 +118,10 @@ open end has no unknowns and only adds to the end element. Couplings are stored 
 (`LowRank` of rank b with identity right factor). Kernels are differentiated with
 `euler::dual` (branches frozen, T1 C10) and checked against complex steps.
 
-D17: `magnitude()` gives U (pipes: SystemSlab; nodes: |rho_J|, |E_J|, rho_J c_J for g),
+D17: `magnitude()` gives U (pipes: SystemSlab; nodes: rho_J for the mass, rho_J c_J^2 for
+the energy E_J, rho_J c_J for g; ADR 0017 sets U = A alpha rho (1, c, c^2) for mass, momentum
+and energy, and a node has no area. Not |rho_J e_J|: e has an EOS-dependent zero, the q of the
+stiffened gas or the IF97 zero, so |rho e| is arbitrary and can vanish),
 `residual_groups()` the groups of B (pipe rows per pipe and component as in
 `precond::network_residual_groups`, node rows per node and field), `operation_count()` n of
 gamma_n. `NetworkStepper` computes `precond::SlabScaling` at every slab start and equilibrates
@@ -131,24 +143,27 @@ rounding), not chosen tolerances.
 | `test_jct_kernels` | port rows, flux, inflow, dM/dK: dual vs complex step (gas and water, both orientations, both flow signs, pump dp, open end both branches) | 1.2e-15 |
 | | critical-flow row: dual vs complex step; root vs the clamp formula of Prop 6.8 | 2.5e-16; 4.8e-16 |
 | | T6 Prop 3.4(a) transparent two-port, Prop 3.4(b) nozzle invariants, Prop 3.5 scattering matrix at rest | round-off |
-| `test_jct_network` | exact Jacobian vs differences, all columns, closed network (volume, direct, losses) and open network (gravity, pump, open end, massflow, wall, critical flow) | max \|J - D\| / uncertainty 2.1e-2, 1.1e-2 (a 1e-7 relative error in J gives 3e3) |
+| `test_jct_network` | exact Jacobian vs differences, all columns, closed network (volume, junction with V=, losses) and open network (gravity, pump, direct junction, open end, massflow, wall, critical flow) | max \|J - D\| / uncertainty 2.4e-2, 1.4e-2 (a 1e-7 relative error in J gives 3e3) |
 | | mass and energy: change of totals = residual totals at random states | 1e-16 relative (energy without gravity) |
 | | dR/dK (D33) vs differences in K | 1.2e-2 of the uncertainty |
 | | multiplicity 3 = three explicit tubes, row by row | 0 |
+| | node energy magnitude = rho_J c_J^2 for stiffened water with q = 0 and with q near -(p + gamma p_inf)/((gamma-1) rho) (D17, ADR 0017) | 0 |
 | | D19 status; face area jump rejected | |
-| `test_jct_wellbalanced` | hydrostatic rest with area changes at every node, nodes 4.9 m^2/s^2 off their pipe ends in phi, a direct junction, a dead-end volume, a stub of another density at a wall | max \|R_i\| / (gamma_n T) = 1.05e-2; KINSOL march: \|u\| <= 8.7e-14 m/s |
-| `test_jct_split` | T-junction and two-junction manifold: closed form (nested bisection with ideal-gas formulas) is the discrete steady state | 1.2e-2, 2.2e-2 of gamma_n T |
+| `test_jct_wellbalanced` | hydrostatic rest with area changes at every node, nodes 4.9 m^2/s^2 off their pipe ends in phi, a junction with V=, a dead-end volume, a stub of another density at a wall | max \|R_i\| / (gamma_n T) = 1.05e-2; KINSOL march: \|u\| <= 8.7e-14 m/s |
+| `test_jct_split` | T-junction and two-junction manifold (direct junctions, `direct_junctions`): closed form (nested bisection with ideal-gas formulas) is the discrete steady state | 1.2e-2, 2.2e-2 of gamma_n T |
 | | KINSOL march from a uniform-pressure flowing state converges to it | mass fluxes to 1.8e-13, 2.1e-12 |
 | `test_jct_kinsol` | natural circulation in a four-volume loop: 40 slabs, 2.95 Newton/slab, mass defect per slab 3.6e-16, flow up the light leg | |
 | | isentropic blowdown through a choked critical-flow junction vs the closed form rho(t) | 2.4e-11 (5 slabs), 9.4e-13 (10 slabs) |
 | | choked open end: uniform sonic state is the discrete steady state; in a march the exit star state is sonic above the outflow pressure | ||u*| - c*| = 0 |
-| `test_jct_apr1400` | `app/apr1400/primary.net` (18 pipes, 9 volumes, JSURGE, 4 pump placeholders; N = 4, stiffened water): residual finite, mass defect, exact Jacobian on all node columns and sampled pipe columns | defect 4e-19 relative; 5.0e-3 of the uncertainty |
+| `test_jct_apr1400` (label `slow`) | `app/apr1400/primary.net` (18 pipes, 9 volumes, JSURGE and 4 pump placeholders as volume nodes; N = 4, stiffened water): residual finite, mass defect, exact Jacobian on all node columns and sampled pipe columns | defect 4e-19 relative; 4.9e-3 of the uncertainty |
+| | first two slabs from hydrostatic rest (pumps off, pressurizer +1 bar, dt = 0.05 s) | 3 Newton and 3 Krylov, then 2 and 2 |
 
 The L1-E preconditioner tests (`tests/precond`) are unchanged and pass.
 
 ## 5. Limits and open points
 
-- A direct junction (V = 0) is singular at zero throughput (T6 Prop 3.7 (b)).
+- A direct junction (V = 0) is singular at zero throughput (T6 Prop 3.7 (b)); it is only
+  available through `NetworkOptions::direct_junctions`, for verification at flow.
 - The upwind switch of the star density at u* = 0 is a kink of the residual (the Jacobian
   takes the branch of the current sign); Newton converges through it in the tests, and the
   difference checks keep |u*| away from it.

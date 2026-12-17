@@ -443,6 +443,15 @@ STDG_TEST(error_messages_from_validation) {
                       "p must stay positive"));
   STDG_CHECK(contains(error_of(head + "volume V A:end A:start\n"), "volume 'V' needs V > 0"));
   STDG_CHECK(contains(error_of(head + "volume V A:end A:start V=1\nwall W A:end\n"), "already connected"));
+  // V= on a junction and a pump (WP-JCT: both are volume nodes, T6 §8.4); still > 0, not on a wall
+  {
+    const Network n = load_network(head + "junction J V=0.5 A:end A:start\n", "t.net");
+    STDG_CHECK(n.nodes[n.node_index("J")].volume == 0.5);
+    const Network m = load_network(head + "pump P V=0.25 A:end A:start dp=1e5\n", "t.net");
+    STDG_CHECK(m.nodes[m.node_index("P")].volume == 0.25);
+  }
+  STDG_CHECK(contains(error_of(head + "junction J V=0 A:end A:start\n"), "volume V must be > 0"));
+  STDG_CHECK(contains(error_of("stdg-net 1\nwall W V=1 A:end\n"), "attribute 'V' is not valid for wall"));
   // unknown valve, valve out of range
   STDG_CHECK(contains(error_of(head + "wall W1 A:end valve=Q\nwall W2 A:start\n"),
                       "t.net:7: unknown valve 'Q'"));
