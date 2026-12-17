@@ -1,8 +1,9 @@
 #pragma once
 // APR1400 primary loop, gate M1 (WP-S1, issue #89): primary side in single-phase liquid, with
-// the steam generator secondary side and the pressurizer imposed (PLAN.md D22,
-// docs/roadmap-dcd-steady.md). Targets and metric: app/apr1400/validation/steady-state.md
-// (D21, D23, D28). Decisions on the modelling choices: the design brief on issue #89 (D41).
+// the steam generator secondary side and the pressurizer imposed and the walls in their steady
+// limit (PLAN.md D22, docs/roadmap-dcd-steady.md, ADR 0069). Targets and metric:
+// app/apr1400/validation/steady-state.md (D21, D23, D28). Rulings on the modelling choices:
+// ADRs 0068 to 0072 (issue #89).
 //
 // The driver
 //   1. reads the plant data (app/apr1400/plant.kv) and the network (app/apr1400/primary.net)
@@ -62,9 +63,10 @@ private:
 
 // ------------------------------------------------------------------------- network
 
-/// Read primary.net and build it with one degree N for every pipe (WP-JCT: one N per network;
-/// the file declares 6 for the steam generator tubes and 4 elsewhere).
-[[nodiscard]] net::Network load_m1_network(const std::string& path, int degree);
+/// Read primary.net and build it with one degree N for every pipe (one degree per network
+/// solve, ADR 0066; the file declares 4 everywhere) and every h_max multiplied by
+/// `h_max_factor` (1: the mesh of the file; 1/2: the finer mesh of ADR 0071 s3, T8 R12).
+[[nodiscard]] net::Network load_m1_network(const std::string& path, int degree, real h_max_factor = 1);
 
 /// Volume of a pipe: multiplicity x the integral of A(s) over its elements, from the Chebyshev
 /// coefficients of the area (D15; exact for the stored series).
@@ -82,9 +84,10 @@ struct GeometryCheck {
   std::vector<std::pair<std::string, real>> copies;
 };
 
-/// G1-G8 of steady-state.md section 2.7 from the built network. Throws std::runtime_error if a
-/// pipe or node the mapping names is absent.
-[[nodiscard]] std::vector<GeometryCheck> geometry_checks(const net::Network& nw);
+/// G1-G8 of steady-state.md section 2.7 from the built network and, for the pressurizer (a
+/// pressure boundary of the M1 flow model, ADR 0070), its component volume in plant.kv.
+/// Throws std::runtime_error if a pipe or node the mapping names is absent.
+[[nodiscard]] std::vector<GeometryCheck> geometry_checks(const net::Network& nw, const PlantData& plant);
 
 // ------------------------------------------------------------------------- class C
 
@@ -93,8 +96,8 @@ struct CalibrationSite {
   std::string id;        ///< registry identifier (targets.json, D28)
   std::string equation;  ///< the target quantity that carries the equation
   std::string where;     ///< pipes, ports or nodes it acts on
-  std::string basis;     ///< ADR 0023 section, or the design brief point that is still open
-  real initial = 0;      ///< theta_0 of stage 1 (design brief B9, pending)
+  std::string basis;     ///< ADR 0023 / ADR 0071 section
+  real initial = 0;      ///< theta_0 of stage 1, a path input (ADR 0071 s6)
   bool sites_exist = false;  ///< every pipe and node it names is in the network
 };
 
@@ -115,13 +118,30 @@ struct Component {
 struct M1Options {
   std::string net_path;    ///< app/apr1400/primary.net
   std::string plant_path;  ///< app/apr1400/plant.kv
-  int degree = 4;          ///< N of every pipe (design brief B6, pending)
+  int degree = 4;          ///< N of every pipe, an input of the run (ADR 0066, ADR 0071 s3)
   /// User-supplied INAC 2015 homologous tables (D30, D31; data/pump/README.md); empty: absent.
   std::string pump_table;
+  /// Degree M of the homologous fit, the input of the M1 case (ADR 0071 s7, ruling B11); the
+  /// input report of ADR 0031 s8 also gives 2M = 256.
+  std::size_t pump_fit_order = 128;
+  /// Operating flow ratio v = Q/Q_R of the pump input report: the DCD state is at 91.7 % of
+  /// the rated flow (ADR 0023 E1, ADR 0031 E3).
+  real pump_flow_ratio = 0.917;
+  /// DCD reference state used by the case (steady-state.md s2.1): A3 pressurizer pressure (Pa),
+  /// A4 cold-leg and A5 hot-leg temperatures (K). A3 sets the reservoir of primary.net
+  /// (checked in input_checks); A4 to T_sat(A3) is the range of the stagnant-branch
+  /// temperatures U34, U35 (ADR 0070 s2).
+  real p_A3 = 15.513e6, T_A4 = 563.71, T_A5 = 597.04;
 };
 
-/// The components of the M1 model and whether this build has them.
+/// The components of the M1 model and whether this build has them. The owners are the pieces
+/// P1 to P7 of ADR 0068.
 [[nodiscard]] std::vector<Component> component_inventory(const net::Network& nw, const M1Options& opt);
+
+/// True if every component is available.
+[[nodiscard]] bool inventory_complete(const std::vector<Component>& c);
+/// The missing components, one per line ("  - name [supplied by]").
+[[nodiscard]] std::string missing_components(const std::vector<Component>& c);
 
 // ------------------------------------------------------------------------- plant data checks
 
@@ -131,17 +151,47 @@ struct InputCheck {
   real plant = 0, network = 0;
   /// |network - plant| / |plant|. Reported, not judged (D16): the relative size of the
   /// difference shows whether primary.net uses the plant.kv value, its rounding or another
-  /// value (the bypass area: design brief B4).
+  /// value.
   real relative = 0;
 };
 
-[[nodiscard]] std::vector<InputCheck> input_checks(const net::Network& nw, const PlantData& plant);
+/// plant.kv against primary.net, and the pressurizer reservoir of primary.net against its
+/// derivation from A3, IF97 and the level (ADR 0070 s1).
+[[nodiscard]] std::vector<InputCheck> input_checks(const net::Network& nw, const PlantData& plant,
+                                                   const M1Options& opt);
+
+// ------------------------------------------------------------------------- stagnant branches
+
+/// A declared stagnant branch (ADR 0070 s2): pipes and the dead-end node whose energy rows
+/// the network steady residual (P3, #168) replaces by the declared temperature.
+struct StagnantBranch {
+  std::string assumption;  ///< U34, U35 (steady-state.md s5)
+  std::vector<std::string> pipes, nodes;
+  real temperature = 0;    ///< K
+  real range_lo = 0, range_hi = 0;  ///< sensitivity range: A4 to T_sat(A3)
+  std::string basis;
+};
+
+/// SURGE at the reservoir temperature (U34) and UHP with UH at A5 (U35).
+[[nodiscard]] std::vector<StagnantBranch> stagnant_branches(const net::Network& nw, const M1Options& opt);
+
+// ------------------------------------------------------------------------- resolution
+
+/// Size of the network at one mesh (ADR 0071 s3: h_max and h_max/2).
+struct Resolution {
+  real h_max_factor = 1;
+  std::size_t elements = 0, tube_elements = 0, unknowns = 0;
+};
 
 // ------------------------------------------------------------------------- driver
 
 struct M1Run {
   net::Network network;
   std::size_t unknowns = 0;  ///< unknowns of one slab of the network as an EulerNetwork
+  std::vector<Resolution> resolutions;  ///< h_max and h_max/2 (ADR 0071 s3)
+  std::vector<StagnantBranch> stagnant;
+  /// Pump input report of ADR 0031 s8 at M and 2M (empty without a pump table).
+  std::string pump_input_report;
   std::vector<GeometryCheck> geometry;
   std::vector<CalibrationSite> calibration;
   std::vector<Component> components;

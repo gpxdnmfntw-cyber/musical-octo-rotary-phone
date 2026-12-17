@@ -2,40 +2,54 @@
 # executable, and its tests. The driver needs the steady-state driver (KINSOL) and the
 # network junctions (WP-JCT).
 if(TARGET stdg::steady AND TARGET stdg::precond_kinsol AND TARGET stdg::pump)
-  add_library(stdg_apr1400_m1 STATIC ${PROJECT_SOURCE_DIR}/app/apr1400/m1/m1.cpp)
+  add_library(stdg_apr1400_m1 STATIC ${PROJECT_SOURCE_DIR}/app/apr1400/m1/m1.cpp
+                                     ${PROJECT_SOURCE_DIR}/app/apr1400/m1/walls.cpp)
   target_include_directories(stdg_apr1400_m1 PUBLIC ${PROJECT_SOURCE_DIR}/app/apr1400/m1)
-  target_link_libraries(stdg_apr1400_m1 PUBLIC stdg stdg_net stdg::dg stdg::precond_kinsol stdg::steady stdg::pump)
+  target_link_libraries(stdg_apr1400_m1 PUBLIC stdg stdg_net stdg_if97 stdg::dg stdg::precond_kinsol stdg::steady
+                                               stdg::pump)
   add_executable(apr1400_m1 ${PROJECT_SOURCE_DIR}/app/apr1400/m1/main.cpp)
   target_link_libraries(apr1400_m1 PRIVATE stdg_apr1400_m1)
 
   stdg_add_test(test_apr1400_m1 SOURCES test_apr1400_m1.cpp LIBS stdg_apr1400_m1 LABELS apr1400)
   target_compile_definitions(test_apr1400_m1 PRIVATE STDG_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+  # The walls in their steady limit (ADR 0069): core heat rate, tube-wall series, stand-alone
+  # rod and wall solves on a stated trial state.
+  stdg_add_test(test_apr1400_m1_walls SOURCES test_apr1400_m1_walls.cpp LIBS stdg_apr1400_m1 LABELS apr1400)
 
-  # The M1 case: runs the driver and asserts the D24 certificate (WP-SS). The results file
-  # goes to the build directory for the checker test below.
+  # The M1 case. test_apr1400_m1_gate runs the driver, writes the results file to the build
+  # directory and asserts the D24 certificate (WP-SS); test_apr1400_m1_checker runs the WP-ACC
+  # checker (PR #111) on that file for gate M1 and asserts exit status 0. Both are skipped
+  # without the user's pump table (exit 77, as test_pump_inac; ADR 0072 s6).
   set(STDG_PUMP_INAC_FILE "" CACHE FILEPATH
       "User-supplied transcription of the INAC 2015 homologous tables (data/pump/README.md)")
+  find_package(Python3 COMPONENTS Interpreter QUIET)
+  set(_m1_python python3)
+  if(Python3_FOUND)
+    set(_m1_python ${Python3_EXECUTABLE})
+  endif()
   set(_m1_results ${CMAKE_CURRENT_BINARY_DIR}/m1_results.json)
-  stdg_add_test(test_apr1400_m1_gate SOURCES test_apr1400_m1_gate.cpp LIBS stdg_apr1400_m1 LABELS slow)
+  add_executable(test_apr1400_m1_gate test_apr1400_m1_gate.cpp)
+  target_link_libraries(test_apr1400_m1_gate PRIVATE stdg stdg_apr1400_m1)
+  target_include_directories(test_apr1400_m1_gate PRIVATE ${PROJECT_SOURCE_DIR}/tests)
   target_compile_definitions(test_apr1400_m1_gate PRIVATE STDG_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
-                             STDG_M1_RESULTS="${_m1_results}" STDG_PUMP_INAC_FILE="${STDG_PUMP_INAC_FILE}")
-  set_tests_properties(test_apr1400_m1_gate PROPERTIES FIXTURES_SETUP apr1400_m1_results)
-  # Strict expected failure (D40 section 2) until the model components listed by the driver
-  # exist: WP-SS network residual (design brief A1 on #89), sources in network pipes (A2,
-  # #119/#130), the pump node (#68), the IF97 EOS in the junctions (#125). Pending the ruling
-  # on #89 (design brief B10) that D40 section 2 item 5 requires. A pass fails the run, so
-  # the marker has to be removed when the components arrive.
-  set_tests_properties(test_apr1400_m1_gate PROPERTIES WILL_FAIL TRUE)
+                             STDG_M1_RESULTS="${_m1_results}" STDG_PUMP_INAC_FILE="${STDG_PUMP_INAC_FILE}"
+                             STDG_PYTHON="${_m1_python}")
 
-  # The gate verdict is the WP-ACC checker's (PR #111, D16, D28): run it on the results file
-  # once the checker is in the tree.
-  set(_acc ${PROJECT_SOURCE_DIR}/app/apr1400/validation/acceptance.py)
-  if(EXISTS ${_acc})
-    find_package(Python3 COMPONENTS Interpreter)
-    if(Python3_FOUND)
-      add_test(NAME test_apr1400_m1_checker COMMAND ${Python3_EXECUTABLE} -I ${_acc} ${_m1_results} --gate M1)
-      set_tests_properties(test_apr1400_m1_checker PROPERTIES LABELS "apr1400;slow"
-                           FIXTURES_REQUIRED apr1400_m1_results WILL_FAIL TRUE)
-    endif()
+  # Strict expected-failure marker of ADR 0072 (issue #89; ADR 0040 s2), one line: the flag
+  # makes each test fail if and only if the driver's component inventory is incomplete (for
+  # the checker test also: acceptance.py not in the tree), so the marker never hides a failed
+  # solve. It waits for P1 (#166), P2 (#167), P3 (#168) and P6 (#125, the L2 gate) of
+  # ADR 0068 and for PR #111. Remove this line when the inventory is complete; M1 does not
+  # close while it exists (ADR 0072 s7).
+  set(_m1_marker --marker-adr0072)
+
+  add_test(NAME test_apr1400_m1_gate COMMAND test_apr1400_m1_gate ${_m1_marker})
+  add_test(NAME test_apr1400_m1_checker COMMAND test_apr1400_m1_gate --checker ${_m1_marker})
+  set_tests_properties(test_apr1400_m1_gate PROPERTIES LABELS "apr1400;slow" SKIP_RETURN_CODE 77
+                       FIXTURES_SETUP apr1400_m1_results)
+  set_tests_properties(test_apr1400_m1_checker PROPERTIES LABELS "apr1400;slow" SKIP_RETURN_CODE 77
+                       FIXTURES_REQUIRED apr1400_m1_results)
+  if(_m1_marker)
+    set_tests_properties(test_apr1400_m1_gate test_apr1400_m1_checker PROPERTIES WILL_FAIL TRUE)
   endif()
 endif()

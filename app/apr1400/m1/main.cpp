@@ -1,7 +1,7 @@
 // Command-line driver of gate M1 (WP-S1, issue #89).
 //
 //   apr1400_m1 --net app/apr1400/primary.net --plant app/apr1400/plant.kv --out results.json
-//              [--pump-table FILE] [--degree 4]
+//              [--pump-table FILE] [--degree 4] [--pump-fit-order 128]
 //
 // Prints the run report and writes the results file of the WP-ACC checker. The gate verdict
 // is the checker's (app/apr1400/validation/acceptance.py RESULTS --gate M1), not this
@@ -30,6 +30,7 @@ int main(int argc, char** argv) {
       else if (a == "--out") out = value();
       else if (a == "--pump-table") opt.pump_table = value();
       else if (a == "--degree") opt.degree = std::stoi(value());
+      else if (a == "--pump-fit-order") opt.pump_fit_order = static_cast<std::size_t>(std::stoul(value()));
       else throw std::invalid_argument("unknown argument " + a);
     } catch (const std::exception& e) {
       std::fprintf(stderr, "apr1400_m1: %s\n", e.what());
@@ -37,7 +38,7 @@ int main(int argc, char** argv) {
     }
   }
   if (opt.net_path.empty() || opt.plant_path.empty() || out.empty()) {
-    std::fprintf(stderr, "usage: apr1400_m1 --net FILE --plant FILE --out FILE [--pump-table FILE] [--degree N]\n");
+    std::fprintf(stderr, "usage: apr1400_m1 --net FILE --plant FILE --out FILE [--pump-table FILE] [--degree N] [--pump-fit-order M]\n");
     return 2;
   }
   try {

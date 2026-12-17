@@ -7,17 +7,21 @@
 #include <cstdio>
 #include <fstream>
 #include <limits>
+#include <numbers>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
 
 #include "stdg/dg/euler_law.hpp"
+#include "stdg/eos/if97/if97.hpp"
 #include "stdg/eos/surrogate_a/euler_adapter.hpp"
 #include "stdg/euler/eos.hpp"
 #include "stdg/jct/network.hpp"
 #include "stdg/jct/thermo.hpp"
 #include "stdg/net/parse.hpp"
 #include "stdg/pump/homologous.hpp"
+#include "stdg/pump/input_report.hpp"
+#include "walls.hpp"
 
 namespace stdg::apr1400 {
 
@@ -55,6 +59,12 @@ const net::Pipe& pipe_of(const net::Network& nw, const std::string& name) {
   const std::size_t i = nw.pipe_index(name);
   if (i == net::npos) throw std::runtime_error("M1 network: no pipe '" + name + "'");
   return nw.pipes[i];
+}
+
+std::size_t node_index_of(const net::Network& nw, const std::string& name) {
+  const std::size_t i = nw.node_index(name);
+  if (i == net::npos) throw std::runtime_error("M1 network: no node '" + name + "'");
+  return i;
 }
 
 const net::Node& node_of(const net::Network& nw, const std::string& name) {
@@ -148,9 +158,13 @@ real PlantData::number(const std::string& key) const {
 
 // ------------------------------------------------------------------------- network
 
-net::Network load_m1_network(const std::string& path, int degree) {
+net::Network load_m1_network(const std::string& path, int degree, real h_max_factor) {
+  expects(h_max_factor > 0, "load_m1_network: h_max_factor > 0");
   auto spec = net::parse_network(read_file(path), path);
-  for (auto& p : spec.pipes) p.degree = degree;
+  for (auto& p : spec.pipes) {
+    p.degree = degree;
+    p.h_max *= h_max_factor;
+  }
   return net::build_network(spec);
 }
 
@@ -172,8 +186,11 @@ real pipe_volume(const net::Pipe& p) {
 
 // ------------------------------------------------------------------------- class G
 
-std::vector<GeometryCheck> geometry_checks(const net::Network& nw) {
+std::vector<GeometryCheck> geometry_checks(const net::Network& nw, const PlantData& plant) {
   std::vector<GeometryCheck> out;
+  // The pressurizer is the pressure boundary of M1 (ADR 0070 s1): not a node of the flow
+  // model, but a component volume of the class G accounting (plant.kv, DCD T5.1.1-3).
+  const real pzr = plant.number("rcs.volume.pressurizer");
   auto add = [&](std::string id, const std::vector<std::vector<std::string>>& pipes,
                  const std::vector<std::vector<std::string>>& nodes, const std::vector<std::string>& names) {
     GeometryCheck g;
@@ -189,23 +206,30 @@ std::vector<GeometryCheck> geometry_checks(const net::Network& nw) {
   add("G1", {{"DC", "CORE", "BYP", "UHP"}}, {{"RV_IN", "LP", "UP", "UH"}}, {"vessel"});
   // G2: steam generator primary side, each.
   add("G2", {{"TUBES1"}, {"TUBES2"}}, {{"SG1_IN", "SG1_OUT"}, {"SG2_IN", "SG2_OUT"}}, {"SG1", "SG2"});
-  // G3: reactor coolant pump, each. The pump statements of primary.net are WP-JCT direct
-  // junctions with V = 0 until the pump node is in the format (#68; design brief B7).
+  // G3: reactor coolant pump, each: the volume node of the pump (ADR 0065, ADR 0071 s4).
   add("G3", {{}, {}, {}, {}}, {{"P1A"}, {"P1B"}, {"P2A"}, {"P2B"}}, {"P1A", "P1B", "P2A", "P2B"});
-  add("G4", {{}}, {{"PZR"}}, {"PZR"});
-  // G5: hot leg, each; the Loop 2 hot leg is split at the surge nozzle (direct junction, V = 0).
+  {
+    GeometryCheck g4;
+    g4.id = "G4";
+    g4.model = pzr;
+    g4.parts = "component volume rcs.volume.pressurizer (plant.kv; PZR is the pressure boundary, ADR 0070)";
+    out.push_back(std::move(g4));
+  }
+  // G5: hot leg, each; the Loop 2 hot leg is split at the surge nozzle. The tee JSURGE is a
+  // volume node of its own (0.95 m3, assumed in primary.net) and is counted in G8 only.
   add("G5", {{"HL1"}, {"HL2A", "HL2B"}}, {{}, {}}, {"HL1", "HL2"});
   // G6: cold leg, each = suction leg + discharge leg (plant.kv rcs.volume.cold_leg).
   add("G6", {{"SL1A", "CL1A"}, {"SL1B", "CL1B"}, {"SL2A", "CL2A"}, {"SL2B", "CL2B"}}, {{}, {}, {}, {}},
       {"1A", "1B", "2A", "2B"});
   add("G7", {{"SURGE"}}, {{}}, {"SURGE"});
-  // G8: everything in the network (the DCD total includes the spray line, 0.45 m3, which the
-  // M1 network does not model).
+  // G8: everything in the network plus the pressurizer (the DCD total includes the spray
+  // line, 0.45 m3, which the M1 network does not model). A reservoir node has no volume.
   GeometryCheck g8;
   g8.id = "G8";
   for (const auto& p : nw.pipes) g8.model += pipe_volume(p);
   for (const auto& n : nw.nodes) g8.model += n.volume;
-  g8.parts = "all pipes (with multiplicity) + all nodes of the network";
+  g8.model += pzr;
+  g8.parts = "all pipes (with multiplicity) + all nodes of the network + the pressurizer component volume";
   out.push_back(std::move(g8));
   return out;
 }
@@ -224,18 +248,18 @@ std::vector<CalibrationSite> calibration_sites(const net::Network& nw) {
        "steam generators, referred to the tube flow area",
        "ADR 0023 s2", 0.0, {"TUBES1", "TUBES2"}, {"SG1_IN", "SG1_OUT", "SG2_IN", "SG2_OUT"}},
       {"K_BYPASS", "A11 (3.0 %)", "uniform over BYP, A_ref = BYP area; K/A^2 reported",
-       "ADR 0023 s5; distribution and area: design brief B4 (pending)", 0.0, {"BYP"}, {"LP", "UP"}},
+       "ADR 0023 s5; ADR 0071 s1 (area 0.17475 m2, K uniform over BYP)", 0.0, {"BYP"}, {"LP", "UP"}},
       {"K_VESSEL_C1", "C1", "port RV_IN -> DC (inlet nozzle to downcomer junction)",
-       "ADR 0023 s2; stations: design brief B5 (pending)", 0.0, {"DC"}, {"RV_IN"}},
-      {"K_VESSEL_C2", "C2", "port LP -> CORE (core inlet)", "ADR 0023 s2; stations: design brief B5 (pending)", 0.0,
+       "ADR 0023 s2; ADR 0071 s2 (irrecoverable loss between the stations)", 0.0, {"DC"}, {"RV_IN"}},
+      {"K_VESSEL_C2", "C2", "port LP -> CORE (core inlet)", "ADR 0023 s2; ADR 0071 s2 (irrecoverable loss between the stations)", 0.0,
        {"CORE"}, {"LP"}},
-      {"K_VESSEL_C3", "C3", "uniform over CORE (active length)", "ADR 0023 s2; stations: design brief B5 (pending)",
+      {"K_VESSEL_C3", "C3", "uniform over CORE (active length)", "ADR 0023 s2; ADR 0071 s2 (irrecoverable loss between the stations)",
        0.0, {"CORE"}, {}},
       {"K_VESSEL_C4", "C4", "ports UP -> HL1 and UP -> HL2A (outlet nozzle junction)",
-       "ADR 0023 s2; stations: design brief B5 (pending)", 0.0, {"HL1", "HL2A"}, {"UP"}},
+       "ADR 0023 s2; ADR 0071 s2 (irrecoverable loss between the stations)", 0.0, {"HL1", "HL2A"}, {"UP"}},
       {"H_SECONDARY", "A4",
        "secondary-side coefficient of the sink at T_sat(F4) over the heated 19.391 m of TUBES1 and TUBES2",
-       "ADR 0023 s7, s8; wall model: design brief B2 (pending)", 7541.0, {"TUBES1", "TUBES2"}, {}},
+       "ADR 0023 s7, s8; series wall model of ADR 0069 s3 (apr1400::SgTubeWall), theta0 = registry magnitude (ADR 0071 s6)", 7541.0, {"TUBES1", "TUBES2"}, {}},
   };
   std::vector<CalibrationSite> out;
   for (const auto& d : defs) {
@@ -251,35 +275,37 @@ std::vector<CalibrationSite> calibration_sites(const net::Network& nw) {
 
 std::vector<Component> component_inventory(const net::Network& nw, const M1Options& opt) {
   std::vector<Component> out;
-  // 1. A steady residual of a pipe network for the WP-SS driver.
+  // P3: the steady residual of a pipe network, with the declared stagnant branches.
 #if __has_include("stdg/steady/network_steady.hpp")
   constexpr bool network_steady = true;
 #else
   constexpr bool network_steady = false;
 #endif
-  out.push_back({"steady residual of a pipe network (steady::SteadySystem)",
+  out.push_back({"steady residual of a pipe network with declared stagnant branches (steady::NetworkSteady)",
                  "every class P and C quantity; certificate; calibration; null transient", network_steady,
-                 "header stdg/steady/network_steady.hpp present: " + std::string(network_steady ? "yes" : "no") +
-                     " (WP-SS has SlabSteady for one pipe only, docs/steady.md s9)",
-                 "design brief A1: WP-S1 or a WP-SS follow-up (#146)"});
-  // 2./3. Sources in the pipes of a network: friction, form losses, core heat, SG sink.
+                 "header stdg/steady/network_steady.hpp present: " + std::string(network_steady ? "yes" : "no"),
+                 "P3 of ADR 0068 (WP-NSS, #168); stagnant rows by ADR 0070 s3"});
+  // P1: sources in the pipes of a network (friction, form loss, prescribed heat, wall slot).
   constexpr bool law_sources = dg::EulerLaw<euler::stiffened_gas>::has_source;
-  out.push_back({"wall friction and form losses in network pipes",
-                 "A9-A17, B4.p, B6.p, C1-C5 and the six form-loss parameters", law_sources,
+  out.push_back({"pipe law with sources in network pipes: friction, form loss, prescribed linear heat rate, "
+                 "wall heat slot",
+                 "A9-A17, B4.p, B6.p, C1-C5, the six loss parameters; every temperature, A8, A18, A19, F1, H_SECONDARY",
+                 law_sources,
                  "dg::EulerLaw<E>::has_source = " + std::string(law_sources ? "true" : "false") +
                      " (the law jct::EulerNetwork is built on)",
-                 "WP-FRIC kernels (#119) wired into the network law: design brief A2 (#150 or WP-HSI #130)"});
-  out.push_back({"core heat source and steam generator heat sink in network pipes",
-                 "every temperature, A8, A18, A19, F1, H_SECONDARY", law_sources,
-                 "dg::EulerLaw<E>::has_source = " + std::string(law_sources ? "true" : "false"),
-                 "WP-HSI (#130): source hook in the system slab"});
-  // 4. Pump.
+                 "P1 of ADR 0068 (#166)"});
+  // This pull request: what fills the two heat slots (ADR 0069).
+  out.push_back({"core heat rate and steam generator wall term in their steady limit (B1, B2)",
+                 "every temperature, A8, A18, A19, F1, H_SECONDARY", true,
+                 "apr1400::CoreHeat and apr1400::SgTubeWall (app/apr1400/m1/walls.hpp) are compiled into this driver",
+                 "WP-S1 (this PR, ADR 0069)"});
+  // P2: the pump as a volume node of the network.
   const bool placeholder = pumps_are_placeholders(nw);
-  out.push_back({"homologous pump node in the network", "loop momentum balance (A9 with K_SG_PRIMARY), G3, pump heat",
-                 !placeholder,
-                 "pump statements of primary.net carry dp= (WP-JCT placeholder): " +
-                     std::string(placeholder ? "yes" : "no"),
-                 "#68 (net format) and the coupling of pump::PumpNode to jct::EulerNetwork"});
+  out.push_back({"homologous pump as a volume node of the network",
+                 "loop momentum balance (A9 with K_SG_PRIMARY), pump heat", !placeholder,
+                 "pump statements of primary.net carry the dp= placeholder: " + std::string(placeholder ? "yes" : "no"),
+                 "P2 of ADR 0068 (#167)"});
+  // P7: the pump table.
   bool table_ok = false;
   std::string table_note = "no path given (D30: the file is user-supplied, data/pump/README.md)";
   if (!opt.pump_table.empty()) {
@@ -293,28 +319,42 @@ std::vector<Component> component_inventory(const net::Network& nw, const M1Optio
     }
   }
   out.push_back({"pump curve set INAC 2015 (U4)", "pump head at the operating flow, shaft power", table_ok, table_note,
-                 "the user (D30, D31); absent in hosted CI"});
-  // 5. Water with a temperature in the junction thermodynamics.
+                 "P7 of ADR 0068: the user (D30, D31); absent in hosted CI"});
+  // P1 (concept and generic model) and P6 (the EOS of the gate).
   constexpr bool eos_ok = JunctionThermo<eos::surrogate_a::euler_eos>;
   out.push_back({"IF97-class water EOS in junction and port thermodynamics",
                  "every temperature (tolerance 0.33 K), volumetric flows, A8", eos_ok,
                  "jct::thermo_of(surrogate_a::euler_eos) exists: " + std::string(eos_ok ? "yes" : "no") +
                      " (only the closed-form stiffened gas has one)",
-                 "WP-EOS1 (#125) and the L2 gate"});
-  // 6. Pressurizer boundary.
+                 "P1 of ADR 0068 (#166: port-thermodynamics concept, generic model); P6 (#125 and the L2 gate: the EOS "
+                 "of the gate)"});
+  // This pull request: the pressurizer boundary (ADR 0070 s1).
   const std::size_t pz = nw.node_index("PZR");
-  const bool pzr_boundary = pz == net::npos || nw.nodes[pz].kind == net::NodeKind::reservoir;
-  out.push_back({"pressurizer pressure boundary at the liquid level (U1)", "pressure level of B4.p, B6.p; no border",
-                 pzr_boundary,
-                 "PZR in primary.net is a " + std::string(pz == net::npos ? "absent" : net::to_string(nw.nodes[pz].kind)) +
-                     " node",
-                 "WP-S1, design brief B3 (pending)"});
+  const bool pzr_boundary = pz != net::npos && nw.nodes[pz].kind == net::NodeKind::reservoir;
+  out.push_back({"pressurizer pressure boundary at the upper end of the surge line (U1, ADR 0070)",
+                 "pressure level of B4.p, B6.p; no border", pzr_boundary,
+                 "PZR in primary.net is a " +
+                     std::string(pz == net::npos ? "absent" : net::to_string(nw.nodes[pz].kind)) + " node",
+                 "WP-S1 (this PR)"});
   return out;
+}
+
+bool inventory_complete(const std::vector<Component>& c) {
+  for (const auto& x : c)
+    if (!x.available) return false;
+  return true;
+}
+
+std::string missing_components(const std::vector<Component>& c) {
+  std::string s;
+  for (const auto& x : c)
+    if (!x.available) s += "  - " + x.name + " [" + x.supplied_by + "]\n";
+  return s;
 }
 
 // ------------------------------------------------------------------------- input checks
 
-std::vector<InputCheck> input_checks(const net::Network& nw, const PlantData& plant) {
+std::vector<InputCheck> input_checks(const net::Network& nw, const PlantData& plant, const M1Options& opt) {
   std::vector<InputCheck> out;
   auto area = [&](const char* p) { return pipe_of(nw, p).mesh.area.front(); };
   auto add = [&](std::string what, std::string key, real network) {
@@ -324,7 +364,7 @@ std::vector<InputCheck> input_checks(const net::Network& nw, const PlantData& pl
   };
   add("core flow area, m2", "core.flow_area", area("CORE"));
   add("core active length, m", "core.active_length", pipe_of(nw, "CORE").length());
-  add("bypass model flow area, m2 (U6 says 3 % of the core area: design brief B4)", "bypass.model_flow_area",
+  add("bypass model flow area, m2 (U6: 3 % of the core flow area, ADR 0071 s1)", "bypass.model_flow_area",
       area("BYP"));
   add("SG tube flow area, m2", "sg.tube_flow_area_total", area("TUBES1"));
   add("SG tube flow path, m", "sg.tube_length_flow_path", pipe_of(nw, "TUBES1").length());
@@ -332,9 +372,42 @@ std::vector<InputCheck> input_checks(const net::Network& nw, const PlantData& pl
   add("suction leg volume, m3", "suction_leg.volume", pipe_volume(pipe_of(nw, "SL1A")));
   add("discharge leg volume, m3", "discharge_leg.volume", pipe_volume(pipe_of(nw, "CL1A")));
   add("surge line volume, m3", "surge_line.volume", pipe_volume(pipe_of(nw, "SURGE")));
-  add("pressurizer volume, m3", "rcs.volume.pressurizer", node_of(nw, "PZR").volume);
-  add("RCP volume, m3 (pump node not in the format: design brief B7)", "rcp.water_volume",
-      node_of(nw, "P1A").volume);
+  add("RCP volume, m3 (pump volume node, ADR 0065)", "rcp.water_volume", node_of(nw, "P1A").volume);
+  // The reservoir PZR (ADR 0070 s1): T = T_sat(A3), p = p(A3) + rho_sat g (z_level - z_end).
+  const net::Node& pz = nw.nodes.at(node_index_of(nw, "PZR"));
+  if (pz.kind == net::NodeKind::reservoir) {
+    const real Ts = eos::if97::Tsat(opt.p_A3);
+    const auto sat = eos::if97::saturation_T(Ts);
+    if (!sat) throw std::runtime_error("input_checks: IF97 saturation at A3 failed");
+    const real z_end = nw.connections.at(pz.connections.at(0)).elevation;
+    const real g = std::sqrt(nw.gravity[0] * nw.gravity[0] + nw.gravity[1] * nw.gravity[1] +
+                             nw.gravity[2] * nw.gravity[2]);
+    const real p = opt.p_A3 + sat->liquid.props.rho * g * (plant.number("pzr.liquid_level_top_elevation") - z_end);
+    auto add_value = [&](std::string what, std::string key, real ref, real network) {
+      out.push_back({std::move(what), std::move(key), ref, network, std::abs(network - ref) / std::abs(ref)});
+    };
+    add_value("reservoir PZR pressure, Pa: A3 + rho_sat(A3) g (level - SURGE end), IF97", "PZR p=",
+              p, pz.params.at("p").value(0));
+    add_value("reservoir PZR temperature, K: T_sat(A3), IF97", "PZR T=", Ts, pz.params.at("T").value(0));
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------------- stagnant branches
+
+std::vector<StagnantBranch> stagnant_branches(const net::Network& nw, const M1Options& opt) {
+  const real Ts = eos::if97::Tsat(opt.p_A3);
+  std::vector<StagnantBranch> out;
+  const net::Node& pz = nw.nodes.at(node_index_of(nw, "PZR"));
+  const real T_res = pz.params.contains("T") ? pz.params.at("T").value(0) : Ts;
+  out.push_back({"U34", {"SURGE"}, {}, T_res, opt.T_A4, Ts,
+                 "surge line to the pressure boundary: the reservoir temperature, T_sat(A3) (ADR 0070 s2)"});
+  out.push_back({"U35", {"UHP"}, {"UH"}, opt.T_A5, opt.T_A4, Ts,
+                 "upper-head stub and dead-end volume: the DCD hot-leg temperature A5 (ADR 0070 s2)"});
+  for (const auto& b : out) {
+    for (const auto& p : b.pipes) (void)pipe_of(nw, p);
+    for (const auto& n : b.nodes) (void)node_of(nw, n);
+  }
   return out;
 }
 
@@ -345,16 +418,49 @@ M1Run run_m1(const M1Options& opt) {
   const PlantData plant = PlantData::load(opt.plant_path);
   run.network = load_m1_network(opt.net_path, opt.degree);
   // The network builds as a WP-JCT EulerNetwork (topology, ports, node models). The
-  // stiffened gas is only the carrier of the topology check: it is not the M1 water (A5).
-  if (opt.degree != 4) throw std::runtime_error("run_m1: only N = 4 is instantiated (design brief B6)");
-  {
-    jct::EulerNetwork<euler::stiffened_gas, 4> en(run.network, euler::stiffened_gas{});
-    run.unknowns = en.size();
+  // stiffened gas is only the carrier of the topology check: it is not the M1 water (P6).
+  // The reservoir density comes from IF97 region 1 at its (p, T).
+  if (opt.degree != 4) throw std::runtime_error("run_m1: only N = 4 is instantiated (ADR 0066, ADR 0071 s3)");
+  jct::NetworkOptions jo;
+  jo.density_from_temperature = [](real p, real T) {
+    const auto st = eos::if97::evaluate_pT(eos::if97::Equation::region1, p, T);
+    if (!st) throw std::runtime_error("run_m1: IF97 region 1 density failed at a reservoir");
+    return st->props.rho;
+  };
+  for (const real f : {1.0, 0.5}) {
+    const net::Network nw = f == 1.0 ? run.network : load_m1_network(opt.net_path, opt.degree, f);
+    jct::EulerNetwork<euler::stiffened_gas, 4> en(nw, euler::stiffened_gas{}, jo);
+    Resolution r;
+    r.h_max_factor = f;
+    r.elements = nw.total_elements;
+    r.tube_elements = nw.pipes[nw.pipe_index("TUBES1")].num_elements();
+    r.unknowns = en.size();
+    run.resolutions.push_back(r);
   }
-  run.geometry = geometry_checks(run.network);
+  run.unknowns = run.resolutions.front().unknowns;
+  run.geometry = geometry_checks(run.network, plant);
   run.calibration = calibration_sites(run.network);
   run.components = component_inventory(run.network, opt);
-  run.inputs = input_checks(run.network, plant);
+  run.inputs = input_checks(run.network, plant, opt);
+  run.stagnant = stagnant_branches(run.network, opt);
+  // Pump input report at M and 2M (ADR 0031 s8, ADR 0071 s7) when the table is there.
+  if (!opt.pump_table.empty()) {
+    try {
+      const auto data = pump::read_homologous_tables(opt.pump_table);
+      pump::RatedData rated;
+      rated.head = plant.number("rcp.rated_head");
+      rated.flow = plant.number("rcp.rated_volumetric_flow");
+      rated.speed = plant.number("rcp.rated_speed") * 2 * std::numbers::pi / 60;
+      // rho_R from the rated pressure rise rho g H (plant.kv, D4 T4.4-9 density)
+      rated.density = plant.number("rcp.rated_head_pressure_rise") / (pump::standard_gravity * rated.head);
+      // tau_R from the rated brake power: eta_R = rho g H Q / P_brake (U5)
+      rated.torque = plant.number("rcp.rated_brake_power") / rated.speed;
+      rated.inertia = plant.number("rcp.rotating_inertia_min");
+      run.pump_input_report = pump::input_report(data, opt.pump_fit_order, rated, 1.0, opt.pump_flow_ratio).format();
+    } catch (const std::exception& e) {
+      run.pump_input_report = std::string("pump input report not made: ") + e.what();
+    }
+  }
 
   steady::Evidence& ev = run.evidence;
   ev.gate = "M1";
@@ -362,7 +468,7 @@ M1Run run_m1(const M1Options& opt) {
   std::string missing;
   for (const auto& c : run.components)
     if (!c.available) missing += (missing.empty() ? "" : "; ") + c.name + " [" + c.supplied_by + "]";
-  if (!missing.empty()) {
+  if (!inventory_complete(run.components)) {
     // D48: no certificate solve was made; the results file says so and carries the outcome.
     ev.outcome = steady::Status::failed;
     ev.certificate.status = steady::Status::not_certified;
@@ -382,9 +488,16 @@ M1Run run_m1(const M1Options& opt) {
 std::string report(const M1Run& run) {
   std::ostringstream o;
   char buf[512];
-  o << "APR1400 M1 driver (WP-S1): primary side, with the secondary side imposed\n";
+  o << "APR1400 M1 driver (WP-S1): primary side, with the secondary side imposed and the walls in their steady "
+       "limit\n";
   o << "network: " << run.network.pipes.size() << " pipes, " << run.network.nodes.size() << " nodes, "
-    << run.network.total_elements << " elements; EulerNetwork unknowns per slab: " << run.unknowns << "\n\n";
+    << run.network.total_elements << " elements; EulerNetwork unknowns per slab: " << run.unknowns << "\n";
+  for (const auto& r : run.resolutions) {
+    std::snprintf(buf, sizeof buf, "  h_max x %.2g: %zu elements (%zu per tube pipe), %zu unknowns per slab\n",
+                  r.h_max_factor, r.elements, r.tube_elements, r.unknowns);
+    o << buf;
+  }
+  o << "\n";
   o << "Model components\n";
   for (const auto& c : run.components) {
     o << "  [" << (c.available ? "present" : "MISSING") << "] " << c.name << "\n      needed for: " << c.needed_for
@@ -411,6 +524,17 @@ std::string report(const M1Run& run) {
                   c.plant, c.network, c.relative, c.what.c_str());
     o << buf;
   }
+  o << "\nDeclared stagnant branches (class I, ADR 0070 s2; rows replaced in NetworkSteady, P3)\n";
+  for (const auto& b : run.stagnant) {
+    std::string where;
+    for (const auto& p : b.pipes) where += (where.empty() ? "" : ", ") + p;
+    for (const auto& n : b.nodes) where += (where.empty() ? "" : ", ") + n;
+    std::snprintf(buf, sizeof buf, "  %-4s %-10s T = %.3f K, range %.3f to %.3f K\n", b.assumption.c_str(),
+                  where.c_str(), b.temperature, b.range_lo, b.range_hi);
+    o << buf << "      " << b.basis << "\n";
+  }
+  o << "\nPump input report (ADR 0031 s8; M = 128 is the M1 input, 2M = 256 reported, ADR 0071 s7)\n";
+  o << (run.pump_input_report.empty() ? std::string("  not made: no pump table (P7)\n") : run.pump_input_report);
   o << "\nsteady state: " << (run.steady_state_run ? "run" : "not run") << "\n  " << run.message << "\n";
   return o.str();
 }
