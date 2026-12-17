@@ -56,7 +56,8 @@ Targets:
   slab (`stdg::dg::SlabSystem`, `stdg::precond::SlabScaling`, the L1-B system slab):
   `unit_roundoff`, `rounding_bound(n)` ($\gamma_n$), `kinsol_default_fnormtol()`,
   `kinsol_initial_guess_factor` (0.01), `d17_floor(T, n)` $=100\gamma_nT/u^{1/3}$,
-  `residual_group_max(r, group, B)`, and
+  `residual_group_max(r, group, B)` (ADR 0017's absolute $B$; the steady driver),
+  `field_predictor_scale(r, T, field, B)` ($B_i=T_iB_f/T_f$, ADR 0054; the slabs), and
   `d17_scales(U, T, B, n_ops, u_scale, f_scale, ptc_mass)`:
   $u_{scale}=1/U$, $f_{scale}=1/\max(B,100\gamma_nT/u^{1/3})$, PTC mass $T/U$.
   See "Solver scaling (D17)" below.
@@ -322,7 +323,8 @@ and the source of T.
 
 **Source of T** (`SlabSystem::ProblemOptions::scaling_source`, `MarchOptions::scaling_source`):
 `recompute` (default) assembles J(u₀) at every solve, as D17 states. With `held`, T = |J_s| U(u₀),
-where J_s is the unfactorized linearization of the last preconditioner setup. The ruling on #91
+where J_s is the unfactorized linearization of the last preconditioner setup; the factor of
+ADR 0054 then takes T_i and T_f from that T, with B_f and U current. The ruling on #91
 (ADR 0052 §6.4) decides whether that is allowed. A held T changes `f_scale`, the scaling of
 KINSOL's stopping test, so it changes what is accepted: it is not a path parameter (D24 §2).
 Until the ruling the harness measures both and the default stays `recompute`.
@@ -336,14 +338,23 @@ PLAN.md D17 (ADR 0017, assessment in issue #76): SI unknowns; two diagonal vecto
 solver boundary, recomputed every slab from the slab-start state $u_0$ (the canonical
 predictor) through the `scaling` hook:
 
-$$u_{scale}=1/U,\qquad f_{scale}=1/S,\quad S=\max\bigl(B,\;100\,\gamma_n T/u^{1/3}\bigr),\qquad T=|J(u_0)|\,U,$$
+$$u_{scale}=1/U,\qquad f_{scale,i}=1/S_i,\quad S_i=T_i\max\Bigl(\frac{B_f}{T_f},\;\frac{100\,\gamma_n}{u^{1/3}}\Bigr),\qquad T=|J(u_0)|\,U,$$
 
-with $U$ the magnitude of each unknown ($A\alpha_k\rho_k(1,c_k,c_k^2)$ for a fluid phase,
-`stdg::euler::magnitude`), $B$ the largest predictor residual $|F(u_0)|$ per component and field,
+(ADR 0054, amending ADR 0017) with $U$ the magnitude of each unknown
+($A\alpha_k\rho_k(1,c_k,c_k^2)$ for a fluid phase, `stdg::euler::magnitude`), $f$ the residual
+field of row $i$ (one unknown field of a law over every element of every component of the solve
+that carries the law; other unknown types are fields of their own), $B_f$ the largest predictor
+residual $|F(u_0)|$ and $T_f$ the largest $T$ over the field (the ratio of the maxima, not the
+maximum of the ratios; rows with $T_i=0$ enter neither and keep the scale 1),
 $\gamma_n$ the rounding bound of one residual entry with the kernel's declared operation count
 $n$, and 100 the inverse of KINSOL's initial-guess factor 0.01. With the default tolerances a
 transient slab is solved to $u^{1/3}$ of its predictor residual, and a slab whose predictor
-residual is at round-off ($\le\gamma_nT$) is accepted at iteration 0 — and no other slab is.
+residual is at round-off ($|F_i|\le\gamma_nT_i$ for every row) is accepted at iteration 0 — and no
+other slab is. No row is weighted by more than its own terms, so rows of uniform data next to a
+jump no longer decide the line search (ADR 0054 §2). A quiet region shares the factor of the most
+active rows of its field (ADR 0054 §4). The steady driver (`src/steady/driver.cpp`) still
+uses ADR 0017's absolute $B$ per element and component; it follows this scale in the pull
+request of D79 (ADR 0079).
 Wrapper support:
 
 - `NonlinearProblem::ptc_mass` (hook, called after `scaling`) and `PtcOptions::mass`: the PTC
@@ -420,7 +431,7 @@ The Colebrook loop of `euler::wall_friction` (WP-FRIC) is bounded at 200 steps i
 | `test_kinsol_step_tolerance` | Issue #101: $F=c(u+1)$, $u\ge0$, $u_0=10^{-12}$, `Strategy::newton`: the constraint path returns `KIN_STEP_LT_STPTOL` at an unevaluated iterate; $c=1$: not converged (`stalled`), `fnorm_inf` $=1$ recomputed; $c=3\cdot10^{-6}$: the iterate passes KINSOL's test, `converged`, `fnorm_inf` $=3\cdot10^{-6}$ |
 | `test_kinsol_d17` | `initial_guess_returns` counts `KIN_INITIAL_GUESS_OK`; PTC entry: residual between $0.01\,$`fnorm_tol` and `fnorm_tol` → `converged`/`KIN_SUCCESS`, 0 steps, not counted; below $0.01\,$`fnorm_tol` → counted; PTC mass hook called once per solve with `PtcOptions::mass` preset, mass changes the PTC flow, invalid masses rejected |
 | `test_kinsol_reuse` | `PreconditionerReuse`: no held start by default; `hold` starts later solves on held factors (no setup) and still converges by KINSOL's test; `invalidate_preconditioner()`; `krylov_budget` stops linear solves on stale factors and refreshes (setups counted by the callback); a held start that fails is repeated once with a fresh setup and converges, and without `refresh_on_failure` it is reported as failed; pseudo-transient (shifted) factors are not held |
-| `test_solver_scaling` | D17 helper (`scaling.hpp`): $\gamma_n$, floor, group maxima, scale vectors entry by entry |
+| `test_solver_scaling` | D17 helper (`scaling.hpp`): $\gamma_n$, floor, group maxima, the field factor of ADR 0054, scale vectors entry by entry |
 
 Bratu, $n=200$, $\lambda=1$, GMRES without restart, line search, preconditioner
 rebuilt every Newton step, $\|F\|_{scaled}\le10^{-10}$:

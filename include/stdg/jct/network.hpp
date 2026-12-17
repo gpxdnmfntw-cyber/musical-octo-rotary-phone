@@ -67,7 +67,7 @@
 //
 // Scaling (D17, ADR 0017): magnitude() gives U per unknown (pipes: SystemSlab; node: rho_J
 // for the mass, rho_J c_J^2 for the energy E_J, rho_J c_J for g); with precond::SlabScaling (T from the assembled Jacobian, B from the
-// predictor residual over residual_groups()) and operation_count() the stepper of solve.hpp
+// predictor residual over the fields of residual_groups(), ADR 0054 / D64) and operation_count() the stepper of solve.hpp
 // sets the KINSOL scales. KINSOL defaults (D16).
 
 #include <algorithm>
@@ -294,22 +294,17 @@ public:
     return U.subspan(nodes_[j].offset, nodes_[j].size);
   }
   [[nodiscard]] const precond::NetworkStructure& structure() const noexcept { return structure_; }
-  /// D17 residual groups (B_i = max |r_j| over the group of row i): pipe rows per pipe and
-  /// conserved component (precond::network_residual_groups); node rows per node and field:
-  /// mass balance, energy balance, critical-flow rows.
+  /// D17 residual fields (ADR 0054, D64): field c of the law over the rows of component c of
+  /// every pipe (precond::network_residual_groups); the mass and energy balances of every node
+  /// join the law's mass and energy fields, and the critical-flow rows the momentum field.
+  /// Other border rows (globals) stay fields of their own.
   [[nodiscard]] std::vector<index_t> residual_groups(const precond::NetworkMatrix& J) const {
     auto g = precond::network_residual_groups(J, static_cast<index_t>(m));
-    index_t next = 0;
-    for (std::size_t p = 0; p < slabs_.size(); ++p)
-      for (std::size_t i = 0; i < static_cast<std::size_t>(slabs_[p]->size()); ++i)
-        next = std::max(next, g[pipe_off_[p] + i] + 1);
     for (const auto& nd : nodes_) {
       if (nd.size == 0) continue;
-      const index_t g0 = next;
-      next += 3;
       for (std::size_t r = 0; r < nd.size; ++r) {
-        const index_t k = r < nd.s1 ? 0 : r < 2 * nd.s1 ? 1 : 2;
-        g[nd.offset + r] = g0 + k;
+        const index_t k = r < nd.s1 ? 0 : r < 2 * nd.s1 ? static_cast<index_t>(m) - 1 : 1;
+        g[nd.offset + r] = k;
       }
     }
     return g;

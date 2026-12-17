@@ -51,11 +51,12 @@ STDG_TEST(residual_groups_and_slab_scaling) {
   fill_network(J, g);
   const std::size_t n = sz(J.size());
   const auto grp = network_residual_groups(J, 3);
-  // Pipe 0 rows: fields 0,0,1,1,2,2 per block of 6 -> groups 0..2; pipe 1: 3..5; border: own.
+  // Pipe rows: fields 0,0,1,1,2,2 per block of 6 -> groups 0..2 in every pipe (ADR 0054:
+  // a field of the solve spans all pipes); border: own groups from 3.
   STDG_CHECK(grp[0] == 0 && grp[1] == 0 && grp[2] == 1 && grp[5] == 2 && grp[6] == 0);
-  STDG_CHECK(grp[sz(J.pipe_offset(1))] == 3 && grp[sz(J.pipe_offset(1)) + 5] == 5);
+  STDG_CHECK(grp[sz(J.pipe_offset(1))] == 0 && grp[sz(J.pipe_offset(1)) + 5] == 2);
   const index_t b0 = J.size() - J.border_size();
-  for (index_t k = 0; k < J.border_size(); ++k) STDG_CHECK(grp[sz(b0 + k)] == 6 + k);
+  for (index_t k = 0; k < J.border_size(); ++k) STDG_CHECK(grp[sz(b0 + k)] == 3 + k);
 
   std::vector<real> U(n), r0(n);
   for (std::size_t i = 0; i < n; ++i) {
@@ -67,7 +68,7 @@ STDG_TEST(residual_groups_and_slab_scaling) {
   sc.compute(J, U, r0, grp, 64);
   std::vector<real> T(n), B(n), us(n), fs(n), m(n);
   J.abs_apply(U, T);
-  solver::residual_group_max(r0, grp, B);
+  solver::field_predictor_scale(r0, T, grp, B);
   solver::d17_scales(U, T, B, 64, us, fs, m);
   STDG_CHECK(sc.terms() == T && sc.predictor() == B);
   STDG_CHECK(sc.u_scale() == us && sc.f_scale() == fs && sc.ptc_mass() == m);

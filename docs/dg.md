@@ -156,8 +156,10 @@ KinsolSolver kin(ctx, sys.problem({Preconditioner::line, /*exact_jv=*/true}), op
   heat structure's radial degree); `solver::BlockJacobi` supports that.
 - **Solver scaling (PLAN.md D17).** A component that overrides `magnitude(u0, self, U)` (and
   `residual_fields`, `operation_count`) is scaled by `SlabSystem` itself at every solve:
-  $u_{scale}=1/U$, $f_{scale}=1/\max(B,100\gamma_nT/u^{1/3})$ with $B$ the largest
-  $|F(u_0)|$ per residual field of the component, $T=|J|U$ from its line Jacobian (or its
+  $u_{scale}=1/U$, $f_{scale,i}=1/(T_i\max(B_f/T_f,100\gamma_n/u^{1/3}))$ (ADR 0054) with
+  $B_f$ and $T_f$ the largest $|F(u_0)|$ and $T$ over residual field $f$ in the whole system
+  (components that return the same `residual_field_family()` share their fields; the default
+  `nullptr` keeps them the component's own), $T=|J|U$ from its line Jacobian (or its
   element blocks), and the PTC mass $T/U$ (`NonlinearProblem::ptc_mass`); helper
   `stdg/solver/scaling.hpp`. $u_0$, the initial guess, must be the canonical predictor.
   Couplings to other components are not in $T$. Components without `magnitude` keep their own
