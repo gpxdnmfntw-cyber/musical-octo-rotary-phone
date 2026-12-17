@@ -90,12 +90,12 @@
 // Over R = s n (n-1)/2 rotations (s sweeps), Cauchy-Schwarz and Sum_r ||pair_r||^2 <=
 // s (n-1) ||C||_F^2, ||C||_F <= 2 F (validity, checked), give
 //   ||E||_F <= 32 u s (n-1) sqrt(n/2) F.
-// At the stop the columns satisfy |c_i . c_j| <= (eps + 2 gamma_{m+2}) ||c_i|| ||c_j|| (the
-// criterion on the computed dot products), so C^T C = D (I + G) D with |G_ij| <= eps +
+// At the stop the columns satisfy |c_i . c_j| <= (eps sqrt(m) + 2 gamma_{m+2}) ||c_i|| ||c_j|| (the
+// criterion on the computed dot products, threshold eps sqrt(m) as D90 / ADR 0090), so C^T C = D (I + G) D with |G_ij| <= eps sqrt(m) +
 // 2 gamma_{m+2} and, by Ostrowski, sigma_i(C) = ||c_(i)|| sqrt(theta_i), |theta_i - 1| <=
-// (n-1)(eps + 2 gamma_{m+2}); the column norms have relative error <= gamma_{m+2}. With
+// (n-1)(eps sqrt(m) + 2 gamma_{m+2}) (the sharp value is half of it); the column norms have relative error <= gamma_{m+2}. With
 // sigma_max(C) <= 2 sigma~_max (validity):
-//   delta_J = 32 u s (n-1) sqrt(n/2) F + 2 sigma~_max ((n-1)(eps + 2 gamma_{m+2}) + gamma_{m+2}).
+//   delta_J = 32 u s (n-1) sqrt(n/2) F + 2 sigma~_max ((n-1)(eps sqrt(m) + 2 gamma_{m+2}) + gamma_{m+2}).
 // ======================================================================================
 
 #include "stdg/steady/rank_svd.hpp"
@@ -186,7 +186,7 @@ real jacobi_delta(index_t rows, index_t cols, int sweeps, real frobenius, real s
   const real m = static_cast<real>(rows), n = static_cast<real>(cols), s = static_cast<real>(sweeps);
   const real rot = 32 * u * s * (n - 1) * std::sqrt(n / 2) * frobenius;
   if (!(rot <= frobenius) || !std::isfinite(rot)) return inf;  // validity: ||C||_F <= 2 F
-  const real stop = (n - 1) * (eps + 2 * gam(m + 2)) + gam(m + 2);
+  const real stop = (n - 1) * (eps * std::sqrt(m) + 2 * gam(m + 2)) + gam(m + 2);
   if (!(stop <= 0.25)) return inf;
   return rot + 2 * sigma_max * stop;
 }
