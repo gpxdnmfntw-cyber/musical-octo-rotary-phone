@@ -59,8 +59,7 @@ public:
       for (std::size_t a = 0; a < n1; ++a) D_[a * n1 + p] = d[a];
     }
     wx_.assign(n1, 0.0);  // nodal integral weights int I[f] dxi = sum_j wx_j f_j
-    for (std::size_t j = 0; j < n1; ++j)
-      for (std::size_t k = 0; k < n1; ++k) wx_[j] += detail::cheb_integral(k) * xi_.Vinv[k * n1 + j];
+    cheb::cgl_integral_weights(N_, wx_);
     hn_.assign(ne_ * n1, 0.0);
     for (std::size_t el = 0; el < ne_; ++el) hn_[el * n1] = hin_;
     rho0_ = density(h_in);
