@@ -190,6 +190,8 @@ The frame driver advances the model by exactly Δt_f per call and returns a stat
    - the cost of that frame is within §3.
 4. The same holds for the D17 quantity T = |J| U, which today needs one extra Jacobian assembly per slab (E3). The production profile needs T from the linearization that the preconditioner holds. Whether D17 allows a T that is one or more frames old is put to the same ruling on #91; until it is answered WP-PERF measures both.
 
+5. **Answered** (ADRs 0054 and 0055, merged after this record). The residual scale gets one factor per field (ADR 0054), which removes the stall of the first slab; a strong jump then ends the DG attempt early and the low-order rows take the slab, and a frame that exceeds its budget leaves through the chain (ADR 0055 §8). No ramp is a library default. In the production profile T may be the one stored with the held linearization, with its age reported per frame; WP-PERF measures the effect and the permission is confirmed or withdrawn with that number (ADR 0054 §5). Items 3 and 4 above are kept as the questions that were asked.
+
 ### 7. Interaction with earlier decisions
 
 | Decision | Effect |
@@ -198,7 +200,7 @@ The frame driver advances the model by exactly Δt_f per call and returns a stat
 | D11 serial | Stands, unconditionally (user decision). See §9. |
 | D15 | Unchanged. |
 | D16 | Unchanged; §4 states why a budget is not a tolerance. |
-| D17 | Not amended here. Two requirements are passed to the ruling on #91 (§6.3, §6.4). |
+| D17 | Not amended here. Two requirements were passed to the ruling on #91 (§6.3, §6.4) and are answered by ADRs 0054 and 0055 (§6.5). |
 | D19 | Unchanged, and now also a property of every returned state: the driver never returns an inadmissible state, and the terminal step is cut to the admissible set. `extended` states are counted per frame as before. |
 | D24 | §1, §2, §5, §6 unchanged. §3 (recovery in `march()`) is the verification profile; the production profile uses the chain of §5, in which subdivision is a level and the PTC retry is absent. One status is added for the frame driver only: `degraded`, for which `converged()` is false. D24's cap of 5 subdivision levels stays the upper limit of the budget. |
 | D25 | Unchanged as a rule (only exact conditions flag). In the production profile the a-posteriori loop is bounded: one re-solve per level, sticky flags as now, and an undecided certificate goes to the low-order rows as D25 already says. The cost of a failed DG attempt is bounded by the Newton budget instead of KINSOL's 200 iterations. |
