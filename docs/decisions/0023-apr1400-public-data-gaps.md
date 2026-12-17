@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D23, PR #98
+
 ## Context
 
 WP-DATA (PR #98, issue #79) collected the public APR1400 data in `app/apr1400/plant.kv` and listed what the DCD does not publish. ADR 0021 defines the classes of quantities (input, calibrated, predicted, geometry check, reported) and requires a recorded decision for every change of class. This record decides, for each gap, the modelling assumption, the class of the quantities it affects, and what the 1 % claim can then say.
