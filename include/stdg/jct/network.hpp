@@ -386,29 +386,45 @@ public:
     }
   }
 
-  /// Accept a converged slab: states at tau = +1, t += dt.
+  /// Accept a converged slab: states at tau = +1, t += dt. Throws dg::InadmissibleState for an
+  /// inadmissible U; then nothing is written.
   void accept(std::span<const real> U) {
     expects(U.size() == total_, "EulerNetwork::accept: size");
-    for (std::size_t p = 0; p < slabs_.size(); ++p) slabs_[p]->accept(of_pipe(U, p));
-    Local loc;
-    for (auto& nd : nodes_) {
-      if (nd.ports.empty()) continue;
-      eval_node(nd, U, loc, false);
-      for (std::size_t i = 0; i < nd.ports.size(); ++i) {
-        const real u0 = nd.star_prev[i][0], u1 = loc.star[i][0][0];
-        if ((u0 > 0) != (u1 > 0)) ++stats_.sign_changes;  // tie u* = 0 with u* <= 0 (item 12)
-        nd.star_prev[i] = loc.star[i][0];  // tau-node 0: tau = +1
-      }
-      if (nd.size == 0) continue;
-      const auto u = U.subspan(nd.offset, nd.size);
-      if (is_volume(nd)) {
-        nd.prev = {end_value(u.subspan(0, n1)), end_value(u.subspan(n1, n1))};
-      } else if (nd.model != NodeModel::open_end) {
-        nd.prev = {u[0], u[gt]};  // tau-node 0 is tau = +1
-      }
-      for (auto& c : nd.cfj) c.prev = end_value(u.subspan(c.off, n1));
-    }
+    write_start(U, true);
     t_ += dt_;
+  }
+
+  /// Slab start from U (D83, ADR 0083): writes exactly what accept(U) writes (pipe slab starts
+  /// u(., tau = +1), node states, per-port star start values (u*, p*) at tau = +1) and nothing
+  /// else: time(), dt(), the per-pipe slab clocks and star_statistics() are unchanged. Throws
+  /// dg::InadmissibleState for the same U as accept(U); then nothing is written.
+  void set_slab_start(std::span<const real> U) {
+    expects(U.size() == total_, "EulerNetwork::set_slab_start: size");
+    const StarStatistics keep = stats_;
+    try {
+      write_start(U, false);
+    } catch (...) {
+      stats_ = keep;
+      throw;
+    }
+    stats_ = keep;
+  }
+
+  /// Loss coefficients of the port of a connection (D33, D83): the K that loss_derivative()
+  /// differentiates (k_in: pipe into node, k_out: node into pipe). The reference areas are
+  /// unchanged. Contract violation if the connection has no port, or k < 0 or not finite.
+  void set_port_loss(std::size_t connection, real k_in, real k_out) {
+    expects(std::isfinite(k_in) && std::isfinite(k_out) && k_in >= 0 && k_out >= 0,
+            "EulerNetwork::set_port_loss: K >= 0, finite");
+    Port& pt = port_of(connection);
+    pt.data.loss.k_in = k_in;
+    pt.data.loss.k_out = k_out;
+  }
+  [[nodiscard]] std::array<real, 2> port_loss(std::size_t connection) const {
+    for (const auto& nd : nodes_)
+      for (const auto& pt : nd.ports)
+        if (pt.connection == connection) return {pt.data.loss.k_in, pt.data.loss.k_out};
+    throw contract_violation("EulerNetwork: connection " + std::to_string(connection) + " has no port");
   }
 
   // ------------------------------------------------------------------ residual
@@ -786,6 +802,61 @@ private:
       std::array<real, m * gt> F{};
       std::copy_n(loc.v.begin() + static_cast<std::ptrdiff_t>(nd.size + i * m * gt), m * gt, F.begin());
       slabs_[nd.ports[i].pipe]->set_port_flux(nd.ports[i].side, F);
+    }
+  }
+
+  /// Port of a connection (contract violation if the connection ends at a single-pipe boundary).
+  Port& port_of(std::size_t connection) {
+    for (auto& nd : nodes_)
+      for (auto& pt : nd.ports)
+        if (pt.connection == connection) return pt;
+    throw contract_violation("EulerNetwork: connection " + std::to_string(connection) + " has no port");
+  }
+
+  /// The slab-start write of accept() and set_slab_start(): every node is evaluated first (an
+  /// evaluation reads only U and that node's own start state), then the starts are written.
+  void write_start(std::span<const real> U, bool from_accept) {
+    Local loc;
+    std::vector<std::vector<std::array<real, 2>>> star(nodes_.size());
+    for (std::size_t k = 0; k < nodes_.size(); ++k) {
+      if (nodes_[k].ports.empty()) continue;
+      eval_node(nodes_[k], U, loc, false);
+      star[k].resize(nodes_[k].ports.size());
+      for (std::size_t i = 0; i < nodes_[k].ports.size(); ++i) star[k][i] = loc.star[i][0];  // tau-node 0: tau = +1
+    }
+    for (std::size_t p = 0; p < slabs_.size(); ++p) {
+      if (from_accept) {
+        slabs_[p]->accept(of_pipe(U, p));
+      } else {
+        auto& s = *slabs_[p];
+        const auto Up = of_pipe(U, p);
+        std::vector<real> tr(static_cast<std::size_t>(s.elements()) * m * n1);
+        for (std::size_t e = 0; e < static_cast<std::size_t>(s.elements()); ++e)
+          for (std::size_t c = 0; c < m; ++c)
+            for (std::size_t a = 0; a < n1; ++a) {
+              real v = 0;  // the sum of SystemSlab::accept, in its order
+              for (std::size_t b = 0; b < n1; ++b) v += Up[e * nb + c * n1 * n1 + b * n1 + a];
+              tr[e * m * n1 + c * n1 + a] = v;
+            }
+        s.set_trace(tr, s.time());
+      }
+    }
+    for (std::size_t k = 0; k < nodes_.size(); ++k) {
+      auto& nd = nodes_[k];
+      if (nd.ports.empty()) continue;
+      for (std::size_t i = 0; i < nd.ports.size(); ++i) {
+        const real u0 = nd.star_prev[i][0], u1 = star[k][i][0];
+        if (from_accept && (u0 > 0) != (u1 > 0)) ++stats_.sign_changes;  // tie u* = 0 with u* <= 0 (item 12)
+        nd.star_prev[i] = star[k][i];
+      }
+      if (nd.size == 0) continue;
+      const auto u = U.subspan(nd.offset, nd.size);
+      if (is_volume(nd)) {
+        nd.prev = {end_value(u.subspan(0, n1)), end_value(u.subspan(n1, n1))};
+      } else if (nd.model != NodeModel::open_end) {
+        nd.prev = {u[0], u[gt]};  // tau-node 0 is tau = +1
+      }
+      for (auto& c : nd.cfj) c.prev = end_value(u.subspan(c.off, n1));
     }
   }
 

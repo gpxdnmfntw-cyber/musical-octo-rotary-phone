@@ -185,6 +185,8 @@ rounding), not chosen tolerances.
 | | node energy magnitude = rho_J c_J^2, and every magnitude unchanged, for stiffened water with q = 0 and with q near -(p + gamma p_inf)/((gamma-1) rho) (D64) | 0 |
 | | mixed pipe degrees rejected naming both pipes; network degree as run input (D66); junction or pump without `V=` rejected, V = 0 only with `direct_junctions` (D65) | |
 | | D19 status; face area jump rejected | |
+| | D83 `set_slab_start(U)`: start image (predictor, totals, star starts) and next residual vs `accept(U)`, closed and open network (critical flow); clock, dt, statistics unchanged; inadmissible U throws and writes nothing | bit for bit |
+| | D83 `set_port_loss`: residual vs a network built with those K; dR/dk_out vs differences through the setter; reference areas kept | bit for bit; 0.15 of the uncertainty |
 | `test_jct_wellbalanced` | hydrostatic rest with area changes at every node, nodes 4.9 m^2/s^2 off their pipe ends in phi, a junction with V=, a dead-end volume, a stub of another density at a wall | max \|R_i\| / (gamma_n T) = 1.05e-2; KINSOL march: \|u\| <= 8.7e-14 m/s |
 | `test_jct_split` | T-junction and two-junction manifold (direct junctions, `direct_junctions`): closed form (nested bisection with ideal-gas formulas) is the discrete steady state | 1.2e-2, 2.2e-2 of gamma_n T |
 | | KINSOL march from a uniform-pressure flowing state converges to it | mass fluxes to 1.8e-13, 2.1e-12 |
@@ -224,7 +226,7 @@ The L1-E preconditioner tests (`tests/precond`) are unchanged and pass.
   shaft work; the energy of a pipe with gravity is conserved only to truncation error
   (dg-systems.md §1), the node rule above conserves it exactly.
 - Water enters as the L1-A stiffened gas; an EOS without closed-form inverses goes through
-  `GenericThermo` (§6.3), whose cost is a counted Newton loop per map; a surrogate (ADR 0068
+  `GenericThermo` (§6.4), whose cost is a counted Newton loop per map; a surrogate (ADR 0068
   §4.3) is not part of #166.
 
 ## 6. Pipe sources and port thermodynamics (#166, D68 §2 and §4)
@@ -265,7 +267,18 @@ Cost (GCC 13, -O2, two pipes of 8 elements, N = 4, 438 unknowns): residual 98.5 
 (EulerLaw) vs 273.6 us with friction, loss, q' and a wall slot; Jacobian 1.30 ms vs 1.21 ms
 (dominated by the dense blocks); one parameter column 126 us.
 
-### 6.2 Port thermodynamics concept
+### 6.2 Network accessors of D83 (ADR 0083)
+
+- `set_slab_start(U)` writes what `accept(U)` writes (pipe slab starts at tau = +1, node
+  states, critical-flow unknowns, per-port star start values) and nothing else: `time()`,
+  `dt()`, the slab clocks and `star_statistics()` are unchanged. It throws
+  `dg::InadmissibleState` for the same U as `accept`. Both evaluate every node before writing,
+  so neither writes anything when it throws.
+- `set_port_loss(connection, k_in, k_out)` / `port_loss(connection)`: the K of a port that
+  `loss_derivative` differentiates; reference areas unchanged; contract violation for a
+  connection without a port or K < 0.
+
+### 6.3 Port thermodynamics concept
 
 `PortThermo` (`thermo.hpp`) is the interface of the port and critical-flow kernels:
 `pressure`, `rho_e`, `enthalpy`, `density_ph`, `isentrope`, `density_pk`, `sound_speed2`,
@@ -275,7 +288,7 @@ Cost (GCC 13, -O2, two pipes of 8 elements, N = 4, 438 unknowns): residual 98.5 
 callbacks rho(p, T) of the boundary data stay (D67 §2) until an EOS with temperature replaces
 them.
 
-### 6.3 Generic model (`GenericThermo<E>`)
+### 6.4 Generic model (`GenericThermo<E>`)
 
 For an EOS with `temperature(rho, e)` and `entropy(rho, e)` (`ThermalEos`) the maps are
 Newton inversions in real arithmetic; derivatives follow from the identities

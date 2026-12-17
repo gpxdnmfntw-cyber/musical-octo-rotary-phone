@@ -357,7 +357,7 @@ single size check per call.
 ### Path parameters of the generic port thermodynamics (#166, D68 §4)
 
 `jct::GenericThermo` inverts an EOS without closed forms by counted Newton loops
-(`jct::InverseLimits`, docs/jct.md §6.3): at most `newton = 50` steps per map, each with at
+(`jct::InverseLimits`, docs/jct.md §6.4): at most `newton = 50` steps per map, each with at
 most `halvings = 30` step halvings. They are path parameters: an accepted result satisfies the
 round-off acceptance test independent of them; hitting a limit makes the port invalid
 (recoverable inadmissible state). Iteration counts are reported in `GenericThermo::stats()`.
