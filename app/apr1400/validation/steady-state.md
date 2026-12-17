@@ -183,7 +183,7 @@ Conclusion: the DCD state is self-consistent to about 0.2 % in the energy balanc
 Every quantity belongs to exactly one class.
 
 - **I, input.** Imposed on the model. Not compared.
-- **C, calibrated.** The target is met by adjusting one named free parameter that the DCD does not publish. The solver enforces the target as an equation. The calibrated parameter value is reported and must be physically admissible (a loss coefficient or a fouling resistance must not be negative). A calibrated quantity is not a prediction and is not counted in the 1 % claim.
+- **C, calibrated.** The target is met by adjusting one named free parameter that the DCD does not publish. The solver enforces the target as an equation. The calibrated parameter value is reported and must be physically admissible: finite and inside the interval declared for it (form loss $K\ge0$, fouling resistance $R\ge0$, heat transfer coefficient $h>0$, downcomer level inside the downcomer of the model; D28). The target itself must pass §4.2, because it is an equation of the solved system; a class C quantity that does not pass fails the gate. A calibrated quantity is not a prediction and is not counted in the 1 % claim.
 - **P, predicted.** Computed by the model with no parameter adjusted for it. These are the quantities the 1 % claim is about.
 - **G, geometry check.** A property of the nodalization, compared before any flow solution.
 - **R, reported.** Printed next to the DCD value, with the difference, but not gated. Used where the DCD value depends on unpublished data or is inconsistent in the DCD.
@@ -204,7 +204,8 @@ Scales:
 |---|---|---|
 | Flow, power, heat rate, enthalpy rise, velocity, heat flux, mass, volume | $\lvert x_\mathrm{ref}\rvert$ | Ratio quantities |
 | Any temperature | Core temperature rise A5 − A4 = 60 °F (33.33 K) | 1 % of an absolute temperature is 5.6 K and would pass any model; the loop temperature rise is the natural scale |
-| Pressure at a process point | Pump pressure rise B4 − B3 = 110 psi (758 kPa) | 1 % of the absolute pressure is 22.5 psi, a fifth of the whole loop pressure drop |
+| Pressure in the reactor coolant system (A3, B1–B7, E1) | Pump pressure rise B4 − B3 = 110 psi (758 kPa) | 1 % of the absolute pressure is 22.5 psi, a fifth of the whole loop pressure drop |
+| Secondary pressure (F4, F11) | none | Class I and R only; the difference is printed, no error in percent. A scale is set by a recorded decision if one of them becomes class P (D28) |
 | Pressure loss of a segment | The loss itself | Ratio quantity |
 
 Resulting tolerances for the main quantities: temperatures 0.6 °F (0.33 K); process-point pressures 5 psi (34.5 kPa), set by the rounding, since 1 % of the scale is 1.1 psi; mass flows 1 %.
@@ -256,6 +257,14 @@ M1 is the primary-side gate with the steam generator secondary as a boundary con
 | Pump power | D4 | R | R | Rating, not an operating value |
 | Fuel temperatures | §2.8 | R | R | |
 | Component and system volumes | G1–G8 | G | G | G1 and G2 are met by construction (U7) and test nothing |
+| Design thermal power including pump heat | A2 | R | R | Only the difference A2 − A1 is used (D28) |
+| Core bypass flow, best estimate | A11 (2.4 %) | R | R | The calibration target is the design maximum (D28) |
+| Pump rated head and rated flow | D1, D2 | I | I | The homologous model passes through the rated point by construction (D23, D28) |
+| Pump rotating inertia | D5 | I | I | Transient datum (D28) |
+| Pump rated suction temperature | D6 | I | I | Defines the density of the rated point; the model suction temperature is B3 (D28) |
+| Pressurizer internal free volume | E3 | — | R | Inconsistent with E4 + E5 by 1.3 % (D28) |
+| Initial level range of the safety analyses | E7 | — | R | Not a value of this state (D28) |
+| Geometry given with §2.1 and §2.6 | — | I | I | Model inputs (D28) |
 
 Remarks on the classification.
 
@@ -268,25 +277,27 @@ Remarks on the classification.
 
 The compared state must satisfy both conditions.
 
-1. It is a root of the steady residual of the full coupled model, including the class C equations, converged with the KINSOL default tolerances and the D17 scaling (PLAN.md D16, D17). No other stopping rule is used.
-2. A null transient started from it with the transient space-time solver, with all controllers and class C parameters frozen, keeps every class P and class C quantity within one tenth of its tolerance for a duration of ten times the longest of: the loop transit time (RCS water volume without pressurizer divided by A10, about 15 s), the fuel rod thermal time constant of the model, and at M2 the SG secondary residence time (F7 divided by F5, about 87 s).
+1. It is a root of the steady residual of the full coupled model, including the class C equations, converged with the KINSOL default tolerances and the D17 scaling (PLAN.md D16, D17). No other stopping rule is used. The state is certified in the sense of D24: a solve of the steady residual, scaled at the state itself, returns at the initial guess.
+2. A null transient started from it with the transient space-time solver, with all controllers and class C parameters frozen, keeps every class P and class C quantity within one tenth of its tolerance for a duration of ten times the longest of: the loop transit time (RCS water volume without pressurizer divided by A10, about 15 s), the fuel rod thermal time constant of the model, and at M2 the SG secondary residence time (F7 divided by F5, about 87 s). The slab size is the smallest element transit time of the state, $\Delta t_c=\min_e\Delta s_e/\max_k\lvert u_k\rvert_e$ over the elements with flow; the result states $\Delta t_c$, the time degree $N_t$ and the largest real growth rate the test can see, $z^*_{N_t}/\Delta t_c$ (D26).
+
+Both conditions are judged from what the driver writes to the result file: the certificate status with its figures, and for the null transient the duration, the slab size and the largest drift of every class P and class C quantity. A gate verdict without this evidence is a fail (D28).
 
 ### 4.5 The claim
 
-"stdg matches the APR1400 DCD steady state to better than 1 %" means: at gate M2, every class P and class G quantity of §4.3 passes §4.2, every class C parameter is admissible and reported, §4.4 holds, and the sensitivity rule of §5 has been applied. Every statement of the claim lists the calibrated parameters and says that the hydraulic resistances, the pump pressure rise and the pressures between the hot leg and the pump are not predicted (D23). At M1 the same statement is made for the M1 column only and must be worded "primary side, with the secondary side imposed".
+"stdg matches the APR1400 DCD steady state to better than 1 %" means: at gate M2, every class P and class G quantity of §4.3 passes §4.2, every class C target passes §4.2 and its parameter is admissible and reported, §4.4 holds, and the sensitivity rule of §5 has been applied. Every statement of the claim lists the calibrated parameters and says that the hydraulic resistances, the pump pressure rise and the pressures between the hot leg and the pump are not predicted (D23). At M1 the same statement is made for the M1 column only and must be worded "primary side, with the secondary side imposed".
 
 A failure of a class P quantity is recorded with its value in the gate report. It is not removed from the table and its class is not changed to make the gate pass, except by a recorded decision that states the physical reason.
 
 ## 5. Assumptions for unpublished data (decision D23)
 
-An assumption is a value that the DCD does not publish and that is not calibrated. The decisions behind this list, with the evidence and the rejected alternatives, are in ADR 0023.
+An assumption is a value that the DCD does not publish and that is not calibrated. The decisions behind this list, with the evidence and the rejected alternatives, are in ADR 0023. U4 was amended and U30 to U33 were added by D31, D32 and D36 (ADRs 0031, 0032, 0036); the numbers U12 to U29 are left free for a parallel batch of decisions.
 
 | ID | Assumption | Value | Range for the sensitivity test |
 |---|---|---|---|
 | U1 | Layout; surge nozzle position; pressure boundary at M1 | Pipes in a vertical plane with tabulated lengths and elevations; nozzle at mid-length of the Loop 2 hot leg; pressurizer pressure applied at the liquid level 14.14 m above a stagnant column of saturated liquid | Nozzle at either end of the hot leg |
 | U2 | Wall roughness | Steam generator tubes and fuel rods smooth; reactor coolant pipes 0.05 mm (assumed, no source read) | 0 to 0.1 mm |
 | U3 | Pipe bends | ζ = A₁B₁ plus bend friction, Idel'chik Diagram 6-2 (ADAMS ML12209A041), B₁ = 0.171 at R/D = 1.5; hot leg one 35° elbow; suction leg two 90°, one 50° and one 44°10′ elbow; discharge leg none | One 44°10′ elbow moved to the discharge leg; ζ ± 50 % |
-| U4 | Pump curve shape | Generic public homologous set with the source specific speed closest to 5,020 (rpm, gpm, ft), through the rated point D1–D3; named in the gate report | A second public set, if one is available |
+| U4 | Pump curve shape (amended by D31, ADR 0031) | Homologous tables of Veloso and de Mattos, INAC 2015 (generic PWR pump; origin and specific speed not stated by the source; not APR1400 data), through the rated point D1–D3; read from a user-supplied file that is not in the repository, with its SHA-256 in the gate report | Head ratio at the operating flow from 1 (flat characteristic) to 1 + 2(h − 1), h the value of the set (1.074: 1.000 to 1.148); torque ratio moved by the same factor |
 | U5 | Pump rated efficiency (hydraulic power over shaft power) | 0.825, from the rated hydraulic power 6.15 MW and the rated brake horsepower D4 | 0.75 to 0.90 |
 | U6 | Bypass channel | Lower plenum to upper plenum, unheated, flow area 3 % of the core flow area | Area × 0.5 and × 2 |
 | U7 | Volumes the DCD does not itemize | Vessel: 65.3 m³ assigned to the elevation gaps of Ch4 Table 4.4-8 (−6.28 to −5.36 m, −1.55 to −0.83 m, 0.58 to 3.87 m) in proportion to their height. Steam generator: 1.39 m³ added to the plenums. Surge line area 0.0520 m² | Not varied; no steady-state quantity depends on it |
@@ -294,6 +305,10 @@ An assumption is a value that the DCD does not publish and that is not calibrate
 | U9 | Axial power shape | q′(z)/q̄′ = 1.26 cos(2.3003 (z/L − ½)), L = 3.81 m; 2.5 % of the power deposited in the core coolant with the same shape, none in the bypass | Uniform shape |
 | U10 | Equivalent U-tube | Flow path 20.7 m, apex 11.54 m: two legs of 7.98 m and a semicircle of radius 1.507 m; heated length 19.391 m | Not varied |
 | U11 | DCD inconsistencies | Core flow area 5.825 m²; steam nozzle inside diameter 0.72662 m; secondary inventory 98,895 kg | Not varied |
+| U30 | Steam generator tube wall conductivity (D32, ADR 0032) | Alloy 690 series of `stdg::heat`, linear fit to the manufacturer datasheet SMC-079 (17.3 W/(m K) at 300 °C) | ± 5 % |
+| U31 | Single-phase convection correlation (D32, ADR 0032) | Dittus–Boelter, exponent 0.4 on the fuel rods and 0.3 on the tube side of the steam generator; laminar value 48/11 and transition bounds 2300 and 10⁴ | Gnielinski |
+| U32 | Fuel rod gap conductance (D32, ADR 0032) | Constant; the DCD value if Chapter 4 publishes one, otherwise an assumed value named in the gate report | × 0.5 and × 2; affects reported fuel temperatures only |
+| U33 | Two-phase wall friction multiplier Φ in the steam generator bundle, M2 (D36, ADR 0036) | 1 | 1 to 2 |
 
 Sensitivity rule. The gate report shows, for each assumption with a range, the change of every class P quantity when the assumption is moved across its range. A class P quantity that moves by more than half its tolerance depends on the assumption and not on the model; it is moved to class R by a recorded decision before the gate is evaluated. An assumption is not changed after a gate result is known, except by a recorded decision.
 

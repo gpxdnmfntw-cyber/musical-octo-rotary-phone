@@ -248,16 +248,31 @@ The critical enhancement $\lambda_2$ needs $c_p$, $c_v$ and $(\partial\rho/\part
 
 The industrial $\zeta(T_R,\rho)$ of R15-11 Eq. (25) uses one of five coefficient sets of Table 6, chosen by the density range of Eq. (26) ($\bar\rho\le0.310559006$, $0.776397516$, $1.242236025$, $1.863354037$, i.e. 100, 250, 400 and 600 kg/m³). The pieces join only to the accuracy of the fit, so $\lambda_2$ and its derivatives jump at those densities. `critical_enhancement` evaluates and differentiates the active piece (a frozen branch); `zeta_range` and `zeta_reference_on_range` expose the pieces.
 
-Measurement (test `zeta_range_boundary_jumps`): at each boundary density $\rho_b$, both pieces are evaluated at the same state $(\rho_b,T)$ with IF97 inputs (region 1 up to 623.15 K, region 3 above), for liquid states with $273.15\le T\le650$ K in steps of 0.05 K (for $T<T_c$: $\rho_b\ge\rho'(T)$; for $T\ge T_c$: $\rho_b>\rho_c$). The background $\lambda_0\lambda_1$ is continuous, so the jump is that of $\lambda_2$. Derivatives: exact partials of $\lambda_2$ (`dual<6>`) times the derivatives of the IF97 inputs, which are continuous across the boundary.
+The jumps are kept as IAPWS specifies them (D38, ADR 0038): no smoothing, ranges as half-open intervals (a boundary density belongs to the lower range), derivatives exact on the active piece. The index $j$ of the range that was used is returned next to $\lambda$ (`enhancement_parts::range`, `conductivity_with_range`), for the failure reports and the M1/M2 gate reports of ADR 0038 §2.
+
+Measurement (test `zeta_range_boundary_jumps`, a report; nothing is asserted on the sizes): at each boundary density $\rho_b$, both pieces are evaluated at the same state $(\rho_b,T)$ with IF97 inputs (region 1 up to 623.15 K, region 3 above), for liquid states with $273.15\le T\le650$ K in steps of 0.05 K (for $T<T_c$: $\rho_b\ge\rho'(T)$; for $T\ge T_c$: $\rho_b>\rho_c$). The background $\lambda_0\lambda_1$ is continuous, so the jump is that of $\lambda_2$. Derivatives: exact partials of $\lambda_2$ (`dual<6>`) times the derivatives of the IF97 inputs, which are continuous across the boundary.
 
 | Boundary | $\rho_b$ [kg/m³] | Liquid states | $\max\lvert[\lambda]\rvert/\lambda$ | $\max\lvert[\partial_\rho\lambda]\rvert/\lvert\partial_\rho\lambda\rvert$ | $\max\lvert[\partial_T\lambda]\rvert/\lvert\partial_T\lambda\rvert$ |
 |---|---|---|---|---|---|
 | 0/1 | 100 | none | – | – | – |
 | 1/2 | 250 | none | – | – | – |
 | 2/3 | 400 | 646.05–650 K (80) | $2.7\cdot10^{-6}$ | $7.3\cdot10^{-5}$ | $3.4\cdot10^{-6}$ |
-| 3/4 | 600 | 616.35–650 K (674) | $4.7\cdot10^{-6}$ | $8.0\cdot10^{-5}$ | $1.8\cdot10^{-4}$ |
+| 3/4 | 600 | 616.35–650 K (674) | $4.7\cdot10^{-6}$ | $8.0\cdot10^{-5}$ | $1.5\cdot10^{-4}$ |
 
-The round-off bound of $\lambda$ is about $16u\approx1.8\cdot10^{-15}$ relative. Every measured jump exceeds it by many orders. Under ADR 0032 §7 the sizes are reported to the decision authority and **no smoothing is added**. For orientation: PWR primary liquid at 15.5 MPa and 560–590 K (688–752 kg/m³, IF97) lies inside range 4, away from both boundaries. The 600 kg/m³ boundary is crossed by liquid between 616 and 650 K; saturated liquid at the pressurizer state of D35 (618.01 K) has $\rho'=594.1$ kg/m³ (IF97), 1 % below it, so slightly subcooled pressurizer or surge-line liquid can lie on either side. A Newton iteration whose iterates cross a boundary sees a jump of the residual of this relative size.
+(The last figure was printed as $1.8\cdot10^{-4}$ in the first version of this section; the test gives $1.48\cdot10^{-4}$, which is also what the independent program of ADR 0038 E2 finds.)
+
+**Vapour side** (ADR 0038 §4, E3): the same measurement for vapour and low-density supercritical states, $273.15\le T\le800$ K in steps of 0.05 K (for $T<T_c$: $\rho_b\le\rho''(T)$; for $T\ge T_c$: $\rho_b<\rho_c$), IF97 region 2 or 3 as confirmed by a $p$–$T$ evaluation. $\partial_T\lambda$ passes through zero on this side, so the derivative jumps are scaled by $\lambda/\rho$ and $\lambda/T$ instead of by the derivative (the ratio to the derivative itself reaches 0.6).
+
+| Boundary | $\rho_b$ [kg/m³] | Vapour states | $\max\lvert[\lambda]\rvert/\lambda$ | $\max\rho\lvert[\partial_\rho\lambda]\rvert/\lambda$ | $\max T\lvert[\partial_T\lambda]\rvert/\lambda$ |
+|---|---|---|---|---|---|
+| 0/1 | 100 | 617.00–800 K (3661) | $3.3\cdot10^{-5}$ (at 661.6 K) | $2.1\cdot10^{-4}$ | $3.3\cdot10^{-4}$ |
+| 1/2 | 250 | 646.20–800 K (3077) | $1.0\cdot10^{-6}$ | $1.0\cdot10^{-3}$ | $1.2\cdot10^{-5}$ |
+| 2/3 | 400 | none | – | – | – |
+| 3/4 | 600 | none | – | – | – |
+
+On the liquid side the same scaling gives at most $7.8\cdot10^{-5}$ ($\rho$) and $1.8\cdot10^{-4}$ ($T$), both at the 400 kg/m³ boundary. Pressurizer steam ($\rho''=102.07$ kg/m³ at 618.01 K) is 2 % above the 100 kg/m³ boundary; steam at 15.512 MPa and 619.15 K lies on it, with a jump of $2.3\cdot10^{-5}$ of $\lambda$ (ADR 0038 E4).
+
+The round-off bound of $\lambda$ is about $16u\approx1.8\cdot10^{-15}$ relative. Every measured jump exceeds it by many orders. **No smoothing is added**: ruling D38 (ADR 0038, recorded in PR #136) keeps the jumps, because the largest one, $3.3\cdot10^{-5}$ of $\lambda$, is more than 400 times below the 1 % targets, a blend would need a width that no source gives (D16), and a converged state is exactly a root with the standard's $\lambda$. The question is decided again only if a boundary failure is observed in a gate run, or before a claim on a near-critical transient (candidate: one smooth $\zeta(T_R,\rho)$ from IAPWS-95 as a Chebyshev series, not a blend). For orientation: PWR primary liquid at 15.5 MPa and 560–590 K (688–752 kg/m³, IF97) lies inside range 4, away from both boundaries. The 600 kg/m³ boundary is crossed by liquid between 616 and 650 K; saturated liquid at the pressurizer state of D35 (618.01 K) has $\rho'=594.1$ kg/m³ (IF97), 1 % below it, so slightly subcooled pressurizer or surge-line liquid can lie on either side. A Newton iteration whose iterates cross a boundary sees a jump of the residual of this relative size.
 
 **WP-HS coordination.** WP-HS (#96) uses `stdg::eos::transport` for:
 - $\mu$, via `water_viscosity()` or `iapws::viscosity`;
@@ -277,13 +292,13 @@ The five decisions requested in this PR were ruled in PR #126 (D33, with D30 and
 | 4 | Laminar constant | 64 at M1 and M2; a per-pipe constant comes with the natural-circulation work | §2.1 |
 | 5 | Colebrook constant | 3.71, the value in the source that was read (D30 §2.3) | §2.2 |
 
-The measurement of the Eq. (25) range jumps (ADR 0032 §7) is §7.1; its result is reported to the decision authority.
+The measurement of the Eq. (25) range jumps (ADR 0032 §7) is §7.1; it was ruled in D38 (ADR 0038): the jumps are kept.
 
 ## 9. Limitations and open items
 
 - The wall viscosity correction of heated walls ($\mu/\mu_w$ factors) is not included. It belongs with WP-HS correlations if needed.
 - Two-phase friction is WP-CLOS / T9.
-- The industrial $\zeta(T_R,\rho)$ of R15-11 Eq. (25) is piecewise in density, and the pieces join only to the accuracy of the fit (jumps measured in §7.1, reported, not smoothed). Derivatives of $\lambda_2$ are exact on the active piece.
+- The industrial $\zeta(T_R,\rho)$ of R15-11 Eq. (25) is piecewise in density, and the pieces join only to the accuracy of the fit (jumps measured in §7.1, kept by D38, not smoothed). Derivatives of $\lambda_2$ are exact on the active piece.
 - The node row (M) of T6 is not implemented here; `node_form_loss` fixes its loss term and derivative.
 - Slab-level tests (null transient with friction, KINSOL root of the steady residual) need L1-B (#67).
 
