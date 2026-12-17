@@ -788,9 +788,11 @@ Sample Centerline::sample_in_patch(std::size_t ip, real xi) const {
   Sample out;
   Vec3 v, a;
   for (std::size_t q = 0; q < 3; ++q) {
-    out.x[q] = clenshaw(&p.c[q * nc], nc, xi);
-    v[q] = clenshaw(&p.d1[q * n1], n1, xi);
-    a[q] = clenshaw(&p.d2[q * n2], n2, xi);
+    // data() + offset, not &vec[offset]: d2 (and d1) are empty for a degree-0/1 patch, and
+    // operator[] on an empty vector is undefined (found by the sanitizer leg).
+    out.x[q] = clenshaw(p.c.data() + q * nc, nc, xi);
+    v[q] = clenshaw(p.d1.data() + q * n1, n1, xi);
+    a[q] = clenshaw(p.d2.data() + q * n2, n2, xi);
   }
   const real sp = norm(v);
   if (!(sp > 1e-300)) {  // stationary point of the parametrization: no tangent defined

@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D5
+
 ## Context
 
 Phases exchange pressure, velocity, temperature and Gibbs energy at finite rates (PLAN.md D5). Non-condensable gases do not transfer mass with water. Degradation of condensation by non-condensables is represented through the rate closure.
