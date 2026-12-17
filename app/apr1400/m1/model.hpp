@@ -77,6 +77,15 @@ public:
   Stage1 stage1_chunked(solver::Context& ctx, std::vector<real> w, const std::vector<real>& theta, long chunk,
                         const std::function<void(const std::vector<real>&, const steady::ContinuationReport&)>& on_chunk);
 
+  /// The seven calibration targets (class C of M1: A9, A11, C1 to C4, A4, paired with the
+  /// parameters in the order of parameter_ids()), values in the units of targets.json and the
+  /// D21 scales. The gradient is a central difference over the unknowns of the elements that the
+  /// target's stations read (the targets have no explicit dependence on theta).
+  [[nodiscard]] std::vector<steady::Target> targets() const;
+  /// Stage 2 (T8 Alg. 8.7) from the stage 1 state w; w is updated to the calibrated state.
+  [[nodiscard]] steady::CalibrationReport calibrate(solver::Context& ctx, std::vector<real>& w,
+                                                    const std::vector<real>& theta);
+
   /// ADR 0082 (a) to (d) at w, the figures of the stagnation bound, the rank of the solved
   /// system.
   [[nodiscard]] steady::NetworkCertificate certify(solver::Context& ctx, std::vector<real>& w,

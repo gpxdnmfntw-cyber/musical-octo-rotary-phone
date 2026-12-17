@@ -441,6 +441,96 @@ void M1Model::assemble_loop(const std::vector<real>& w, const std::vector<real>&
   }
 }
 
+namespace {
+struct StationRef {
+  const char* pipe;
+  int kind;  // 0: middle, 1: start, 2: end
+};
+struct TargetSpec {
+  const char* id;
+  std::vector<StationRef> stations;
+  std::function<real(const std::vector<Station>&, real g)> f;  // native units of targets.json
+  real target, scale;
+};
+}  // namespace
+
+std::vector<steady::Target> M1Model::targets() const {
+  const Impl* m = impl_.get();
+  auto irr = [](const Station& a, const Station& b, real g) {
+    const real rho_m = 0.5 * (a.rho + b.rho);
+    return (a.q_total() - b.q_total() - rho_m * g * (b.z - a.z)) / 1e3;  // kPa
+  };
+  // Stations in the order of the lists. Targets: steady-state.md s4.3 class C (targets.json, M1).
+  const std::vector<TargetSpec> specs = {
+      {"A9", {{"DC", 0}}, [](const std::vector<Station>& s, real) { return s[0].mdot; }, 20991.246900555558, 20991.246900555558},
+      {"A11", {{"BYP", 0}, {"DC", 0}}, [](const std::vector<Station>& s, real) { return s[0].mdot / s[1].mdot; }, 0.03, 0.03},
+      {"C1", {{"CL1A", 2}, {"DC", 1}}, [irr](const std::vector<Station>& s, real g) { return irr(s[0], s[1], g); },
+       53.089631157396376, 53.089631157396376},
+      {"C2", {{"DC", 1}, {"CORE", 1}}, [irr](const std::vector<Station>& s, real g) { return irr(s[0], s[1], g); },
+       103.4213593975254, 103.4213593975254},
+      {"C3", {{"CORE", 1}, {"CORE", 2}}, [irr](const std::vector<Station>& s, real g) { return irr(s[0], s[1], g); },
+       137.20567013405037, 137.20567013405037},
+      {"C4", {{"CORE", 2}, {"HL1", 1}}, [irr](const std::vector<Station>& s, real g) { return irr(s[0], s[1], g); },
+       117.90034971317898, 117.90034971317898},
+      {"A4", {{"CL1A", 0}, {"CL1B", 0}, {"CL2A", 0}, {"CL2B", 0}},
+       [](const std::vector<Station>& s, real) { return 0.25 * (s[0].T + s[1].T + s[2].T + s[3].T); }, 563.7055555555556,
+       60.0 * 5.0 / 9.0},
+  };
+  std::vector<steady::Target> out;
+  for (const auto& sp : specs) {
+    auto stations = [m, sp](std::span<const real> w) {
+      std::vector<Station> st;
+      for (const auto& r : sp.stations) {
+        const std::size_t p = m->pipe(r.pipe);
+        st.push_back(r.kind == 0 ? m->at_s(w, p, 0.5 * m->nw.pipes[p].length()) : m->at_end(w, p, r.kind == 2));
+      }
+      return st;
+    };
+    steady::Target t;
+    t.id = sp.id;
+    t.target = sp.target;
+    t.scale = sp.scale;
+    t.value = [stations, sp, m](std::span<const real> w, std::span<const real>) { return sp.f(stations(w), m->g); };
+    t.gradient = [stations, sp, m](std::span<const real> w, std::span<const real>, std::span<real> dw, std::span<real>) {
+      std::vector<real> x(w.begin(), w.end());
+      const std::size_t bs = Sys::bs;
+      for (const auto& r : sp.stations) {
+        const std::size_t p = m->pipe(r.pipe);
+        const auto& br = m->nw.pipes[p].mesh.breaks;
+        std::size_t e = 0;
+        if (r.kind == 0) {
+          const real s = 0.5 * m->nw.pipes[p].length();
+          while (e + 2 < br.size() && s > br[e + 1]) ++e;
+        } else if (r.kind == 2) {
+          e = m->nw.pipes[p].num_elements() - 1;
+        }
+        const std::size_t o = m->sys->pipe_offset(p) + e * bs;
+        real big = 0;
+        for (std::size_t i = 0; i < bs; ++i) big = std::max(big, std::abs(w[o + i]));
+        for (std::size_t i = 0; i < bs; ++i) {
+          if (dw[o + i] != 0) continue;  // element already done (a pipe read twice)
+          const real h = 1e-6 * std::max(std::abs(w[o + i]), 1e-3 * big);
+          if (!(h > 0)) continue;
+          x[o + i] = w[o + i] + h;
+          const real fp = sp.f(stations(x), m->g);
+          x[o + i] = w[o + i] - h;
+          const real fm = sp.f(stations(x), m->g);
+          x[o + i] = w[o + i];
+          dw[o + i] = (fp - fm) / (2 * h);
+        }
+      }
+    };
+    out.push_back(std::move(t));
+  }
+  return out;
+}
+
+steady::CalibrationReport M1Model::calibrate(solver::Context& ctx, std::vector<real>& w, const std::vector<real>& theta) {
+  steady::SteadyDriver drv(ctx, *impl_->sys, {}, parameters(theta), targets());
+  auto rep = drv.calibrate(w);
+  return rep;
+}
+
 steady::NetworkCertificate M1Model::certify(solver::Context& ctx, std::vector<real>& w,
                                             const std::vector<real>& theta) {
   return impl_->sys->certify(ctx, w, {}, parameters(theta));

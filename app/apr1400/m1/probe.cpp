@@ -1,5 +1,5 @@
 // Development probe of the M1 model: stage 1 solve, certificate (a)-(d), rank, state report.
-//   apr1400_m1_probe --net F --plant F --eos F [--hfactor X] [--no-rank] [--as-drawn] [--state-file F --chunk K] [--cost] [--assemble-loop N]
+//   apr1400_m1_probe --net F --plant F --eos F [--hfactor X] [--no-rank] [--as-drawn] [--state-file F --chunk K] [--calibrate FILE] [--cost] [--assemble-loop N]
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -17,7 +17,7 @@ int main(int argc, char** argv) {
   std::string eos;
   real hf = 1;
   bool rank = true, drawn = false, cost = false;
-  std::string state_file;
+  std::string state_file, cal_state;
   long chunk = 0;
   int aloop = 0;
   for (int i = 1; i < argc; ++i) {
@@ -31,6 +31,7 @@ int main(int argc, char** argv) {
     else if (a == "--state-file") state_file = argv[++i];
     else if (a == "--chunk") chunk = std::stol(argv[++i]);
     else if (a == "--cost") cost = true;
+    else if (a == "--calibrate") cal_state = argv[++i];
     else if (a == "--assemble-loop") aloop = std::stoi(argv[++i]);
   }
   std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -82,6 +83,39 @@ int main(int argc, char** argv) {
               r.counts.krylov, r.counts.prec_setups, steady::to_string(r.certificate.status), r.certificate.max_scaled_residual, el(),
               r.message.c_str());
   std::printf("%s", m.state_report(s1.w).c_str());
+  if (!cal_state.empty()) {
+    std::ifstream in(cal_state, std::ios::binary);
+    std::vector<real> wc = s1.w;
+    bool have = false;
+    if (in) {
+      in.read(reinterpret_cast<char*>(wc.data()), static_cast<std::streamsize>(wc.size() * sizeof(real)));
+      have = static_cast<std::size_t>(in.gcount()) == wc.size() * sizeof(real);
+    }
+    const auto ids = M1Model::parameter_ids();
+    if (!have) {
+      const auto tc = el();
+      const auto cr = m.calibrate(ctx, wc, theta);
+      std::printf("stage 2: %s (%.1f s), %s\n  Newton %ld, residuals %ld, krylov %ld, failed solves %ld; certificate %s\n", steady::to_string(cr.status),
+                  el() - tc, cr.message.c_str(), cr.counts.newton, cr.counts.residuals, cr.counts.krylov, cr.failed_solves,
+                  steady::to_string(cr.certificate.status));
+      const auto tg = m.targets();
+      for (std::size_t k = 0; k < cr.theta.size(); ++k)
+        std::printf("  %-14s theta0 %-10.6g calibrated %-14.8g admissible %d  target %s: uncalibrated %.8g -> target %.8g (scale %.4g)\n",
+                    ids[k].c_str(), theta[k], cr.theta[k], static_cast<int>(cr.admissible[k]), tg[k].id.c_str(),
+                    k < cr.y0.size() ? cr.y0[k] : 0.0, tg[k].target, tg[k].scale);
+      std::ofstream out(cal_state, std::ios::binary);
+      out.write(reinterpret_cast<const char*>(wc.data()), static_cast<std::streamsize>(wc.size() * sizeof(real)));
+      // calibrated theta in a side file
+      std::ofstream th(cal_state + ".theta");
+      th.precision(17);
+      for (real v : cr.theta) th << v << "\n";
+    }
+    { std::ifstream th(cal_state + ".theta"); for (auto& v : theta) th >> v; }
+    s1.w = wc;
+    std::printf("calibrated theta:");
+    for (real v : theta) std::printf(" %.8g", v);
+    std::printf("\n");
+  }
   if (rank) {
     auto line = [&](const char* tag, const steady::RankReport& rr, double sec) {
       std::printf("%s: outcome %s, evaluated %d, deficient %d, sigma~_min %.6e, sigma~_max %.6e, delta %.3e, delta/sigma~_min %.3e, "
