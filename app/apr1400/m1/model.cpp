@@ -598,6 +598,22 @@ std::string M1Model::layout_report() const {
   return o.str();
 }
 
+std::string M1Model::budget_report(const std::vector<real>& w) const {
+  std::string out;
+  char b[400];
+  for (std::size_t p = 0; p < impl_->nw.pipes.size(); ++p) {
+    const auto& pp = impl_->nw.pipes[p];
+    const Station st[3] = {impl_->at_end(w, p, false), impl_->at_s(w, p, 0.5 * pp.length()), impl_->at_end(w, p, true)};
+    for (int k = 0; k < 3; ++k) {
+      std::snprintf(b, sizeof b, "BUD %-7s %-5s s %8.3f z %8.3f p %.1f rho %.3f u %9.4f T %.3f ptot %.1f A %.5f\n", pp.name.c_str(),
+                    k == 0 ? "start" : (k == 1 ? "mid" : "end"), st[k].s, st[k].z, st[k].p, st[k].rho, st[k].u, st[k].T,
+                    st[k].q_total(), st[k].A);
+      out += b;
+    }
+  }
+  return out;
+}
+
 std::string M1Model::state_report(const std::vector<real>& w) const {
   std::ostringstream o;
   char b[256];
@@ -665,7 +681,7 @@ std::vector<std::pair<std::string, real>> M1Model::quantities(const std::vector<
   add("B5.w", dc.mdot);
   add("B5.p", core.p);
   add("B5.T", core.T);
-  add("B5.Q", dc.mdot / dc.rho);
+  add("B5.Q", dc.mdot / core.rho);  // vessel flow at the vessel midpoint (core mid), as B5.T and B5.p
   add("B2.p", tb1.p);
   add("B7.p", tb2.p);
   add("B3.p", sl_end.p);

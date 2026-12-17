@@ -116,6 +116,7 @@ int main(int argc, char** argv) {
     for (real v : theta) std::printf(" %.8g", v);
     std::printf("\n");
   }
+  if (getenv("P4_BUDGET")) std::printf("%s", m.budget_report(s1.w).c_str());
   if (rank) {
     auto line = [&](const char* tag, const steady::RankReport& rr, double sec) {
       std::printf("%s: outcome %s, evaluated %d, deficient %d, sigma~_min %.6e, sigma~_max %.6e, delta %.3e, delta/sigma~_min %.3e, "

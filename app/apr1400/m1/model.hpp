@@ -102,6 +102,8 @@ public:
   [[nodiscard]] std::vector<std::pair<std::string, real>> quantities(const std::vector<real>& w,
                                                                      const std::vector<real>& theta) const;
   /// Free-text report of the state: largest pipe velocities, stagnant branches, port states.
+  /// Per pipe: start, mid and end station (z, p, rho, u, T, p + rho u^2/2), for pressure budgets.
+  [[nodiscard]] std::string budget_report(const std::vector<real>& w) const;
   [[nodiscard]] std::string state_report(const std::vector<real>& w) const;
   /// Pipes (by name) in the order of the steady unknown vector, with offsets and sizes.
   [[nodiscard]] std::string layout_report() const;
