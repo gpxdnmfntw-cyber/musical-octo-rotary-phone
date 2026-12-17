@@ -812,6 +812,20 @@ real SteadyDriver::scaled_residual(std::span<const real> w, bool calibration) {
   return r;
 }
 
+std::vector<real> SteadyDriver::scaled_residual_rows(std::span<const real> w) {
+  auto& I = *impl_;
+  I.active = false;
+  const std::vector<real> x = I.pack(w);
+  const Impl::D17 d = I.d17(x);
+  std::vector<real> H(x.size());
+  I.residual(x, H);
+  const real g = solver::rounding_bound(I.nops);
+  std::vector<real> s(H.size(), 0.0);
+  for (sz i = 0; i < H.size(); ++i)
+    if (H[i] != 0) s[i] = d.T[i] > 0 ? std::abs(H[i]) / (g * d.T[i]) : inf;
+  return s;
+}
+
 std::vector<real> SteadyDriver::row_magnitudes(std::span<const real> w) {
   auto& I = *impl_;
   I.active = false;
@@ -1089,6 +1103,70 @@ RankReport SteadyDriver::rank_check(std::span<const real> w, bool calibration, c
   std::vector<index_t> piv(N);
   const solver::LuReport lr = solver::lu_factor_checked(lu, static_cast<index_t>(N), piv);
   r.pivot_failure = !lr.ok();
+  // ADR 0091 §2.2: the unmodified rows through the solved rows, with the LU factors just made.
+  if (opt.unmodified != nullptr && !opt.replaced_rows.empty()) {
+    auto& Iu = *opt.unmodified->impl_;
+    expects(Iu.n == I.n, "SteadyDriver::rank_check: the unmodified system has another layout");
+    r.replaced.resize(opt.replaced_rows.size());
+    const real gu = solver::rounding_bound(Iu.nops);
+    Iu.active = false;
+    Iu.shift.clear();
+    const std::vector<real> xu = Iu.pack(w);
+    const Impl::D17 du = Iu.d17(xu);
+    const std::vector<real> Ju = Iu.Mj->to_dense();
+    const sz Nu = idx(Iu.dim());
+    // Border columns correspond only where both systems have the same borders, by identity
+    // (id, column, row, invariant) and the same multipliers; else only the field columns.
+    bool same_borders = Iu.nl == I.nl && Iu.lambda == I.lambda;
+    for (index_t k = 0; same_borders && k < I.nl; ++k) {
+      const auto& bu = Iu.borders[idx(k)];
+      const auto& bs = I.borders[idx(k)];
+      same_borders = bu.id == bs.id && bu.column == bs.column && bu.row == bs.row && bu.invariant == bs.invariant;
+    }
+    const sz ncol = same_borders ? std::min(N, Nu) : idx(I.n);
+    std::vector<real> H(N);
+    I.residual(x, H);
+    std::vector<real> sj(N);
+    for (sz j = 0; j < N; ++j) sj[j] = H[j] == 0 ? 0.0 : (d.T[j] > 0 ? std::abs(H[j]) / (r.gamma_n * d.T[j]) : inf);
+    std::vector<real> y(N), jrow(N);
+    for (sz k = 0; k < opt.replaced_rows.size(); ++k) {
+      auto& rb = r.replaced[k];
+      rb.row = opt.replaced_rows[k];
+      rb.gamma_u = gu;
+      expects(rb.row < idx(I.n), "SteadyDriver::rank_check: replaced row index");
+      if (r.pivot_failure) continue;
+      std::fill(jrow.begin(), jrow.end(), 0.0);
+      if (du.T[rb.row] > 0)
+        for (sz j = 0; j < ncol; ++j) jrow[j] = Ju[rb.row * Nu + j] * d.U[j] / du.T[rb.row];
+      y = jrow;
+      solver::lu_solve_transpose(lu, static_cast<index_t>(N), piv, y);
+      real sum = 0, ymax = 0;
+      sz jmax = 0;
+      for (sz j = 0; j < N; ++j) {
+        sum += std::abs(y[j]) * (1 + sj[j]);
+        if (!(std::abs(y[j]) <= ymax)) {
+          ymax = std::abs(y[j]);
+          jmax = j;
+        }
+      }
+      rb.y_max = ymax;
+      rb.y_max_index = jmax;
+      real rmax = 0, dmax = 0;
+      for (sz j = 0; j < N; ++j) {
+        real r_j = -jrow[j], den = std::abs(jrow[j]);
+        for (sz i = 0; i < N; ++i) {
+          r_j += A[i * N + j] * y[i];
+          den += std::abs(A[i * N + j] * y[i]);
+        }
+        rmax = std::isnan(r_j) ? std::numeric_limits<real>::quiet_NaN() : std::max(rmax, std::abs(r_j));
+        dmax = std::max(dmax, den);
+      }
+      rb.y_residual = dmax > 0 ? rmax / dmax : rmax;
+      rb.sum = sum;
+      rb.bound = 1 + (r.gamma_n / gu) * sum;
+      rb.available = std::isfinite(rb.bound) && rb.bound * gu < 1;
+    }
+  }
   // ADR 0089 §2 to §4: direct enclosure; Jacobi refinement in the band.
   SvdVerdict sv = decide_rank(A, static_cast<index_t>(N), r.gamma_n, r.pivot_failure, opt.refine, opt.oracle);
   r.oracle_sigma_min = sv.oracle_sigma_min;
