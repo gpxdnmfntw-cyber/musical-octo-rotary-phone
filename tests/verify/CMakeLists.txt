@@ -23,3 +23,9 @@ if(Python3_Interpreter_FOUND)
     message(STATUS "sympy/mpmath not found: symbolic MMS check (verify_mms_symbolic) disabled")
   endif()
 endif()
+
+# D17 low-Mach gates LM-1 (N = 0 member) and LM-3 with real KINSOL (PLAN.md D17, ADR 0017).
+if(TARGET stdg::precond_kinsol AND TARGET stdg::dg)
+  stdg_add_test(test_verify_lowmach SOURCES test_verify_lowmach.cpp
+                LIBS stdg::precond_kinsol stdg::dg LABELS verify)
+endif()

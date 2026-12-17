@@ -9,6 +9,12 @@ if(TARGET stdg::sundials)
   stdg_add_test(test_dg_theory SOURCES test_dg_theory.cpp LIBS stdg::dg LABELS dg)
   stdg_add_test(test_dg_subcell SOURCES test_dg_subcell.cpp LIBS stdg::dg LABELS dg)
 
+  # Systems slab (WP L1-B).
+  foreach(t IN ITEMS test_dg_system_jacobian test_dg_system_euler test_dg_system_acoustics
+                    test_dg_system_nonlinear test_dg_system_boundary)
+    stdg_add_test(${t} SOURCES ${t}.cpp LIBS stdg::dg stdg_geom LABELS dg)
+  endforeach()
+
   # Verification study (tables of docs/dg.md); not run by CTest.
   add_executable(dg_study dg_study.cpp)
   target_link_libraries(dg_study PRIVATE stdg stdg::dg)
