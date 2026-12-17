@@ -748,7 +748,8 @@ Vec3 Centerline::acceleration_sigma(real sigma) const {
   const Patch& p = patches_[patch_of_sigma(sigma)];
   const real xi = std::clamp(2.0 * (sigma - p.sigma0) / (p.sigma1 - p.sigma0) - 1.0, -1.0, 1.0);
   const std::size_t n = p.n_c() >= 2 ? p.n_c() - 2 : 0;
-  return {clenshaw(&p.d2[0], n, xi), clenshaw(&p.d2[n], n, xi), clenshaw(&p.d2[2 * n], n, xi)};
+  // data(): d2 is empty for a linear patch (n = 0), where &d2[0] is undefined.
+  return {clenshaw(p.d2.data(), n, xi), clenshaw(p.d2.data() + n, n, xi), clenshaw(p.d2.data() + 2 * n, n, xi)};
 }
 
 real Centerline::xi_of_s(const Patch& p, real s) const {
@@ -790,7 +791,7 @@ Sample Centerline::sample_in_patch(std::size_t ip, real xi) const {
   for (std::size_t q = 0; q < 3; ++q) {
     out.x[q] = clenshaw(&p.c[q * nc], nc, xi);
     v[q] = clenshaw(&p.d1[q * n1], n1, xi);
-    a[q] = clenshaw(&p.d2[q * n2], n2, xi);
+    a[q] = clenshaw(p.d2.data() + q * n2, n2, xi);  // d2 is empty for a linear patch
   }
   const real sp = norm(v);
   if (!(sp > 1e-300)) {  // stationary point of the parametrization: no tangent defined
