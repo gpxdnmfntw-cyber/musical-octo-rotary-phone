@@ -56,6 +56,7 @@
 #include "stdg/cheb/cheb.hpp"
 #include "stdg/core.hpp"
 #include "stdg/dg/slab_system.hpp"
+#include "stdg/heat/axial.hpp"
 #include "stdg/heat/closure.hpp"
 #include "stdg/heat/coupling.hpp"
 #include "stdg/heat/structure.hpp"
@@ -213,16 +214,20 @@ public:
     std::size_t time_padding = 0;  ///< padded time degree M_t >= 2 N_t + 1 (0: 2 N_t + 1), D32 §8
   };
 
-  HeatStructure(RadialModel model, std::size_t stations, Options opt)
-      : model_(std::move(model)), nst_(stations), opt_(opt),
+  /// The structure owns its axial mesh and stations (D51, ADR 0051 §1): one radial wall per
+  /// station of `axial`, with the station measures as axial weights.
+  HeatStructure(RadialModel model, AxialMesh axial, Options opt)
+      : model_(std::move(model)), axial_(std::move(axial)), nst_(axial_.size()), opt_(opt),
         top_(TimeOps::of(opt.time_degree, opt.steady, opt.time_padding)), nw_(model_.dofs()),
-        Hn_(stations * model_.dofs(), 0.0), lengths_(stations, 1.0) {
-    expects(stations >= 1, "heat::HeatStructure: at least one station");
+        Hn_(nst_ * model_.dofs(), 0.0), lengths_(axial_.measures().begin(), axial_.measures().end()) {
+    expects(nst_ >= 1, "heat::HeatStructure: at least one station");
   }
 
   // ------------------------------------------------------------------ setup
   [[nodiscard]] const RadialModel& model() const noexcept { return model_; }
   [[nodiscard]] std::size_t stations() const noexcept { return nst_; }
+  /// Curve, interval, elements, degree, station positions and measures (ADR 0051 §1).
+  [[nodiscard]] const AxialMesh& axial() const noexcept { return axial_; }
   [[nodiscard]] std::size_t wall_dofs() const noexcept { return nw_; }
   [[nodiscard]] std::size_t time_levels() const noexcept { return top_.n1; }
   /// Number of padded time nodes M_t + 1 at which closures, sources and fluxes are evaluated.
@@ -234,8 +239,9 @@ public:
   [[nodiscard]] std::size_t block_size() const noexcept { return top_.n1 * nw_; }
 
   /// Surface closure (nullptr: adiabatic) and the fluid port it reads (needed when the
-  /// closure has inputs). The port's station count must equal stations(); its station
-  /// lengths then become the axial weights of the structure.
+  /// closure has inputs). The attachment is coincident (ADR 0051 §2): station s of the
+  /// structure is station s of the port; the port's station count must equal stations()
+  /// (a contract check only: the measures are the structure's own).
   void set_surface(Side side, std::shared_ptr<const SurfaceClosure> closure,
                    const FluidPort* port = nullptr) {
     const std::size_t sd = side == Side::inner ? 0 : 1;
@@ -243,18 +249,11 @@ public:
       expects(model_.has_inner_surface(), "heat::HeatStructure: a solid rod has no inner surface");
     if (closure && closure->num_inputs() > 0)
       expects(port != nullptr, "heat::HeatStructure: closure with fluid inputs needs a port");
-    if (port) {
-      expects(port->num_stations() == nst_, "heat::HeatStructure: port station count");
-      for (std::size_t s = 0; s < nst_; ++s) lengths_[s] = port->station_length(s);
-    }
+    if (port) expects(port->num_stations() == nst_, "heat::HeatStructure: port station count");
     closure_[sd] = std::move(closure);
     port_[sd] = port;
   }
-  /// Axial weights (m) of the stations when no port is attached (default 1).
-  void set_station_lengths(std::vector<real> w) {
-    expects(w.size() == nst_, "heat::HeatStructure::set_station_lengths: size");
-    lengths_ = std::move(w);
-  }
+  /// Axial measure l_s (m) of station s (AxialMesh::measure).
   [[nodiscard]] real station_length(std::size_t s) const { return lengths_.at(s); }
   /// Index of this component in the slab system (needed by surface_flux*).
   void set_component_index(index_t c) noexcept { self_ = c; }
@@ -778,6 +777,7 @@ private:
   }
 
   RadialModel model_;
+  AxialMesh axial_;
   std::size_t nst_;
   Options opt_;
   TimeOps top_;
