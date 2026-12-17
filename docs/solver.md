@@ -269,7 +269,7 @@ tuned value.
 | Component | Parameter | Value | At the limit |
 |---|---|---|---|
 | `jct::EulerNetwork` local star solve (`solve_star`, D63) | `NetworkOptions::star_max_iterations` | 200 Newton iterations | the port is inadmissible (D19): `CallbackStatus::inadmissible` in the residual, `recoverable` in J and J v; counted in `StarStatistics::at_limit` |
-| | `NetworkOptions::star_max_halvings` | 64 step halvings per iteration | the iteration stops; the round-off test of the star rows decides |
+| | `NetworkOptions::star_max_halvings` | 64 step halvings per iteration | the iteration stops; the round-off test of the star rows decides (the iteration also stops at the first iterate that passes it, D88 §2.1) |
 
 ### Preconditioner and scaling hooks
 
@@ -415,7 +415,7 @@ single size check per call.
 `jct::GenericThermo` inverts an EOS without closed forms by counted Newton loops
 (`jct::InverseLimits`, docs/jct.md §6.4): at most `newton = 50` steps per map, each with at
 most `halvings = 30` step halvings. They are path parameters: an accepted result satisfies the
-round-off acceptance test independent of them; hitting a limit makes the port invalid
+round-off acceptance test independent of them, and each loop ends at the first iterate that passes it (D88 §2.1); hitting a limit makes the port invalid
 (recoverable inadmissible state). Iteration counts are reported in `GenericThermo::stats()`.
 The Colebrook loop of `euler::wall_friction` (WP-FRIC) is bounded at 200 steps in the same sense.
 
