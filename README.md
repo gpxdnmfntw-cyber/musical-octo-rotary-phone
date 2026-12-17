@@ -162,6 +162,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md#ci-of-record-and-the-merge-rule).
 - [docs/kinetics.md](docs/kinetics.md): point kinetics, decay heat and poisoning (L2b-PK).
 - [docs/verification/L1.md](docs/verification/L1.md): L1 verification cases, norms and orders.
 - [docs/eos/benchmark-protocol.md](docs/eos/benchmark-protocol.md): EOS benchmark protocol.
+- [docs/eos/surrogate-verification.md](docs/eos/surrogate-verification.md): EOS surrogate verification suite (L2-V, `tests/eos_surrogate/`, `tools/eos_verify/`).
 - [data/pump/README.md](data/pump/README.md): homologous pump data: source, transcription, format, SHA-256.
 - [docs/eos/table-format.md](docs/eos/table-format.md): IF97 surrogate table format v1 (normative for the L2 runtime evaluators); [data/eos/README.md](data/eos/README.md) and [tools/eos_fit/README.md](tools/eos_fit/README.md): the generated tables and their generator.
 - [data/decay_heat/README.md](data/decay_heat/README.md) and [tools/decay_heat/README.md](tools/decay_heat/README.md): decay-heat data and its generator.
