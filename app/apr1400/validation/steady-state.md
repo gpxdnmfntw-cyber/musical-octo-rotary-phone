@@ -290,7 +290,7 @@ A failure of a class P quantity is recorded with its value in the gate report. I
 
 ## 5. Assumptions for unpublished data (decision D23)
 
-An assumption is a value that the DCD does not publish and that is not calibrated. The decisions behind this list, with the evidence and the rejected alternatives, are in ADR 0023. U4 was amended and U30 to U33 were added by D31, D32 and D36 (ADRs 0031, 0032, 0036), and U34 and U35 by D70 (ADR 0070); the numbers U12 to U29 are left free for a parallel batch of decisions.
+An assumption is a value that the DCD does not publish and that is not calibrated. The decisions behind this list, with the evidence and the rejected alternatives, are in ADR 0023. U4 was amended and U30 to U33 were added by D31, D32 and D36 (ADRs 0031, 0032, 0036); U31 was extended to the secondary side of the steam generator by D73 (ADR 0073); U34 and U35 were added by D70 (ADR 0070); the numbers U12 to U29 are left free for a parallel batch of decisions.
 
 | ID | Assumption | Value | Range for the sensitivity test |
 |---|---|---|---|
@@ -306,7 +306,7 @@ An assumption is a value that the DCD does not publish and that is not calibrate
 | U10 | Equivalent U-tube | Flow path 20.7 m, apex 11.54 m: two legs of 7.98 m and a semicircle of radius 1.507 m; heated length 19.391 m | Not varied |
 | U11 | DCD inconsistencies | Core flow area 5.825 m²; steam nozzle inside diameter 0.72662 m; secondary inventory 98,895 kg | Not varied |
 | U30 | Steam generator tube wall conductivity (D32, ADR 0032) | Alloy 690 series of `stdg::heat`, linear fit to the manufacturer datasheet SMC-079 (17.3 W/(m K) at 300 °C) | ± 5 % |
-| U31 | Single-phase convection correlation (D32, ADR 0032) | Dittus–Boelter, exponent 0.4 on the fuel rods and 0.3 on the tube side of the steam generator; laminar value 48/11 and transition bounds 2300 and 10⁴ | Gnielinski |
+| U31 | Single-phase convection correlation (D32, ADR 0032; extended to the secondary side by D73, ADR 0073) | Dittus–Boelter, exponent 0.4 on the fuel rods and on the secondary side of the steam generator tubes (both phase channels, h_c,1 and h_c,2, at the phase velocity and with the hydraulic diameter of the bundle channel), 0.3 on their primary side; laminar value 48/11 and transition bounds 2300 and 10⁴; multiplier 1. No pitch-to-diameter factor (none read; its effect is inside the calibrated fouling resistance); 48/11 is the circular-tube value and matters only near zero flow | Gnielinski on all surfaces together, with the friction factor of D33 for a smooth wall |
 | U32 | Fuel rod gap conductance (D32, ADR 0032) | Constant; the DCD value if Chapter 4 publishes one, otherwise an assumed value named in the gate report | × 0.5 and × 2; affects reported fuel temperatures only |
 | U33 | Two-phase wall friction multiplier Φ in the steam generator bundle, M2 (D36, ADR 0036) | 1 | 1 to 2 |
 | U34 | Temperature of the stagnant surge line, M1 (D70, ADR 0070) | Class I input: the surge line carries no flow in the steady state, so its temperature is not determined by the steady equations (T8 Prop. 3.4, Remark 3.5); declared equal to the reservoir temperature at its upper end, the saturation temperature at A3, 618.01 K. No public figure was read; the value is judgement of ADR 0070 | A4 to the saturation temperature at A3: 563.71 K to 618.01 K. It acts on class P quantities only through the weight of the surge column on the hot-leg pressure |
