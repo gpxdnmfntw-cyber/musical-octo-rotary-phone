@@ -1,6 +1,6 @@
 # Architecture decision records
 
-Each record documents one decision from [PLAN.md](../../PLAN.md) §1 (D1–D13, D15–D36) or the mathematics track in PLAN.md §3b. Content is taken from PLAN.md; where PLAN.md records no alternatives, the record says so. ADR 0017 also draws on the assessment in issue #76. D14 (licence) has no record; see LICENSE and CONTRIBUTING.md.
+Each record documents one decision from [PLAN.md](../../PLAN.md) §1 (D1–D13, D15–D40) or the mathematics track in PLAN.md §3b. Content is taken from PLAN.md; where PLAN.md records no alternatives, the record says so. ADR 0017 also draws on the assessment in issue #76. D14 (licence) has no record; see LICENSE and CONTRIBUTING.md.
 
 Format: Title, Status, Context, Decision, Alternatives considered, Consequences.
 
@@ -42,5 +42,9 @@ Format: Title, Status, Context, Decision, Alternatives considered, Consequences.
 | [0034](0034-eos-table-single-type.md) | EOS surrogate tables: one owning type, one status enum, runtimes ported to format v1 | Accepted | PLAN.md D34, PR #72 |
 | [0035](0035-eos-table-constants-and-bands.md) | EOS surrogate tables: the g-row clamp, the transition-band figures of T3 R9.6, and R3V to 700.3 K | Accepted | PLAN.md D35, issue #63, PR #72 |
 | [0036](0036-sg-bundle-friction-multiplier-boiling-law.md) | Steam generator bundle: friction multiplier Φ, and the boiling law against the D21/D23 calibrations | Accepted | PLAN.md D36, PR #120 |
+| [0037](0037-local-verification-ci-of-record.md) | Process: GitHub Actions is not used; local verification is the CI of record | Accepted (user decision) | PLAN.md D37, PR #127 |
+| [0038](0038-conductivity-eq25-range-jumps.md) | Water thermal conductivity: the jumps of IAPWS R15-11 Eq. (25) at its density-range boundaries are kept | Accepted | PLAN.md D38, PR #119 |
+| [0039](0039-kinetics-sign-test.md) | Point kinetics: which slab-end values the sign test enforces, and the hand-over from a prescribed to a solved amplitude | Accepted | PLAN.md D39, PR #115 |
+| [0040](0040-acceptance-expected-failure-and-magnitudes.md) | Acceptance checker: the missing level interval as a strict expected failure, and the declared parameter magnitudes | Accepted | PLAN.md D40, PR #111 |
 
-Records 0020–0036 are written by the decision authority (D20) and carry their own alternatives and evidence; PLAN.md holds the summary row. Records 0030–0036 are batch B (physics and data). Scripts that reproduce evidence computed for a record are in `evidence/`.
+Records 0020–0040 are written by the decision authority (D20) and carry their own alternatives and evidence; PLAN.md holds the summary row. Records 0030–0036 are batch B (physics and data). Record 0037 is a decision of the user, recorded by the decision authority. Scripts that reproduce evidence computed for a record are in `evidence/`.
