@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <string>
 #include <vector>
 
 #include "stdg/solver/kinsol_solver.hpp"
@@ -142,8 +143,11 @@ STDG_TEST(fixed_point_nan_after_some_iterations) {
 
 // F(u) = u^2 (double root): Newton converges only linearly (u halves per
 // step). With scaled_step_tol = 1e-3 the step test fires while F ~ 1e-7 is far
-// above fnorm_tol = 1e-14: KIN_STEP_LT_STPTOL must be reported as stalled.
-STDG_TEST(step_tolerance_stall_is_not_convergence) {
+// above fnorm_tol = 1e-14. The last step is a full Newton step, but the iterate
+// fails KINSOL's residual test, which is evaluated first at the returned iterate
+// (kinsol.c:1849-1875): `step_tolerance`, not converged (PLAN.md D24, ADR 0024 §1),
+// and not `stalled`.
+STDG_TEST(step_tolerance_after_full_step_is_not_converged) {
   sv::Context ctx;
   sv::NonlinearProblem p;
   p.size = 1;
@@ -159,9 +163,41 @@ STDG_TEST(step_tolerance_stall_is_not_convergence) {
   std::vector<real> u = {1.0};
   const auto r = timed_solve(s, u);
   STDG_CHECK(r.flag == 2);  // KIN_STEP_LT_STPTOL
+  STDG_CHECK(r.status == SolveStatus::step_tolerance);
+  STDG_CHECK(!r.converged());
+  STDG_CHECK(r.stats.fnorm_inf > r.fnorm_tol);
+  STDG_CHECK(r.stats.fnorm_inf == u[0] * u[0]);  // recomputed at the returned iterate
+  STDG_CHECK(r.stats.fnorm == r.stats.fnorm_inf);
+  STDG_CHECK(r.message.find("full Newton step") != std::string::npos);
+  STDG_CHECK(std::abs(u[0]) <= 2e-3);  // within the step tolerance of the root 0
+}
+
+// Same system, but every step is capped by max_newton_step (u_scale = 1e6, maximum
+// scaled step 1, i.e. |du| = 1e-6): the step test fires on a shortened step far from
+// the root. That is a stall, not convergence.
+STDG_TEST(step_tolerance_stall_is_not_convergence) {
+  sv::Context ctx;
+  sv::NonlinearProblem p;
+  p.size = 1;
+  p.residual = [](std::span<const real> u, std::span<real> f) {
+    f[0] = u[0] * u[0];
+    return CallbackStatus::ok;
+  };
+  sv::KinsolOptions o;
+  o.strategy = sv::Strategy::newton;
+  o.scaled_step_tol = 1e-3;
+  o.fnorm_tol = 1e-14;
+  o.u_scale = {1e6};
+  o.max_newton_step = 1.0;
+  sv::KinsolSolver s(ctx, std::move(p), o);
+  std::vector<real> u = {1.0};
+  const auto r = timed_solve(s, u);
+  STDG_CHECK(r.flag == 2);  // KIN_STEP_LT_STPTOL
   STDG_CHECK(r.status == SolveStatus::stalled);
   STDG_CHECK(!r.converged());
-  STDG_CHECK(r.stats.fnorm > r.fnorm_tol);
+  STDG_CHECK(r.stats.fnorm_inf > r.fnorm_tol);
+  STDG_CHECK(r.stats.fnorm_inf == u[0] * u[0]);
+  STDG_CHECK(u[0] > 0.9);
 }
 
 // Default max Newton step: a monotone cubic system with root of norm ~ 30 from

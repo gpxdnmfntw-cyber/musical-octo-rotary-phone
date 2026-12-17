@@ -2,6 +2,8 @@
 
 Status: Accepted
 
+Source: PLAN.md D13
+
 ## Context
 
 The project is developed by an autonomous team of agents. The user follows progress and may intervene on GitHub (PLAN.md D13, CONTRIBUTING.md).
