@@ -78,7 +78,7 @@ An inadmissible state makes the residual callback return `CallbackStatus::inadmi
 - **Convexified boundary stored in the table** (convex hull, or a convex inner function). Rejected: see Decision 3. Both change the set of states far more than the fit tolerances allow.
 - **`extended` flags a troubled cell.** Rejected: an `extended` state caused by slow relaxation (T3 R2.6) is the same state in the low-order scheme, so the fallback cannot remove it. Oscillations are found by the other L1-D indicators.
 - **$\alpha_{\min}$ from a nucleation-seed argument.** Not adopted as the default: no number with a verified source is available in the repository. It remains what a calibrated closure set may supply as input.
-- **$\alpha_{\min}$ from the lock stiffness.** Rejected: the lock is implicit and its Jacobian is in the preconditioner exactly (T2 R5); the stiffness $2\alpha_\star/(\alpha_{\min}\tau_\star)$ gives no bound.
+- **$\alpha_{\min}$ from the lock stiffness.** Rejected: the lock is implicit and its Jacobian is in the preconditioner exactly (T2 R5); the stiffness $2\alpha_\star/(\alpha_{\min}\tau_\star)$ gives no bound. (Amended by ADR 0027 §9: this holds for the linear solve; under D17 the stiffness does bound what the residual test resolves in the lock rows. The default is unchanged.)
 
 ## Consequences
 
