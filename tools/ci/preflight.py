@@ -107,7 +107,7 @@ if "docs/decisions/README.md" in files and not any(f.endswith("gen_decision_inde
     row("D44", "FAIL", "edits `docs/decisions/README.md`: it is generated on the integration branch after the merge")
 if removed.get("README.md"):
     row("D44", "NOTE", f"changes {len(removed['README.md'])} existing lines of `README.md`: add lines only where possible "
-        "(added lines merge by union; changed lines conflict with every other pull request that changes them). "
+        "(a changed line conflicts with every other pull request that changes it). "
         "The Status section is updated by gate pull requests")
 if not any(r[0] == "D44" for r in rows):
     row("D44", "PASS", "no edit to the PLAN.md §1 table, the decision index or existing README lines")

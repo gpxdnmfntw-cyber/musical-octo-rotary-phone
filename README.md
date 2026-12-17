@@ -19,7 +19,6 @@ Per layer (layer definitions and gates: PLAN.md §3). "Merged" means merged into
 Theory manual (`docs/theory/`): chapters T1–T5 are merged. T6 (junctions and critical flow) and T7 (analytic Jacobians and Chebyshev-structured preconditioners) are under review in open pull requests. Decision D17 (solver scaling) is adopted (PLAN.md §1, ADR 0017) and implemented in `stdg::solver` (`scaling.hpp`, PTC mass, initial-guess counter), `stdg::euler` (`magnitude`), `stdg::precond` (`SlabScaling`) and `stdg::dg` (`SlabSystem`); the L1-B system slab adopts it after #67. The convergence rule of D24 (ADR 0024: `KIN_STEP_LT_STPTOL` is converged only if KINSOL's residual test holds at the returned iterate, otherwise `step_tolerance` or `stalled`) is implemented in the KINSOL wrapper. Decision D19 (admissibility, `in_table`/`extended`/`invalid` semantics, $\alpha_{\min}$) is adopted (ADR 0019). Decision D24 (what a converged KINSOL solve is, recovery after a failed slab, steady-state certificate) is adopted (ADR 0024).
 
 First application goal: the APR1400 full-power steady state within 1 % of the DCD, as defined in `app/apr1400/validation/steady-state.md`; the path to it is in `docs/roadmap-dcd-steady.md`. No plant model exists yet. Design decisions are taken and recorded by the decision authority (PLAN.md D20, `docs/decisions/`).
-First application goal: the APR1400 full-power steady state within 1 % of the DCD, as defined in `app/apr1400/validation/steady-state.md`; the path to it is in `docs/roadmap-dcd-steady.md`. No plant model exists yet. Design decisions are taken and recorded by the decision authority (PLAN.md D20–D40, ADRs 0020–0040).
 
 ## Repository layout
 
@@ -46,7 +45,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `tests/` | Test harness (`tests/test_util.hpp`) and one directory of tests per module (`tests/<module>/`; the directory name is the `ctest` label) |
 | `benchmarks/eos/` | EOS benchmark harness (`bench_eos`) and report script |
 | `cmake/Sundials.cmake` | Fetches and builds the pinned SUNDIALS; defines `stdg::sundials` |
-| `tools/ci/` | `local_ci.sh`, the local CI of record (tiers `checks`, `fast`, `merge`); `train.sh`, the merge train; `preflight.py`, the author self-check; checks `check_chebyshev_only.py` (D15), `check_readme_sync.py` (README entries), `gen_decision_index.py` (decision index); `slow_tests.py` (which slow tests a leg may skip) |
+| `tools/ci/` | `local_ci.sh`, the definition of the CI legs (run by the hosted workflow, optional locally); `merge_ready.sh`, the steward's merge loop; `preflight.py`, the author self-check; checks `check_chebyshev_only.py` (D15), `check_readme_sync.py` (README entries), `gen_decision_index.py` (decision index) |
 | `tools/decay_heat/` | Generator for the decay-heat data files (see its README) |
 | `tools/if97/` | IF97 coefficient check, cross-check against independent implementations, reference evaluator |
 | `tools/verification/` | Symbolic manufactured-solution generator and checker, with pinned `requirements.txt` |
@@ -59,7 +58,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `docs/eos/` | EOS benchmark protocol |
 | `docs/examples/` | Example input files (`docs/examples/net/`: networks) |
 | `app/apr1400/` | APR1400 application: plant inputs and data, steady-state driver, validation targets. So far only `app/apr1400/validation/steady-state.md` (DCD steady-state target values and the 1 % acceptance metric) |
-| `.github/` | CI workflow (not run; kept as the job definition that `tools/ci/local_ci.sh` reproduces) and pull request template |
+| `.github/` | CI workflow (the CI of record; its jobs call `tools/ci/local_ci.sh`), decision-index workflow and pull request template |
 
 ## Build and test
 
@@ -99,23 +98,22 @@ python3 -m venv .venv && .venv/bin/pip install sympy numpy mpmath scipy
 
 Some scripts import further packages (for example `iapws` in the T3 checks); install what a script reports as missing. See [docs/theory/README.md](docs/theory/README.md).
 
-## Local CI (CI of record)
+## CI
 
-GitHub Actions is not used (the check runs on GitHub fail with a billing annotation; ignore
-them). `tools/ci/local_ci.sh` is the CI of record (D37) and has three tiers (D42):
+GitHub Actions is the CI of record (D42). Every push to a pull request runs, in parallel, the
+source checks, GCC 13 and Clang 18 builds with `-DSTDG_WERROR=ON` and `ctest`, an ASan+UBSan
+build, and the tests labelled `slow`; the check `CI ok` sums them up. A pull request is merged
+by the merge steward as soon as it is labelled `state:ready-to-merge`, `CI ok` is green on its
+head and it has no conflict. The legs are defined in `tools/ci/local_ci.sh`, which also runs
+locally (optional):
 
 ```sh
-tools/ci/local_ci.sh --tier checks   # source checks; enough for Markdown-only changes
-tools/ci/local_ci.sh --tier fast     # checks + GCC 13 build + ctest without `slow` tests; for iteration
-tools/ci/local_ci.sh --tier merge    # checks + GCC 13 + Clang 18 + ASan/UBSan, all tests; merge evidence
+tools/ci/local_ci.sh --tier fast     # checks + GCC 13 build + ctest without slow tests
+tools/ci/local_ci.sh --tier full     # checks + GCC 13 + Clang 18 + ASan/UBSan, all tests
 tools/ci/preflight.py                # author self-check before asking for review (D41)
 ```
 
-Pull requests are merged by the merge steward in trains: `tools/ci/train.sh build <pr>...` makes
-one commit from the integration tip and the ready pull requests, the `merge` tier runs once on
-that commit, and `tools/ci/train.sh land` fast-forwards the integration branch to it. The
-summary is posted on every pull request of the train. See
-[CONTRIBUTING.md](CONTRIBUTING.md#local-ci-ci-of-record).
+See [CONTRIBUTING.md](CONTRIBUTING.md#ci-of-record-and-the-merge-rule).
 
 ## Documentation
 
@@ -123,9 +121,6 @@ summary is posted on every pull request of the train. See
 - [CONTRIBUTING.md](CONTRIBUTING.md): issue, branch, pull request, CI and gate workflow, code rules.
 - [docs/decisions/](docs/decisions/README.md): architecture decision records, one file per decision, with the generated index.
 - [docs/process/](docs/process/sessions.md): how the work is split over sessions, the GitHub protocol between them, and the bootstrap prompt of each session (D43).
-- [PLAN.md](PLAN.md): design decisions D1–D40, governing equations, layered roadmap, mathematics track, open benchmark items.
-- [CONTRIBUTING.md](CONTRIBUTING.md): issue, branch, pull request, CI and gate workflow, code rules.
-- [docs/decisions/](docs/decisions/README.md): architecture decision records 0001–0040.
 - [docs/theory/](docs/theory/README.md): theory manual, the mathematical reference the code is reviewed against.
   - [T1 space-time DG](docs/theory/T1-spacetime-dg.md)
   - [T2 n-phase Baer–Nunziato model](docs/theory/T2-nphase-bn.md)

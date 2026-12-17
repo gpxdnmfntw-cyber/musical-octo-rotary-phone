@@ -50,40 +50,14 @@ to produce merge evidence, and no CI summary is posted by hand. `tools/ci/local_
 the legs that the workflow jobs run; locally it is optional (`--tier fast` while developing).
 A test that takes more than 60 s is registered with `LABELS slow`. Design questions are ruled
 before the code is written: post a `## Design brief` on the issue (D41). A decision is one file
-in `docs/decisions/`; do not edit the PLAN.md §1 table or the generated index (D44). Where the
-section below says otherwise, it describes the rule of D37, which applies only during an
-outage of GitHub Actions.
-
-## Local CI (CI of record)
-
-There are no GitHub Actions runs for this repository: the user has decided not to pay for
-them, and every check run on GitHub fails with a billing annotation. Ignore those failures.
-Local verification with `tools/ci/local_ci.sh` is the CI of record. It reproduces every job
-of `.github/workflows/ci.yml` (Chebyshev-only conformance, README sync, and the GCC 13 and
-Clang 18 builds with `-DSTDG_WERROR=ON` followed by `ctest`), builds with `-j2` and
-`OMP_NUM_THREADS=1`, and prints a summary table with the commit SHA and tool versions. It
-exits non-zero if any leg fails.
-
-```sh
-tools/ci/local_ci.sh                  # all legs: checks, gcc, clang
-tools/ci/local_ci.sh --legs checks    # source checks only
-```
-
-Merge rule: before a PR is merged, the script must pass on the exact merge result (the
-PR head with the current integration branch merged in), and its summary must be posted
-as a comment on the PR. The `gcc` and `clang` legs may be skipped for documentation-only PRs
-(no C++ or CMake changes); the posted summary lists the legs that were not run.
-
-The rule is decision D37 (ADR 0037, `docs/decisions/0037-local-verification-ci-of-record.md`),
-which defines the legs, the verified commit and the posted evidence. Beyond the legs of the
-script it requires, for a PR that changes C++, a `ctest` run under ASan and UBSan, and it
-requires the summary to name every expected-failure, skipped or disabled test. Until the
-script does both, run the sanitizer leg by hand and add both items to the posted comment.
-An expected-failure marker is allowed only under the rule of D40 (ADR 0040 §2).
+in `docs/decisions/`; do not edit the PLAN.md §1 table or the generated index (D44). During an
+outage of GitHub Actions the rule of D37 (ADR 0037) applies again: `tools/ci/local_ci.sh
+--tier full` on the merge result, summary posted on the PR. An expected-failure marker is
+allowed only under the rule of D40 (ADR 0040 §2).
 
 ## README sync check
 
-`tools/ci/check_readme_sync.py` (CI job `readme-sync`, run by `tools/ci/local_ci.sh`) fails if `README.md` does not mention
+`tools/ci/check_readme_sync.py` (leg `checks` of `tools/ci/local_ci.sh`) fails if `README.md` does not mention
 each `include/stdg/<module>/` and top-level header, `src/<module>/`, `benchmarks/<subdir>/`,
 `docs/*.md`, `docs/<subdir>/`, `docs/gates/L*.md` and CMake `option(STDG_...)`. It checks
 existence only; reviewers check that the entries are accurate. Add the new item to the README
