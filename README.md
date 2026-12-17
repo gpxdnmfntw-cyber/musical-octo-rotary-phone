@@ -65,7 +65,7 @@ First application goal: the APR1400 full-power steady state within 1 % of the DC
 | `docs/verification/` | Verification case definitions (`L1.md`) |
 | `docs/eos/` | EOS benchmark protocol; surrogate table format v1 (`table-format.md`) |
 | `docs/examples/` | Example input files (`docs/examples/net/`: networks) |
-| `app/apr1400/` | APR1400 application: plant inputs and data, steady-state driver, validation targets. So far `app/apr1400/validation/steady-state.md` (DCD steady-state target values and the 1 % acceptance metric) and `app/apr1400/primary.net` (primary-system network, from WP-DATA #98; loaded by `tests/jct`) |
+| `app/apr1400/` | APR1400 application: plant inputs and data, steady-state driver, validation targets. So far only `app/apr1400/validation/steady-state.md` (DCD steady-state target values and the 1 % acceptance metric) |
 | `.github/` | CI workflow (the CI of record; its jobs call `tools/ci/local_ci.sh`), decision-index workflow and pull request template |
 
 ## Build and test
