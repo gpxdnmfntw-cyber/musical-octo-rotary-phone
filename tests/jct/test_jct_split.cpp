@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "common/tee_closed_form.hpp"
 #include "jct_cases.hpp"
 #include "stdg/jct/solve.hpp"
 #include "test_util.hpp"
@@ -29,71 +30,9 @@ namespace {
 
 constexpr std::size_t N = 2;
 using Net = jct::EulerNetwork<euler::ideal_gas, N>;
-constexpr real gam = 1.4, Rgas = 287.0, cp_ = gam / (gam - 1) * Rgas;
-constexpr real ex = gam / (gam - 1);
+using namespace stdg::tee_closed_form;  // the closed form, shared with tests/steady (#179)
 
 real rho_of_T(real p, real T) { return p / (Rgas * T); }
-
-/// Root of a monotone f on [a, b] (f(a), f(b) of opposite signs) to the last bit.
-real bisect(const std::function<real(real)>& f, real a, real b) {
-  real fa = f(a);
-  for (int it = 0; it < 400; ++it) {
-    const real m = 0.5 * (a + b);
-    if (m <= a || m >= b) break;
-    const real fm = f(m);
-    if ((fm > 0) == (fa > 0)) {
-      a = m;
-      fa = fm;
-    } else {
-      b = m;
-    }
-  }
-  return 0.5 * (a + b);
-}
-
-struct Uniform {
-  real rho, u, p;
-};
-
-/// Outflow from a node (p_J, H) through a port with loss k into a pipe that discharges at
-/// static pressure p_out: p_out (H/h)^ex = p_J - k rho u^2/2, h = H - u^2/2.
-Uniform branch_to_outlet(real pJ, real H, real k, real p_out) {
-  auto f = [&](real u) {
-    const real h = H - 0.5 * u * u, rho = ex * p_out / h;
-    return p_out * std::pow(H / h, ex) - pJ + 0.5 * k * rho * u * u;
-  };
-  const real us = std::sqrt(2 * (gam - 1) * H / (gam + 1));
-  const real u = bisect(f, 0.0, us);
-  const real h = H - 0.5 * u * u;
-  return {ex * p_out / h, u, p_out};
-}
-
-/// Outflow from a node (p_J, H) through a port with loss k into a pipe of area A carrying
-/// the mass flow m (subsonic): A rho u = m and p (H/h)^ex = p_J - k rho u^2/2.
-Uniform branch_with_mass(real pJ, real H, real k, real A, real m) {
-  auto state = [&](real u) {
-    const real h = H - 0.5 * u * u, rho = m / (A * u);
-    return Uniform{rho, u, rho * h / ex};
-  };
-  auto f = [&](real u) {
-    const auto s = state(u);
-    const real h = H - 0.5 * u * u;
-    return s.p * std::pow(H / h, ex) - pJ + 0.5 * k * s.rho * u * u;
-  };
-  const real us = std::sqrt(2 * (gam - 1) * H / (gam + 1));
-  return state(bisect(f, 1e-9 * us, us));
-}
-
-/// Isentropic inflow from the reservoir stagnation state (p_R, H) at velocity u.
-Uniform from_reservoir(real pR, real H, real u) {
-  const real h = H - 0.5 * u * u, p = pR * std::pow(h / H, ex);
-  return {ex * p / h, u, p};
-}
-
-real p0_of(const Uniform& s, real H) {
-  const real h = H - 0.5 * s.u * s.u;
-  return s.p * std::pow(H / h, ex);
-}
 
 // T-junction: R -> A -> J -> {B, C} -> outlets.
 const char* tee_net = R"(stdg-net 1
@@ -171,49 +110,6 @@ outflow O2 B2:end p=1.0e5 T=300
 outflow O3 B3:end p=1.005e5 T=300
 )";
 
-struct ClosedForm {
-  std::map<std::string, Uniform> pipe;
-  std::map<std::string, real> pJ;
-  real H = 0;
-};
-
-ClosedForm tee_closed_form() {
-  const real pR = 1.05e5, H = cp_ * 300;
-  ClosedForm cf;
-  cf.H = H;
-  auto solve_for = [&](real ua, bool fill) {
-    const auto a = from_reservoir(pR, H, ua);
-    const real pJ = p0_of(a, H) - 0.5 * a.rho * ua * ua * 0.5;  // inflow port loss k_in = 0.5
-    const auto b = branch_to_outlet(pJ, H, 1.0, 1.0e5);
-    const auto c = branch_to_outlet(pJ, H, 2.0, 1.01e5);
-    if (fill) cf = {{{"A", a}, {"B", b}, {"C", c}}, {{"J", pJ}}, H};
-    return 0.1 * a.rho * a.u - 0.06 * b.rho * b.u - 0.05 * c.rho * c.u;
-  };
-  const real ua = bisect([&](real u) { return solve_for(u, false); }, 1.0, 150.0);
-  solve_for(ua, true);
-  return cf;
-}
-
-ClosedForm manifold_closed_form() {
-  const real pR = 1.05e5, H = cp_ * 300;
-  ClosedForm cf;
-  auto solve_for = [&](real ua, bool fill) {
-    const auto a = from_reservoir(pR, H, ua);
-    const real pJ1 = p0_of(a, H) - 0.3 * 0.5 * a.rho * ua * ua;
-    const auto b1 = branch_to_outlet(pJ1, H, 1.2, 1.0e5);
-    const real mh = 0.12 * a.rho * a.u - 0.04 * b1.rho * b1.u;
-    if (mh <= 0) return -1.0;
-    const auto h = branch_with_mass(pJ1, H, 0.2, 0.09, mh);
-    const real pJ2 = p0_of(h, H) - 0.4 * 0.5 * h.rho * h.u * h.u;
-    const auto b2 = branch_to_outlet(pJ2, H, 1.5, 1.0e5);
-    const auto b3 = branch_to_outlet(pJ2, H, 0.8, 1.005e5);
-    if (fill) cf = {{{"A", a}, {"B1", b1}, {"H", h}, {"B2", b2}, {"B3", b3}}, {{"J1", pJ1}, {"J2", pJ2}}, H};
-    return mh - 0.04 * b2.rho * b2.u - 0.05 * b3.rho * b3.u;
-  };
-  const real ua = bisect([&](real u) { return solve_for(u, false); }, 1.0, 150.0);
-  solve_for(ua, true);
-  return cf;
-}
 
 jct::NetworkOptions options() {
   jct::NetworkOptions o;
@@ -319,7 +215,7 @@ std::pair<real, int> march_to_steady(Net& nt, const ClosedForm& cf, real p_rest)
 }  // namespace
 
 STDG_TEST(tee_closed_form_is_discrete_steady_state) {
-  const auto cf = tee_closed_form();
+  const auto cf = tee();
   const real mA = 0.1 * cf.pipe.at("A").rho * cf.pipe.at("A").u;
   std::printf("  tee: p_J %.6e, mdot A %.6e, B %.6e, C %.6e (split %.4f)\n", cf.pJ.at("J"), mA,
               0.06 * cf.pipe.at("B").rho * cf.pipe.at("B").u, 0.05 * cf.pipe.at("C").rho * cf.pipe.at("C").u,
@@ -336,7 +232,7 @@ STDG_TEST(tee_closed_form_is_discrete_steady_state) {
 }
 
 STDG_TEST(manifold_closed_form_is_discrete_steady_state) {
-  const auto cf = manifold_closed_form();
+  const auto cf = manifold();
   for (const auto& [n, s] : cf.pipe) std::printf("  manifold %-3s u %.4f m/s, p %.6e\n", n.c_str(), s.u, s.p);
   const auto nw = build(manifold_net);
   Net nt(nw, euler::ideal_gas{gam}, options());
@@ -350,7 +246,7 @@ STDG_TEST(manifold_closed_form_is_discrete_steady_state) {
 }
 
 STDG_TEST(tee_march_converges_to_closed_form) {
-  const auto cf = tee_closed_form();
+  const auto cf = tee();
   const auto nw = build(tee_net);
   Net nt(nw, euler::ideal_gas{gam}, options());
   const auto [err, slabs] = march_to_steady(nt, cf, 1.0e5);
@@ -359,7 +255,7 @@ STDG_TEST(tee_march_converges_to_closed_form) {
 }
 
 STDG_TEST(manifold_march_converges_to_closed_form) {
-  const auto cf = manifold_closed_form();
+  const auto cf = manifold();
   const auto nw = build(manifold_net);
   Net nt(nw, euler::ideal_gas{gam}, options());
   const auto [err, slabs] = march_to_steady(nt, cf, 1.0e5);

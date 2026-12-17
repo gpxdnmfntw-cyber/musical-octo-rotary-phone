@@ -10,16 +10,15 @@
 //   * volume or pump node:  w = (rho_J, E_J); G = the T_0 rows of its balance,
 //     -(1/V) (sum of the port inflows), because L_tau(0,0) Y - l^-_0 Y = 0 exactly.
 //   * open end:  no unknowns (its port flux acts on the pipe end).
-// The slab start is written by Net::accept(e_0 (x) w), which sets each pipe trace and node state
-// to the sum of its tau-coefficients, i.e. to w exactly (sums with zeros), and the start values
-// of the condensed port solves to the star states at w. accept also advances the network clock
-// by dt = 2 per evaluation, so the boundary data must not depend on time: the constructor
-// rejects a node whose parameters are not constants (a steady state needs steady data). Side
-// effects of every evaluation (residual, Jacobian, magnitude, certify): the network is left at
-// the slab start of the last evaluated state, not of the caller's w, so a caller that runs a
-// transient from w calls load(w) first; and star_statistics().sign_changes counts every
-// evaluation at a port with u* near 0 (the ports of stagnant branches). The accessors of
-// ADR 0083 (in P1, #166) remove both; a follow-up of WP-NSS switches load() to them.
+// The slab start is written by Net::set_slab_start(e_0 (x) w) (D83, ADR 0083 §1 and §4), which
+// sets each pipe trace and node state to the sum of its tau-coefficients, i.e. to w exactly
+// (sums with zeros), and the start values of the condensed port solves to the star states at w,
+// and changes nothing else: neither the network clock nor star_statistics() nor the counters
+// of the port thermodynamics. dt is set to 2 (the only state of the network besides the slab
+// start that an evaluation writes). The constructor still rejects a node whose parameters are
+// not constants: a steady state needs steady data (ADR 0083 §4). Every evaluation (residual,
+// Jacobian, magnitude, certify) leaves the slab start at the last evaluated state, so a caller
+// that runs a transient from w calls load(w) first.
 //
 // Not supported (constructor error): direct junctions (V = 0, a test option of WP-JCT, ADR 0065
 // §3) and critical-flow junctions (no M1 component has one).
@@ -32,9 +31,10 @@
 //
 // Parameters (ADR 0068 §5.2). A setter writes theta where the network reads it; column k is
 // dR/dtheta_k of the network's slab residual at U (NetworkParameterColumn), of which the T_0 rows
-// are taken. network_loss_column gives the column of a D33 port loss coefficient
-// (EulerNetwork::loss_derivative); the class C parameters of the pipe law (P1) enter the same
-// way.
+// are taken. A D33 port loss coefficient is set by network_loss_setter (EulerNetwork::
+// set_port_loss, D83) and its column is network_loss_column (EulerNetwork::loss_derivative);
+// the class C parameters of the pipe law (P1, dg::EulerSourceLaw) by the law's theta storage and
+// network_source_column (EulerNetwork::parameter_derivative).
 //
 // Stagnant branches (ADR 0070; T8 Prop. 3.4, Rem. 3.5). A branch without throughflow has an
 // undetermined temperature in the steady equations, so the steady Jacobian of a network with
@@ -172,8 +172,8 @@ public:
   static constexpr std::size_t nc = Slab::nc, nb = Slab::nb;
   static constexpr std::size_t bs = m * n1;  ///< steady unknowns per element
 
-  /// `net` must outlive this object; its slab start, dt and clock are overwritten by every
-  /// evaluation.
+  /// `net` must outlive this object; its slab start and dt are overwritten by every evaluation
+  /// (not its clock or statistics: set_slab_start, D83).
   explicit NetworkSteady(Net& net, NetworkSteadyOptions opt = {})
       : net_(net), opt_(std::move(opt)), Jf_(net.structure()) {
     expects(cheb::time_dg_operator<N>()(0, 0) == cheb::lift_minus<N>()[0],
@@ -263,7 +263,7 @@ public:
     expects(w.size() == n_, "NetworkSteady::load: size");
     net_.set_dt(2.0);
     expand(w, U_);
-    net_.accept(U_);
+    net_.set_slab_start(U_);
   }
   [[nodiscard]] std::span<const real> state() const noexcept { return U_; }
 
@@ -693,6 +693,37 @@ template <class Net>
     else
       net.loss_derivative(U, connection, dR, other);
   };
+}
+
+/// Column of a loss coefficient that sets both k_in and k_out of a connection (the `k=` of a
+/// port): the sum of the two columns of loss_derivative.
+template <class Net>
+[[nodiscard]] NetworkParameterColumn network_loss_column(Net& net, std::size_t connection) {
+  return [&net, connection](std::span<const real> U, std::span<real> dR) {
+    std::vector<real> other(dR.size());
+    net.loss_derivative(U, connection, dR, other);
+    for (std::size_t i = 0; i < dR.size(); ++i) dR[i] += other[i];
+  };
+}
+
+/// NetworkSteadyOptions::set_parameters for port loss coefficients (D83): theta_k sets k_in and
+/// k_out of connections[k] through EulerNetwork::set_port_loss, on the one network (ADR 0083 §4).
+/// `net` must outlive the returned function.
+template <class Net>
+[[nodiscard]] std::function<void(std::span<const real>)> network_loss_setter(Net& net,
+                                                                            std::vector<std::size_t> connections) {
+  return [&net, c = std::move(connections)](std::span<const real> theta) {
+    expects(theta.size() >= c.size(), "network_loss_setter: one theta per connection");
+    for (std::size_t k = 0; k < c.size(); ++k) net.set_port_loss(c[k], theta[k], theta[k]);
+  };
+}
+
+/// Column of class C parameter k of the pipe laws (dg::EulerSourceLaw::Parameters; P1):
+/// EulerNetwork::parameter_derivative. The law reads theta from its own storage, which the
+/// caller's set_parameters writes. `net` must outlive the returned function.
+template <class Net>
+[[nodiscard]] NetworkParameterColumn network_source_column(Net& net, int k) {
+  return [&net, k](std::span<const real> U, std::span<real> dR) { net.parameter_derivative(U, k, dR); };
 }
 
 }  // namespace stdg::steady
