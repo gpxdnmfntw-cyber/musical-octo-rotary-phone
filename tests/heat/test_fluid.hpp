@@ -196,6 +196,9 @@ public:
     }
     return true;
   }
+  // The D17 hook SlabComponent::magnitude(state, self, U) of the integration branch has the
+  // same name; keep it visible next to the scalar below (-Woverloaded-virtual).
+  using dg::SlabComponent::magnitude;
   /// D17 magnitude of the fluid unknowns: max |h| of the slab-start state and the inlet.
   [[nodiscard]] real magnitude() const {
     real Um = std::abs(hin_);
