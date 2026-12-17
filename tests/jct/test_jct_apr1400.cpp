@@ -1,9 +1,11 @@
 // The APR1400 primary system net (app/apr1400/primary.net, WP-DATA) as an EulerNetwork
 // (WP-JCT, issue #87): every node statement of the file gets a junction model (volume
-// nodes, the direct junction JSURGE, the four RCPs as pump placeholders until PR #114),
-// the residual is finite at a flowing hydrostatic water state, the network conserves mass
-// to round-off (T6 Prop 4.2), and the exact Jacobian agrees with differences of the
-// residual on all node columns and on sampled pipe columns.
+// nodes, including the junction JSURGE and the four RCPs as pump placeholders with their
+// volumes, T6 §8.4; the pump model of PR #114 is not coupled yet), the residual is finite at
+// a flowing hydrostatic water state, the network conserves mass to round-off (T6 Prop 4.2),
+// the exact Jacobian agrees with differences of the residual on all node columns and on
+// sampled pipe columns, and the first slab from rest converges in a few Krylov iterations
+// (PR #150 review, B2).
 //
 // Model limits of this test (see docs/jct.md): the file declares degree 6 for the SG tubes
 // and 4 elsewhere; SystemSlab ties the time degree to the space degree and all ports of a
@@ -18,6 +20,7 @@
 #include <vector>
 
 #include "jct_cases.hpp"
+#include "stdg/jct/solve.hpp"
 #include "test_util.hpp"
 
 using namespace stdg;
@@ -28,12 +31,15 @@ namespace {
 constexpr std::size_t N = 4;
 using Net = jct::EulerNetwork<euler::stiffened_gas, N>;
 
-net::Network load_primary() {
+net::Network load_primary(bool pumps_off = false) {
   std::ifstream f(std::string(STDG_SOURCE_DIR) + "/app/apr1400/primary.net");
   std::stringstream ss;
   ss << f.rdbuf();
   auto spec = net::parse_network(ss.str(), "primary.net");
   for (auto& p : spec.pipes) p.degree = static_cast<int>(N);
+  if (pumps_off)
+    for (auto& n : spec.nodes)
+      if (n.kind == net::NodeKind::pump) n.params["dp"] = net::TimeSeries::constant(0.0);
   return net::build_network(spec);
 }
 
@@ -51,7 +57,8 @@ STDG_TEST(apr1400_primary_network) {
   }
   std::printf("  %zu pipes, %zu nodes (%zu volume, %zu direct, %zu pump placeholder), %zu unknowns\n", nt.num_pipes(),
               nt.nodes().size(), vol, direct, pump, nt.size());
-  STDG_CHECK(vol == 9 && direct == 1 && pump == 4);
+  STDG_CHECK(vol == 10 && direct == 0 && pump == 4);  // JSURGE is a volume node
+  STDG_CHECK_CLOSE(nt.node(nt.node_index("P1A")).volume, 3.26, 0.0);
   // Hydrostatic water at 745 kg/m3 about 15.5 MPa, flowing at 5 m/s along every pipe.
   const real rho = 745, p0 = 15.5e6;
   nt.set_initial(
@@ -106,6 +113,40 @@ STDG_TEST(apr1400_primary_network) {
   const real e = jacobian_error(nt2, U, cols, S, true);
   std::printf("  exact Jacobian on %zu columns: max |J - D| / uncertainty(D) %.2e\n", cols.size(), e);
   STDG_CHECK(e <= 1);
+}
+
+// Start-up from rest (PR #150 review, B2): water at hydrostatic rest, pumps off (dp = 0), the
+// pressurizer 1 bar above hydrostatic, one slab of 0.05 s. A simulator meets zero throughput
+// at every start-up, pump trip and coast-down. With the RCPs and JSURGE as V = 0 nodes the
+// Schur block was nearly singular at rest and this slab took 6 Newton and 902 Krylov
+// iterations; as volume nodes (T6 §8.4) it takes a few.
+STDG_TEST(apr1400_first_slab_from_rest) {
+  const auto nw = load_primary(true);
+  const euler::stiffened_gas water{};
+  Net nt(nw, water);
+  const real rho = 745, p0 = 15.5e6, dp_pzr = 1e5;
+  const std::size_t pzr = nt.node_index("PZR");
+  nt.set_initial(
+      [&](std::size_t, real, const dg::svec<2>& a) { return euler::to_conservative(water, rho, 0.0, p0 - rho * a[1], a[0]); },
+      [&](std::size_t j) {
+        return std::array<real, 2>{rho, p0 - rho * nt.node(j).phi + (j == pzr ? dp_pzr : 0.0)};
+      });
+  solver::Context ctx;
+  jct::NetworkStepper<Net> st(ctx, nt);
+  std::vector<real> U;
+  long newton = 0, krylov = 0;
+  for (int k = 0; k < 2; ++k) {
+    const auto r = st.step(0.05, U);
+    std::printf("  slab %d from rest (%zu unknowns): %s, %ld Newton, %ld Krylov, %ld F evaluations\n", k, nt.size(),
+                r.converged() ? "converged" : r.message.c_str(), r.stats.nonlinear_iterations,
+                r.stats.linear_iterations, r.stats.residual_evaluations);
+    STDG_CHECK(r.converged());
+    if (!r.converged()) return;
+    newton += r.stats.nonlinear_iterations;
+    krylov += r.stats.linear_iterations;
+  }
+  STDG_CHECK(newton <= 10);
+  STDG_CHECK(krylov <= 20);
 }
 
 int main() { return stdg::test::run_all(); }

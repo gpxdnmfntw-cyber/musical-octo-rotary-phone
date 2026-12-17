@@ -285,13 +285,13 @@ private:
       if (x.name == n.name)
         return err("node '" + n.name + "' already declared on line " + std::to_string(x.line));
     static const std::map<NodeKind, std::set<std::string>> node_keys = {
-        {NodeKind::junction, {}},
+        {NodeKind::junction, {"V"}},
         {NodeKind::volume, {"V", "z"}},
         {NodeKind::reservoir, {"p", "T"}},
         {NodeKind::massflow, {"mdot", "T"}},
         {NodeKind::wall, {}},
         {NodeKind::outflow, {"p", "T"}},
-        {NodeKind::pump, {"dp"}}};
+        {NodeKind::pump, {"V", "dp"}}};
     bool ok = true;
     for (std::size_t i = 2; i < t.size(); ++i) {
       std::string k, val;

@@ -218,6 +218,9 @@ ClosedForm manifold_closed_form() {
 jct::NetworkOptions options() {
   jct::NetworkOptions o;
   o.density_from_temperature = rho_of_T;
+  // The closed forms are those of direct junctions (V = 0, T6 §3) at flow; a junction is a
+  // volume node by default (T6 decision 1, §8.4).
+  o.direct_junctions = true;
   return o;
 }
 

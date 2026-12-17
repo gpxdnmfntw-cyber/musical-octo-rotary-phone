@@ -72,13 +72,13 @@ belong to the node.
 
 | statement | connections | node attributes |
 |---|---|---|
-| `junction <name> c1 c2 ...` | >= 2 | none |
+| `junction <name> [V=<m3>] c1 c2 ...` | >= 2 | `V` (fluid volume of the junction; optional in the format, required by solvers that model the junction as a volume node, e.g. `stdg::jct`) |
 | `volume <name> V=<m3> [z=<m>] c1 ...` | >= 1 | `V` (required), `z` (elevation of the centre; default mean of the pipe-end elevations) |
 | `reservoir <name> p=<s> T=<s> c1` | 1 | prescribed total pressure and temperature |
 | `massflow <name> mdot=<s> T=<s> c1` | 1 | mass flow into the pipe (positive: from the boundary into the pipe) and temperature |
 | `wall <name> c1` | 1 | none (closed end) |
 | `outflow <name> p=<s> [T=<s>] c1` | 1 | back pressure, backflow temperature |
-| `pump <name> c_suction c_discharge dp=<s>` | 2 | pressure rise (placeholder until L7) |
+| `pump <name> [V=<m3>] c_suction c_discharge dp=<s>` | 2 | pressure rise (placeholder until L7); `V` (water volume of the pump; optional in the format, required by `stdg::jct`) |
 
 Junction pipe ends should coincide; a gap is reported in `Network::warnings`, not rejected.
 Volumes and pumps may sit at an offset. No solver tolerances appear in the format (PLAN.md D16);

@@ -1,8 +1,9 @@
 // Well-balancing of the network residual (WP-JCT, issue #87; T6 §2.3, Prop 3.6): a closed
 // network at hydrostatic rest under gravity, with area changes at every node, volume nodes
-// above and below their pipe ends, a direct junction, a dead-end volume and a stub of another
-// density closed by a wall, is discretely steady: every residual row is at its D17 round-off
-// level (gamma_n times the term size of its group), and a KINSOL march keeps it at rest.
+// above and below their pipe ends, a junction (a volume node, V=), a dead-end volume and a
+// stub of another density closed by a wall, is discretely steady: every residual row is at its
+// D17 round-off level (gamma_n times the term size of its group), and a KINSOL march keeps it
+// at rest.
 
 #include <algorithm>
 #include <cmath>
@@ -63,7 +64,7 @@ pipe S
   elements 2
 endpipe
 volume V1 V=0.2 z=-0.3 L3:end k_in=0.5 L1:start k_out=0.3
-junction J L1:end L2:start k=0.4 B:start
+junction J V=0.05 L1:end L2:start k=0.4 B:start
 volume V2 V=0.3 L2:end L3:start S:start k=2
 volume V3 V=0.05 z=3 B:end
 wall W S:end
