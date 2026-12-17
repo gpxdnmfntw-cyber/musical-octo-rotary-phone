@@ -158,45 +158,29 @@ public:
     block_jacobi,  ///< exact element blocks (solver::BlockJacobi via KINSOL block_jacobian)
     line,          ///< exact (cyclic) block-tridiagonal solve per component (line_jacobian)
   };
-  /// Source of T = |J| U in the D17 scale (ADR 0054 section 5).
-  enum class TermSource {
-    current,  ///< |J| U at the slab-start state of this solve (default; the only choice for
-              ///< the verification profile, gates, the certificate and the roundoff level)
-    held,     ///< production profile only: the T of the last refresh (refresh_terms()) is
-              ///< reused; B and U are always current. The age is terms_age().
-  };
   struct ProblemOptions {
     Preconditioner preconditioner = Preconditioner::block_jacobi;
     /// Exact J v from the components (default; else KINSOL's difference quotient). The exact
     /// tangent is linearized at the current iterate with fixed branches (T1 C10); a
     /// difference quotient differentiates max(), |.|, Godunov cases across their kinks.
     bool exact_jv = true;
-    TermSource terms = TermSource::current;
   };
   /// Nonlinear problem for KINSOL. Captures `this` (the system must outlive the solver).
   [[nodiscard]] solver::NonlinearProblem problem(ProblemOptions opt) const;
 
-  /// The next scaling recomputes T (a refresh of the held linearization, ADR 0054 section 5).
-  void refresh_terms() noexcept;
-  /// Number of scaling calls since T was last computed (0: T is current). Reported per frame
-  /// with TermSource::held; always 0 with TermSource::current.
-  [[nodiscard]] long terms_age() const noexcept { return terms_age_; }
   /// T = |J| U of the last scaling call (size() entries, 0 for rows without D17).
-  [[nodiscard]] const std::vector<real>& terms() const noexcept { return held_T_; }
+  [[nodiscard]] const std::vector<real>& terms() const noexcept { return terms_; }
 
 private:
   /// U and T = |J| U of component c at u0 (own slices); false if c does not provide magnitude().
   bool d17_terms(const SlabState& u0, index_t c, std::span<real> U, std::span<real> T) const;
   /// Scales of the whole system at u0 (ADR 0054) into us, fs and ptc_mass_.
-  void d17_scaling(const SlabState& u0, std::span<real> us, std::span<real> fs,
-                   TermSource terms) const;
+  void d17_scaling(const SlabState& u0, std::span<real> us, std::span<real> fs) const;
 
   std::vector<SlabComponent*> comp_;
   mutable std::vector<BlockTridiagonal> lines_;  // line preconditioner storage
   mutable std::vector<real> ptc_mass_;           // PTC mass of the last scaling call
-  mutable std::vector<real> held_T_;             // T of the last computation
-  mutable long terms_age_ = 0;
-  mutable bool refresh_terms_ = false;
+  mutable std::vector<real> terms_;              // T of the last scaling call
   std::vector<index_t> off_{0};
 };
 

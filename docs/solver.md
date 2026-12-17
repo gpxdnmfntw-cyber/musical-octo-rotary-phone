@@ -297,11 +297,9 @@ transient slab is solved to $u^{1/3}$ of its predictor residual, and a slab whos
 residual is at round-off ($|F_i|\le\gamma_nT_i$ for every row) is accepted at iteration 0 — and no
 other slab is. No row is weighted by more than its own terms, so rows of uniform data next to a
 jump no longer decide the line search (ADR 0054 §2). A quiet region shares the factor of the most
-active rows of its field (ADR 0054 §4). `SlabSystem::ProblemOptions::terms` =
-`TermSource::held` (production profile only, ADR 0054 §5) reuses the $T$ of the last
-`refresh_terms()`, with $B$ and $U$ current; `terms_age()` reports its age in scaling calls.
-The verification profile, gates, the certificate and the `roundoff` level use the default
-`TermSource::current`.
+active rows of its field (ADR 0054 §4). The steady driver (`src/steady/driver.cpp`) still
+uses ADR 0017's absolute $B$ per element and component; it follows this scale in the pull
+request of D79 (ADR 0079).
 Wrapper support:
 
 - `NonlinearProblem::ptc_mass` (hook, called after `scaling`) and `PtcOptions::mass`: the PTC

@@ -88,8 +88,7 @@ bool SlabSystem::d17_terms(const SlabState& u0, index_t c, std::span<real> U,
   return true;
 }
 
-void SlabSystem::d17_scaling(const SlabState& u0, std::span<real> us, std::span<real> fs,
-                             TermSource terms) const {
+void SlabSystem::d17_scaling(const SlabState& u0, std::span<real> us, std::span<real> fs) const {
   const auto n = static_cast<std::size_t>(size());
   ptc_mass_.assign(n, 0.0);
   // 1. U and T of every component that provides magnitude(); the others keep scaling().
@@ -107,16 +106,8 @@ void SlabSystem::d17_scaling(const SlabState& u0, std::span<real> us, std::span<
     }
   }
   if (std::none_of(d17.begin(), d17.end(), [](char x) { return x != 0; })) return;
-  // 2. T from the held linearization (ADR 0054 section 5; production profile only).
-  if (terms == TermSource::held && !refresh_terms_ && held_T_.size() == n) {
-    T = held_T_;
-    ++terms_age_;
-  } else {
-    held_T_ = T;
-    terms_age_ = 0;
-    refresh_terms_ = false;
-  }
-  // 3. Residual fields over the whole solve: (field family, field id) -> one group.
+  terms_ = T;
+  // 2. Residual fields over the whole solve: (field family, field id) -> one group.
   std::vector<index_t> group(n, 0);
   std::vector<std::pair<const void*, index_t>> keys;
   for (std::size_t c = 0; c < comp_.size(); ++c) {
@@ -141,7 +132,7 @@ void SlabSystem::d17_scaling(const SlabState& u0, std::span<real> us, std::span<
       x = local[l];
     }
   }
-  // 4. Predictor residual and S_i = T_i max(B_f/T_f, 100 gamma_n/u^(1/3)) (ADR 0054).
+  // 3. Predictor residual and S_i = T_i max(B_f/T_f, 100 gamma_n/u^(1/3)) (ADR 0054).
   std::vector<real> f0(n);
   residual(u0.all(), f0);
   for (std::size_t c = 0; c < comp_.size(); ++c)
@@ -158,8 +149,6 @@ void SlabSystem::d17_scaling(const SlabState& u0, std::span<real> us, std::span<
                        slice(us, ci), slice(fs, ci), slice(std::span<real>(ptc_mass_), ci));
   }
 }
-
-void SlabSystem::refresh_terms() noexcept { refresh_terms_ = true; }
 
 solver::NonlinearProblem SlabSystem::problem(ProblemOptions opt) const {
   expects(!comp_.empty(), "SlabSystem::problem: no components");
@@ -227,10 +216,10 @@ solver::NonlinearProblem SlabSystem::problem(ProblemOptions opt) const {
       return solver::CallbackStatus::ok;
     };
   }
-  p.scaling = [this, terms = opt.terms](std::span<const real> u0, std::span<real> us,
-                                        std::span<real> fs) {
-    d17_scaling(SlabState(u0, off_), us, fs, terms);
+  p.scaling = [this](std::span<const real> u0, std::span<real> us, std::span<real> fs) {
+    d17_scaling(SlabState(u0, off_), us, fs);
   };
+
   // PTC mass (used only when PTC runs): D17 diag(T/U), else u_scale/f_scale. Called by the
   // wrapper right after p.scaling with the same initial guess.
   p.ptc_mass = [this](std::span<const real> /*u0*/, std::span<real> mass) {

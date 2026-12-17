@@ -150,46 +150,4 @@ STDG_TEST(first_slab_at_the_frame_step_reported) {
   }
 }
 
-STDG_TEST(held_terms_age_is_reported) {
-  // ADR 0054 section 5: T from the held linearization (production profile only). The default
-  // is the current T (age 0 every solve); with TermSource::held the age counts the scaling
-  // calls since the last refresh, and refresh_terms() recomputes it.
-  const auto b = breaks();
-  Slab s(Ideal{}, b, flat(b));
-  set_tube(s, 0.5, 0.5);
-  s.set_dt(dt_of(0.5));
-  SlabSystem sys;
-  sys.add(s);
-  const auto n = static_cast<std::size_t>(sys.size());
-  std::vector<real> U(n), us(n), fs(n), us2(n), fs2(n);
-  s.initial_guess(U);
-  auto cur = sys.problem({SlabSystem::Preconditioner::line, true});
-  cur.scaling(U, us, fs);
-  STDG_CHECK(sys.terms_age() == 0);
-  cur.scaling(U, us, fs);
-  STDG_CHECK(sys.terms_age() == 0);
-  SlabSystem::ProblemOptions po{SlabSystem::Preconditioner::line, true};
-  po.terms = SlabSystem::TermSource::held;
-  auto held = sys.problem(po);
-  held.scaling(U, us2, fs2);
-  STDG_CHECK(sys.terms_age() == 1);
-  STDG_CHECK(us2 == us && fs2 == fs);  // same state: the held T is the current T
-  // Advance one slab; the held T is now one solve old, B and U are current.
-  solver::Context ctx;
-  solver::KinsolSolver kin(ctx, sys.problem({SlabSystem::Preconditioner::line, true}));
-  STDG_CHECK(kin.solve(U).converged());
-  s.accept(U);
-  s.initial_guess(U);
-  held.scaling(U, us2, fs2);
-  STDG_CHECK(sys.terms_age() == 1);  // the solve above recomputed T (current)
-  held.scaling(U, us2, fs2);
-  STDG_CHECK(sys.terms_age() == 2);
-  sys.refresh_terms();
-  held.scaling(U, us2, fs2);
-  STDG_CHECK(sys.terms_age() == 0);
-  cur.scaling(U, us, fs);
-  STDG_CHECK(us2 == us && fs2 == fs);
-  std::printf("  held T: age reported per scaling call, refresh recomputes (age 0)\n");
-}
-
 int main() { return stdg::test::run_all(); }
