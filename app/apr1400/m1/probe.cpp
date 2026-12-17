@@ -35,7 +35,7 @@ int main(int argc, char** argv) {
   auto theta = m.initial_theta();
   auto w = m.initial_state();
   std::printf("initial state built [%.1f s]\n%s", el(), m.state_report(w).c_str());
-  std::printf("one residual: %.3f s\n", m.time_residual(w, theta, 2));
+  std::printf("%s\n", m.counter_report(w, theta).c_str());
   if (getenv("P4_TIME_ONLY")) return 0;
   auto s1 = m.stage1(ctx, w, theta);
   const auto& r = s1.report;

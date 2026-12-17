@@ -95,6 +95,8 @@ public:
   [[nodiscard]] const std::vector<std::string>& stagnant_pipe_names() const noexcept;
   [[nodiscard]] long operation_count() const noexcept;
   /// Wall time (s) of one steady residual evaluation at w (development aid).
+  /// Star-solve and inverse-map counters of one residual evaluation at w (development aid).
+  [[nodiscard]] std::string counter_report(const std::vector<real>& w, const std::vector<real>& theta) const;
   [[nodiscard]] double time_residual(const std::vector<real>& w, const std::vector<real>& theta, int reps = 3) const;
   [[nodiscard]] std::string eos_description() const;
 

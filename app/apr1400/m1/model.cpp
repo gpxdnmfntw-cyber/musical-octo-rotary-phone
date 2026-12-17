@@ -71,7 +71,7 @@ struct M1Model::Impl {
         plant(pl),
         nw(load_m1_network(o.net_path, o.degree, h_factor)),
         table(table_path),
-        eos(table.eos()),
+        eos(table),
         wall(make_wall(pl, nw)),
         core(P_core, pl.number("core.active_length"), U9_argument),
         theta(n_theta, 0.0) {
@@ -148,7 +148,7 @@ struct M1Model::Impl {
     pm.law = [this, nu, D_tube](std::size_t p) {
       Law l;
       l.base.eos = eos;
-      l.viscosity = WaterViscosity{&table.eos()};
+      l.viscosity = WaterViscosity{eos};
       l.wall = TubeWallSlot{&wall, nu, D_tube};
       l.wall_friction = true;
       l.theta = theta.data();
@@ -321,6 +321,27 @@ M1Model::~M1Model() = default;
 const net::Network& M1Model::network() const noexcept { return impl_->nw; }
 std::size_t M1Model::unknowns() const noexcept { return static_cast<std::size_t>(impl_->sys->size()); }
 std::vector<std::string> M1Model::parameter_ids() { return {parameter_names, parameter_names + n_theta}; }
+std::string M1Model::counter_report(const std::vector<real>& w, const std::vector<real>& theta) const {
+  std::vector<real> G(w.size());
+  impl_->net->reset_star_statistics();
+  impl_->net->thermo().reset_stats();
+  const auto t0 = std::chrono::steady_clock::now();
+  impl_->sys->residual(w, theta, G);
+  const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  const auto& st = impl_->net->star_statistics();
+  const auto& th = impl_->net->thermo().stats();
+  char b[600];
+  std::snprintf(b, sizeof b,
+                "one residual %.1f s; star solves %ld, Newton iterations %ld (mean %.2f, max %ld, at the limit %ld, failed %ld); "
+                "thermo inverse maps %llu calls, %llu Newton steps (mean %.2f, max %d, failures %llu); limits newton %d halvings %d, "
+                "star_max_iterations 200",
+                sec, st.solves, st.iterations, st.mean_iterations(), st.max_iterations, st.at_limit, st.failed,
+                static_cast<unsigned long long>(th.calls), static_cast<unsigned long long>(th.iterations), th.mean(),
+                th.max_iterations, static_cast<unsigned long long>(th.failures), impl_->net->thermo().limits().newton,
+                impl_->net->thermo().limits().halvings);
+  return b;
+}
+
 double M1Model::time_residual(const std::vector<real>& w, const std::vector<real>& theta, int reps) const {
   std::vector<real> G(w.size());
   const auto t0 = std::chrono::steady_clock::now();
@@ -414,6 +435,8 @@ std::vector<std::pair<std::string, real>> M1Model::pipe_max_velocity(const std::
 }
 
 std::string M1Model::eos_description() const {
+  if (impl_->table.closed_form())
+    return "closed-form stand-in EOS (stiffened gas with a temperature, water.hpp): TOPOLOGY EVIDENCE, NOT GATE EVIDENCE";
   const auto& t = impl_->table.file();
   std::string s = "trial EOS: candidate (B) of table format v1, data/eos/if97_surrogate_B.txt";
   const auto it = t.meta.find("sha256");
