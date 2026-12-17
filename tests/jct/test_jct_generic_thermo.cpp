@@ -47,9 +47,9 @@ static_assert(jct::PortThermo<Gen>);
 const ThermalStiffened water{{4.4, 6.0e8, -1.0e5}, 416.0};  // a nonzero reference energy q
 const ThermalStiffened gas{{1.4, 0.0, 0.0}, 717.5};
 
-/// Relative difference with the scale of both values.
-real rel(real a, real b) {
-  const real s = std::abs(a) + std::abs(b);
+/// Relative difference with the scale of both values (and a floor: the round-off scale).
+real rel(real a, real b, real floor = 0) {
+  const real s = std::abs(a) + std::abs(b) + floor;
   return s > 0 ? std::abs(a - b) / s : 0.0;
 }
 
@@ -68,44 +68,55 @@ STDG_TEST(maps_and_derivatives_match_closed_forms) {
                      {"water 0.1 MPa", water, 990.0, 1.0e5, 0.5},
                      {"water p < 0 (D19)", water, 1000.0, -2.0e6, 0.5},
                      {"gas", gas, 1.2, 1.0e5, 80.0}};
-  real worst_v = 0, worst_d = 0;
+  real worst_v = 0, worst_d = 0;  // worst_d in units of the conditioned bound below
   for (const auto& c : cases) {
+    // A stiffened-gas state loses (|p| + gamma p_inf)/|p| digits in p (D19, T3): a partial that
+    // is a difference of terms of the size (p + gamma p_inf)/rho is accurate to gamma_n times that.
+    const real cond = (std::abs(c.p) + c.eos.g.gamma * c.eos.g.p_inf) / std::abs(c.p);
+    const real tol_d = tol * cond;
     const jct::Thermo cf = jct::thermo_of(c.eos.g);
     const Gen gt(c.eos, c.rho * 1.01, c.p * 1.02 + (c.p < 0 ? 0 : 1e3));
     using D = dual<3>;
     const D rho = D::variable(c.rho, 0), p = D::variable(c.p, 1);
     const real h0 = cf.enthalpy(c.rho, c.p), H0 = h0 + 0.5 * c.u * c.u;
     const D h = D::variable(h0, 1), H = D::variable(H0, 2);
-    auto cmp = [&](const char* name, const D& a, const D& b) {
-      const real ev = rel(a.v, b.v);
+    // Pressures are compared on the round-off scale of a stiffened-gas pressure, p + p_inf. A
+    // partial d_i is compared as d_i x_i (x_i the size of input i) on the scale of the value: a
+    // partial that vanishes analytically is a difference of terms of that size.
+    auto cmp = [&](const char* name, const D& a, const D& b, std::array<real, 3> xs, bool pressure = false) {
+      const real floor = pressure ? c.eos.g.p_inf : 0.0;
+      const real ev = rel(a.v, b.v, floor);
       real ed = 0;
-      for (std::size_t i = 0; i < 3; ++i) ed = std::max(ed, rel(a.d[i], b.d[i]));
+      for (std::size_t i = 0; i < 3; ++i)
+        ed = std::max(ed, std::abs(a.d[i] - b.d[i]) * xs[i] / (std::abs(a.v) + std::abs(b.v) + floor));
       worst_v = std::max(worst_v, ev);
-      worst_d = std::max(worst_d, ed);
-      if (ev > tol || ed > 1e3 * tol) std::printf("    %s %s: value %.2e, derivative %.2e\n", c.what, name, ev, ed);
+      worst_d = std::max(worst_d, ed / tol_d);
+      if (ev > tol || ed > tol_d) std::printf("    %s %s: value %.2e, derivative %.2e\n", c.what, name, ev, ed);
     };
+    const real ap = std::abs(c.p) + c.eos.g.p_inf;
     const D rhoE = cf.rho_e(rho, p);
-    cmp("pressure", gt.pressure(rho, rhoE), cf.pressure(rho, rhoE));
-    cmp("rho_e", gt.rho_e(rho, p), cf.rho_e(rho, p));
-    cmp("enthalpy", gt.enthalpy(rho, p), cf.enthalpy(rho, p));
-    cmp("density_ph", gt.density_ph(D::variable(c.p, 0), h), cf.density_ph(D::variable(c.p, 0), h));
-    cmp("sound_speed2", gt.sound_speed2(rho, p), cf.sound_speed2(rho, p));
+    cmp("pressure", gt.pressure(rho, rhoE), cf.pressure(rho, rhoE), {c.rho, ap, 0}, true);
+    cmp("rho_e", gt.rho_e(rho, p), cf.rho_e(rho, p), {c.rho, ap, 0});
+    cmp("enthalpy", gt.enthalpy(rho, p), cf.enthalpy(rho, p), {c.rho, ap, 0});
+    cmp("density_ph", gt.density_ph(D::variable(c.p, 0), h), cf.density_ph(D::variable(c.p, 0), h), {ap, std::abs(h0), 0});
+    cmp("sound_speed2", gt.sound_speed2(rho, p), cf.sound_speed2(rho, p), {c.rho, ap, 0});
     // The isentrope labels differ (s against k); rho on the isentrope through (rho, p) does not.
     const D p2 = D::variable(c.p * 0.97 + (c.p < 0 ? -1e5 : 0), 2);
-    cmp("density on isentrope", gt.density_pk(p2, gt.isentrope(rho, p)), cf.density_pk(p2, cf.isentrope(rho, p)));
+    cmp("density on isentrope", gt.density_pk(p2, gt.isentrope(rho, p)), cf.density_pk(p2, cf.isentrope(rho, p)),
+        {c.rho, ap, ap});
     cmp("stagnation_pressure", gt.stagnation_pressure(D::variable(c.p, 0), h, H),
-        cf.stagnation_pressure(D::variable(c.p, 0), h, H));
+        cf.stagnation_pressure(D::variable(c.p, 0), h, H), {ap, std::abs(h0), std::abs(H0)}, true);
     std::printf("  %s: stats calls %llu, iterations max %d mean %.2f, failures %llu\n", c.what,
                 static_cast<unsigned long long>(gt.stats().calls), gt.stats().max_iterations, gt.stats().mean(),
                 static_cast<unsigned long long>(gt.stats().failures));
     STDG_CHECK(gt.stats().failures == 0);
     STDG_CHECK(gt.stats().max_iterations <= gt.limits().newton);
   }
-  std::printf("  generic vs closed forms: values %.2e, derivatives %.2e (gamma_n %.2e)\n", worst_v, worst_d, tol);
+  std::printf("  generic vs closed forms: values %.2e (gamma_n %.2e); derivatives %.2e of gamma_n cond\n", worst_v,
+              tol, worst_d);
   STDG_CHECK(worst_v <= tol);
-  // Derivatives come from the identities at the accepted point: the round-off of the point
-  // times the relative size of the second derivatives (condition of the inverse), a few hundred.
-  STDG_CHECK(worst_d <= 1e3 * tol);
+  // Derivatives come from the identities at the accepted point.
+  STDG_CHECK(worst_d <= 1);
 }
 
 STDG_TEST(port_kernel_with_both_models) {
@@ -134,20 +145,28 @@ STDG_TEST(port_kernel_with_both_models) {
       };
       const auto a = run(gt), b = run(cf);
       STDG_CHECK(a.valid && b.valid);
+      // Partials as d_i x_i on the scale of the value (x_i the size of input i), as in the test
+      // of the maps; inputs (rho_J, rho_J e_J, u*, p* + p_inf, q).
+      const std::array<real, 7> xs{rhoJ, std::abs(cf.rho_e(rhoJ, pJ)), std::abs(us), 15.5e6 + water.g.p_inf,
+                                   std::abs(qv[0]), std::abs(qv[1]), std::abs(qv[2])};
       auto cmp = [&](const D& x, const D& y, real scale) {
         worst_v = std::max(worst_v, std::abs(x.v - y.v) / scale);
-        for (std::size_t i = 0; i < 7; ++i)
-          worst_d = std::max(worst_d, std::abs(x.d[i] - y.d[i]) / (std::abs(x.d[i]) + std::abs(y.d[i]) + 1e-300));
+        for (std::size_t i = 0; i < 7; ++i) worst_d = std::max(worst_d, std::abs(x.d[i] - y.d[i]) * xs[i] / scale);
       };
       const real pscale = 15.5e6 + water.g.p_inf;  // round-off scale of a stiffened-gas pressure
       cmp(a.C, b.C, pscale);
       cmp(a.M, b.M, pscale);
-      for (std::size_t c = 0; c < 3; ++c) cmp(a.flux[c], b.flux[c], std::abs(b.flux[c].v) + 1e-300);
+      // Flux scales: the mass flux, the momentum flux with p + p_inf, the energy flux.
+      const std::array<real, 3> fs{std::abs(b.flux[0].v), std::abs(b.flux[1].v) + pd.area * water.g.p_inf,
+                                   std::abs(b.flux[2].v)};
+      for (std::size_t c = 0; c < 3; ++c) cmp(a.flux[c], b.flux[c], fs[c]);
     }
   }
   std::printf("  port rows and flux, generic vs closed forms: values %.2e, derivatives %.2e\n", worst_v, worst_d);
+  // (|p| + gamma p_inf)/|p| digits are lost in a stiffened-gas pressure (D19, T3).
+  const real cond = (15.5e6 + water.g.gamma * water.g.p_inf) / 15.5e6;
   STDG_CHECK(worst_v <= tol);
-  STDG_CHECK(worst_d <= 1e3 * tol);
+  STDG_CHECK(worst_d <= tol * cond);
 }
 
 STDG_TEST(counted_bound_and_invalid_inputs_return_nan) {

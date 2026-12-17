@@ -31,7 +31,8 @@
 // residual, D19), never an exception out of the map. Iteration counts are reported (stats()).
 //
 // Start values: a fixed reference state (rho_ref, e_ref) of the model (a constructor input),
-// except the stagnation map, which starts at its own static state. No warm start: every map is
+// except the stagnation map, which starts at its own static state (and rho(p, h), which falls
+// back to the density p/(h - e_ref) when the reference density is outside the EOS there). No warm start: every map is
 // a function of its arguments only, so a residual does not depend on which trial states were
 // evaluated before, and a restart reproduces a run bit for bit (ADR 0053 §4.5, ADR 0063 §5).
 //
@@ -271,8 +272,14 @@ public:
   [[nodiscard]] DensityState state_ph(real p, real h) const {
     DensityState S;
     if (!std::isfinite(p) || !std::isfinite(h)) return fail(S);
+    // Start at rho_ref; if (rho_ref, h - p/rho_ref) is outside the EOS, at the density that
+    // has the reference energy, p/(h - e_ref) (a gas far from the reference density).
     real rho = rho_ref_;
     Point P = point(rho, h - p / rho);
+    if (!P.ok && (h - e_ref_) != 0 && p / (h - e_ref_) > 0) {
+      rho = p / (h - e_ref_);
+      P = point(rho, h - p / rho);
+    }
     if (!P.ok) return fail(S);
     real best = std::abs(P.p - p);
     int it = 0;
