@@ -94,8 +94,8 @@ void print_row(const char* name, std::size_t K, const steady::ContinuationReport
               rep.counts.residuals, rep.counts.krylov, rep.certificate.calls,
               rep.certificate.lambda.empty() ? 0.0 : rep.certificate.lambda[0],
               rep.certificate.lambda_bound.empty() ? 0.0 : rep.certificate.lambda_bound[0]);
-  std::printf("      final dtau %.3e; %s | certificate: %s\n", rep.final_dtau, rep.message.c_str(),
-              rep.certificate.message.c_str());
+  std::printf("      final dtau %.3e; %s | certificate: %s, max_scaled_residual %.3e\n", rep.final_dtau,
+              rep.message.c_str(), rep.certificate.message.c_str(), rep.certificate.max_scaled_residual);
   print_pivots("continuation, last factorization", rep.pivots);
   print_pivots("certificate, last factorization", rep.certificate.pivots);
   std::fflush(stdout);

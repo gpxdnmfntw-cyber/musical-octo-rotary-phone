@@ -56,7 +56,8 @@ Targets:
   slab (`stdg::dg::SlabSystem`, `stdg::precond::SlabScaling`, the L1-B system slab):
   `unit_roundoff`, `rounding_bound(n)` ($\gamma_n$), `kinsol_default_fnormtol()`,
   `kinsol_initial_guess_factor` (0.01), `d17_floor(T, n)` $=100\gamma_nT/u^{1/3}$,
-  `residual_group_max(r, group, B)` (ADR 0017's absolute $B$; the steady driver),
+  `residual_group_max(r, group, B)` (ADR 0017's absolute group maximum; used by tests as a
+  round-off bound helper),
   `field_predictor_scale(r, T, field, B)` ($B_i=T_iB_f/T_f$, ADR 0054; the slabs), and
   `d17_scales(U, T, B, n_ops, u_scale, f_scale, ptc_mass)`:
   $u_{scale}=1/U$, $f_{scale}=1/\max(B,100\gamma_nT/u^{1/3})$, PTC mass $T/U$.
@@ -352,9 +353,10 @@ transient slab is solved to $u^{1/3}$ of its predictor residual, and a slab whos
 residual is at round-off ($|F_i|\le\gamma_nT_i$ for every row) is accepted at iteration 0 — and no
 other slab is. No row is weighted by more than its own terms, so rows of uniform data next to a
 jump no longer decide the line search (ADR 0054 §2). A quiet region shares the factor of the most
-active rows of its field (ADR 0054 §4). The steady driver (`src/steady/driver.cpp`) still
-uses ADR 0017's absolute $B$ per element and component; it follows this scale in the pull
-request of D79 (ADR 0079).
+active rows of its field (ADR 0054 §4). The steady driver (`src/steady/driver.cpp`) uses the
+same scale (ADR 0079): one field per unknown field of the law over the whole steady solve, node
+mass and energy rows in the law's fields (D87), the replaced temperature rows of stagnant
+branches one field, each level and calibration row a field of its own.
 Wrapper support:
 
 - `NonlinearProblem::ptc_mass` (hook, called after `scaling`) and `PtcOptions::mass`: the PTC

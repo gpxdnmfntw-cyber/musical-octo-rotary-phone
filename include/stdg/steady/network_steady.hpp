@@ -54,9 +54,11 @@
 // tests/steady/test_network_steady.cpp, not argued.
 //
 // D17. magnitude: the network's (EulerNetwork::magnitude at the slab start w), T_0 entries.
-// Residual fields: one per pipe element and conserved component (as SlabSteady), the replaced
-// rows of an element their own field; per node mass and energy. Operation count: the
-// network's, or that of a replaced row if larger.
+// Residual fields (ADR 0054, D79, D87): one per conserved component of the law over every
+// element of every pipe (as SlabSteady); the mass and energy rows of every node join the law's
+// mass and energy fields; the replaced temperature rows of stagnant branches (pipe elements
+// and dead-end nodes) are one field of their own. Operation count: the network's, or that of a
+// replaced row if larger.
 
 #include <algorithm>
 #include <array>
@@ -352,17 +354,23 @@ public:
 
   void residual_fields(std::span<index_t> field) const override {
     expects(field.size() == n_, "NetworkSteady::residual_fields: size");
-    index_t next = 0;
-    // One field per pipe element and component, so the replaced energy rows of an element
-    // (kelvin) are a field of their own.
-    for (std::size_t p = 0; p < pipe_off_.size(); ++p)
+    // ADR 0054 / D79: field c of the law over all pipe elements; node mass and energy rows in
+    // the law's mass and energy fields (D87); the replaced temperature rows (kelvin) of
+    // stagnant branches one field of their own, id m. The energy component is 2, as in the
+    // replaced rows above.
+    constexpr std::size_t energy = 2;
+    const auto replaced = static_cast<index_t>(m);
+    for (std::size_t p = 0; p < pipe_off_.size(); ++p) {
+      const bool stag = !std::isnan(pipe_td_[p]);
       for (std::size_t e = 0; e < static_cast<std::size_t>(net_.pipe(p).elements()); ++e)
         for (std::size_t c = 0; c < m; ++c)
-          std::fill_n(field.begin() + static_cast<std::ptrdiff_t>(pipe_off_[p] + (e * m + c) * n1), n1, next++);
+          std::fill_n(field.begin() + static_cast<std::ptrdiff_t>(pipe_off_[p] + (e * m + c) * n1), n1,
+                      stag && c == energy ? replaced : static_cast<index_t>(c));
+    }
     for (std::size_t j = 0; j < node_off_.size(); ++j)
       if (node_off_[j] != npos) {
-        field[node_off_[j]] = next++;
-        field[node_off_[j] + 1] = next++;
+        field[node_off_[j]] = 0;
+        field[node_off_[j] + 1] = std::isnan(node_td_[j]) ? static_cast<index_t>(energy) : replaced;
       }
   }
 
